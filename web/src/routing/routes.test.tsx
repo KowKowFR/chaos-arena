@@ -9,6 +9,8 @@ import { routes } from "./routes.tsx";
 
 const heading = (name: string) =>
   screen.findByRole("heading", { level: 1, name });
+// The Home page is titled by its hero, not by its screen name.
+const HOME_HEADING = "A model breaks it. Another one repairs.";
 const mainNav = () => screen.getByRole("navigation", { name: "Main" });
 const navLink = (name: string) => within(mainNav()).getByRole("link", { name });
 
@@ -23,7 +25,7 @@ beforeEach(() => {
 
 describe("routes", () => {
   it.each([
-    { path: "/", title: "Home", tab: "Chaos Arena" },
+    { path: "/", title: HOME_HEADING, tab: "Chaos Arena" },
     { path: "/brand", title: "Brand", tab: "Brand · Chaos Arena" },
   ])(
     "shows $title at $path under the top navigation",
@@ -63,7 +65,7 @@ describe("routes", () => {
       expect(document.title).toBe("Page not found · Chaos Arena");
 
       await userEvent.click(screen.getByRole("link", { name: "Back to home" }));
-      expect(await heading("Home")).toBeInTheDocument();
+      expect(await heading(HOME_HEADING)).toBeInTheDocument();
     },
   );
 
@@ -162,7 +164,7 @@ describe("sidebar navigation", () => {
 
     await userEvent.click(screen.getByRole("link", { name: "Chaos Arena" }));
 
-    expect(await heading("Home")).toBeInTheDocument();
+    expect(await heading(HOME_HEADING)).toBeInTheDocument();
     expect(topNavMarker()).toBeInTheDocument();
   });
 });
@@ -177,7 +179,7 @@ describe("top navigation", () => {
     "goes from Home to $title through $link, into the sidebar layout",
     async ({ link, title, path }) => {
       const router = renderApp("/");
-      await heading("Home");
+      await heading(HOME_HEADING);
 
       await userEvent.click(navLink(link));
 
@@ -189,7 +191,7 @@ describe("top navigation", () => {
 
   it("goes to Brand and marks it, then back to Home through the logo", async () => {
     renderApp("/");
-    await heading("Home");
+    await heading(HOME_HEADING);
     expect(navLink("Brand")).not.toHaveAttribute("aria-current");
 
     await userEvent.click(navLink("Brand"));
@@ -199,7 +201,7 @@ describe("top navigation", () => {
 
     await userEvent.click(screen.getByRole("link", { name: "Chaos Arena" }));
 
-    expect(await heading("Home")).toBeInTheDocument();
+    expect(await heading(HOME_HEADING)).toBeInTheDocument();
   });
 });
 

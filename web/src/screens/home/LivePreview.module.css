@@ -1,0 +1,202 @@
+/* Live preview card of the Home page (design/reference/01-home.dc.html):
+   window chrome, then the two sides with Blue's terminal next to the p95
+   latency chart. One column below 1280 px (design/DESIGN.md §7). */
+
+.section {
+  max-width: 1080px;
+  margin: 64px auto 0;
+  padding: 0 24px;
+  animation-delay: 0.5s;
+}
+
+.card {
+  overflow: hidden;
+  border: 1px solid var(--bd);
+  border-radius: var(--radius-xl);
+  background: var(--sf);
+  box-shadow: var(--sh);
+}
+
+/* Window chrome: three dots, round label, clock. */
+.chrome {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  padding: 12px 18px;
+  border-bottom: 1px solid var(--bd);
+  color: var(--mu);
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+
+.dots {
+  display: flex;
+  gap: 6px;
+}
+
+.dots span {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--bd);
+}
+
+.round {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 4px 10px;
+}
+
+.clock {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-variant-numeric: tabular-nums;
+}
+
+.liveDot {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--re);
+}
+
+.body {
+  display: flex;
+  flex-direction: column;
+}
+
+.sides {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+  padding: 22px;
+  border-bottom: 1px solid var(--bd);
+}
+
+.chartColumn {
+  min-width: 0;
+  padding: 22px;
+}
+
+.side {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.sideName {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+}
+
+.model {
+  color: var(--mu);
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+}
+
+/* Big number. */
+.sideScore {
+  font-size: 30px;
+  font-weight: 600;
+  letter-spacing: -0.04em;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Terminal (design/DESIGN.md §4). The height is fixed: four lines. */
+.terminal {
+  height: 118px;
+  overflow: hidden;
+  padding: 12px 14px;
+  border-radius: var(--radius-md);
+  background: var(--sf2);
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  line-height: 1.75;
+}
+
+.line {
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.past {
+  color: var(--mu);
+  text-overflow: ellipsis;
+}
+
+.actor {
+  color: var(--bl);
+}
+
+.caret {
+  display: inline-block;
+  width: 7px;
+  height: 14px;
+  margin-left: 2px;
+  background: var(--bl);
+  vertical-align: -2px;
+}
+
+.chartHeader {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  color: var(--mu);
+  font-size: 13px;
+}
+
+.latency {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.healthy {
+  color: var(--gr);
+}
+
+.degraded {
+  color: var(--re);
+}
+
+.chart {
+  display: block;
+  width: 100%;
+  height: auto;
+  margin-top: 14px;
+  overflow: visible;
+}
+
+.grid {
+  stroke: var(--bd);
+}
+
+.threshold {
+  stroke: var(--am);
+  stroke-dasharray: 4 6;
+}
+
+@media (min-width: 1280px) {
+  .body {
+    flex-direction: row;
+  }
+
+  .sides {
+    flex: 1 1 320px;
+    border-right: 1px solid var(--bd);
+    border-bottom: 0;
+  }
+
+  .chartColumn {
+    flex: 2 1 460px;
+  }
+}

@@ -1,0 +1,52 @@
+/* Animated logo mark (design/DESIGN.md §2, design/logo/mark-animated.svg):
+   the chevrons move 5 px toward the center and back, the dot emits a fading
+   halo, the dashed ring rotates. The ring and the halo take their animation
+   from motion.css; the chevrons have theirs here. Colors come from the
+   tokens so the mark follows the theme. design/tokens.css stops all of it
+   under prefers-reduced-motion. */
+
+.ring {
+  fill: none;
+  stroke: var(--mu);
+  opacity: 0.5;
+  transform-origin: 32px 32px;
+}
+
+.orbit {
+  fill: none;
+  stroke: var(--bd);
+}
+
+.red {
+  fill: var(--re);
+  animation: red-in 2.4s var(--ease-in-out) infinite;
+}
+
+.blue {
+  fill: var(--bl);
+  animation: blue-in 2.4s var(--ease-in-out) infinite;
+}
+
+.dot,
+.halo {
+  fill: var(--tx);
+}
+
+.halo {
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+@keyframes red-in {
+  45%,
+  55% {
+    transform: translateX(5px);
+  }
+}
+
+@keyframes blue-in {
+  45%,
+  55% {
+    transform: translateX(-5px);
+  }
+}

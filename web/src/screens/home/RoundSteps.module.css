@@ -1,0 +1,128 @@
+/* Round steps of the Home page (design/reference/01-home.dc.html): a thin
+   progress bar above six cards; the active card lifts
+   (design/DESIGN.md §5, "Phase progress"). */
+
+.section {
+  padding-top: 120px;
+}
+
+.header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 20px;
+}
+
+.heading {
+  max-width: 620px;
+}
+
+.eyebrow {
+  color: var(--bl);
+}
+
+.replay {
+  padding: 10px 14px;
+  border: 1px solid var(--bd);
+  border-radius: 10px;
+  background: var(--sf);
+  font-size: 14px;
+}
+
+.track {
+  height: 3px;
+  margin-top: 36px;
+  overflow: hidden;
+  border-radius: 2px;
+  background: var(--sf2);
+}
+
+.fill {
+  height: 100%;
+  border-radius: 2px;
+  background: var(--tx);
+  transition:
+    width 0.6s var(--ease-out),
+    background-color 0.45s ease;
+}
+
+/* One column on phones (design/DESIGN.md §7), then as many 170 px columns
+   as fit. */
+.steps {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 12px;
+  margin: 16px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.step {
+  padding: 22px;
+  border: 1px solid var(--bd);
+  border-radius: var(--radius-lg);
+  background: var(--sf);
+  transition:
+    border-color 0.4s ease,
+    transform 0.5s var(--ease-out),
+    box-shadow 0.5s ease,
+    background-color 0.45s ease,
+    color 0.45s ease;
+}
+
+.step[data-active="true"] {
+  border-color: var(--tx);
+  box-shadow: var(--sh);
+  transform: translateY(-6px);
+}
+
+.step[data-active="true"][data-tone="red"] {
+  border-color: var(--re);
+}
+
+.step[data-active="true"][data-tone="blue"] {
+  border-color: var(--bl);
+}
+
+.step[data-active="true"][data-tone="green"] {
+  border-color: var(--gr);
+}
+
+.number {
+  color: var(--mu);
+  font-family: var(--font-mono);
+  font-size: 13px;
+}
+
+.step[data-tone="red"] .number {
+  color: var(--re);
+}
+
+.step[data-tone="blue"] .number {
+  color: var(--bl);
+}
+
+.step[data-tone="green"] .number {
+  color: var(--gr);
+}
+
+.name {
+  margin: 16px 0 6px;
+  font-size: 17px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+.text {
+  margin: 0;
+  color: var(--mu);
+  font-size: 14px;
+  line-height: 1.55;
+}
+
+@media (min-width: 768px) {
+  .steps {
+    grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  }
+}

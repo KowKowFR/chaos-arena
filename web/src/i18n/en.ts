@@ -50,6 +50,100 @@ export const en = {
   // --- Home (src/screens/home) ---
   home: {
     title: "Home",
+    // Amber badge on every block that shows sample values.
+    sampleData: "Sample data",
+    hero: {
+      logoLabel: "Chaos Arena logo",
+      live: "Live",
+      round: "Round",
+      blue: "Blue",
+      red: "Red",
+      titleLead: "A model breaks it.",
+      titleNext: "Another one",
+      // Typed one after the other; the first one is what a screen reader hears.
+      verbs: ["repairs.", "diagnoses.", "investigates.", "holds on."],
+      subtitle:
+        "Red injects faults into a real Kubernetes infrastructure. Blue, an on-call agent powered by Claude, has to detect and fix them. A referee written in Rust keeps score.",
+      setUpMatch: "Set up a match",
+      watchLive: "Watch the live match",
+    },
+    preview: {
+      label: "Live match preview",
+      round: "round",
+      red: "Red",
+      blue: "Blue",
+      // Prefix of each line of Blue's terminal.
+      terminalActor: "blue",
+      latency: "p95 latency",
+      latencyUnit: "ms",
+      chartLabel: "Latency rises during the attack, then comes back down",
+      // Lines of the sample terminal written in plain language.
+      watching: "watching p95 and errors…",
+      roundWon: "SLO green · round won",
+    },
+    stats: {
+      label: "Chaos Arena in numbers",
+      faultTypes: "fault types in the catalogue",
+      rounds: "rounds per tournament",
+      models: "models to choose from, 4 of them Claude",
+      clusterAccess: "direct cluster access for any AI",
+    },
+    steps: {
+      eyebrow: "How a round unfolds",
+      title: "Ten minutes. Six phases. One winner.",
+      replay: "Replay a round",
+      calm: { name: "Calm", text: "Steady k6 traffic, every SLO green." },
+      attack: { name: "Attack", text: "Red picks a fault and justifies it." },
+      detection: {
+        name: "Detection",
+        text: "Blue has to notice on its own that something is off.",
+      },
+      repair: {
+        name: "Repair",
+        text: "Investigation, minimal action, diagnosis.",
+      },
+      backToGreen: {
+        name: "Back to green",
+        text: "Correct diagnosis and green SLOs, or 10 minutes.",
+      },
+      reveal: { name: "Reveal", text: "Red's secret answer sheet is shown." },
+    },
+    security: {
+      eyebrow: "Security",
+      title: "No AI touches the cluster.",
+      text: "Red and Blue can only ask. The referee checks the tool, the bounds and the budget, then executes or refuses. Everything is logged.",
+      verdictsLabel: "Examples of referee verdicts",
+      allowed: "allowed",
+      refused: "refused",
+      readOnly: "read-only",
+      actionBudget: "1 action of 4",
+      forbiddenTool: "forbidden tool",
+      outOfBounds: "out of bounds (1 to 5)",
+    },
+    builtWith: {
+      title: "Built with",
+      items: [
+        "Claude",
+        "Rust",
+        "axum",
+        "kube-rs",
+        "Chaos Mesh",
+        "Prometheus",
+        "Argo CD",
+        "GitHub Actions",
+        "k3d",
+        "k6",
+      ],
+    },
+    cta: {
+      title: "Does your agent hold up against chaos?",
+      text: "Pick the Claude models and the rules, and let the arena decide.",
+      setUpMatch: "Set up a match",
+    },
+    footer: {
+      about: "Chaos Arena · a DevOps and AI learning project",
+      version: "v1",
+    },
   },
 
   // --- New match (src/screens/new-match) ---
