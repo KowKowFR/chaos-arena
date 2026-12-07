@@ -5,6 +5,7 @@ export const en = {
     name: "Chaos Arena",
     tagline: "Red injects faults, Blue fixes them, the referee keeps score.",
   },
+
   theme: {
     // Accessible name of the icon-only toggle; its pressed state says whether dark is on.
     darkToggle: "Dark theme",
@@ -12,6 +13,27 @@ export const en = {
     switchToDark: "Dark mode",
     switchToLight: "Light mode",
   },
+
+  // Sidebar and top navigation.
+  nav: {
+    label: "Main",
+    skipToContent: "Skip to content",
+    newMatch: "New match",
+    live: "Live",
+    tournaments: "Tournaments",
+    replays: "Replays",
+    usage: "Usage",
+    brand: "Brand",
+    startMatch: "Start a match",
+  },
+
+  // Cluster status card of the sidebar.
+  cluster: {
+    ready: "Cluster ready",
+    detail: "k3d · arena · SLO green",
+    sample: "Sample data",
+  },
+
   // Placeholder screen that shows the design tokens until the real screens land.
   tokens: {
     colorsTitle: "Colors",
