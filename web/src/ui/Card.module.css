@@ -1,0 +1,10 @@
+/* Card (design/DESIGN.md §4). */
+.card {
+  border: 1px solid var(--bd);
+  border-radius: var(--radius-lg);
+  background: var(--sf);
+}
+
+.elevated {
+  box-shadow: var(--sh);
+}

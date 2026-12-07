@@ -1,0 +1,16 @@
+/* Side chip (design/DESIGN.md §4): 8 x 8 px square, radius 3. */
+.chip {
+  display: inline-block;
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 3px;
+}
+
+.red {
+  background: var(--re);
+}
+
+.blue {
+  background: var(--bl);
+}
