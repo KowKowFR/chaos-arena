@@ -15,6 +15,7 @@ publish = false
 anyhow = "1"
 async-trait = "0.1"
 axum = "0.8"
+chrono = { version = "0.4", default-features = false }
 claude = { path = "crates/claude" }
 common = { path = "crates/common" }
 futures = "0.3"
