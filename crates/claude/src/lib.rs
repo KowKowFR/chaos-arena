@@ -79,17 +79,21 @@
 //! # }
 //! ```
 
+mod accumulator;
 mod client;
 mod conversation;
 mod error;
+mod events;
 mod retry;
 mod sse;
 mod tools;
 mod types;
 
+pub use accumulator::{MessageAccumulator, PartialMessage, StreamUpdate};
 pub use client::{Client, ClientBuilder, API_VERSION, DEFAULT_BASE_URL, DEFAULT_TIMEOUT};
 pub use conversation::{NextStep, ToolResultsError, Truncation};
-pub use error::Error;
+pub use error::{Error, StreamErrorKind};
+pub use events::{ContentDelta, StreamEvent};
 pub use retry::{RetryPolicy, Sleeper, TokioSleeper};
 pub use sse::{SseDecoder, SseEvent};
 pub use tools::{ToolChoice, ToolDefinition, ToolResultBlock, ToolResultContent, ToolUseBlock};

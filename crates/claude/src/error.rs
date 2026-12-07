@@ -120,6 +120,107 @@ impl Error {
     }
 }
 
+/// Error types of an `error` event that another attempt can clear: the ones
+/// the API uses with HTTP 429, 500, 504 and 529.
+const TRANSIENT_ERROR_TYPES: [&str; 4] = [
+    "rate_limit_error",
+    "api_error",
+    "timeout_error",
+    "overloaded_error",
+];
+
+/// What broke a message stream.
+#[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
+pub enum StreamErrorKind {
+    /// The API sent an `error` event: it failed after it had answered 200.
+    #[error(
+        "Claude API error in the stream ({}): {message}",
+        .error_type.as_deref().unwrap_or("unknown error type")
+    )]
+    Api {
+        /// The API's `error.type`, for example `overloaded_error`. `None`
+        /// when the event does not have the documented shape.
+        error_type: Option<String>,
+        /// The API's `error.message`, or the raw data of the event.
+        message: String,
+        /// Id of the request, to quote to support.
+        request_id: Option<String>,
+    },
+
+    /// The connection failed while the body was being read.
+    #[error("the connection failed while the stream was being read")]
+    Transport(#[source] reqwest::Error),
+
+    /// Nothing was received for the idle timeout of the client, not even a
+    /// `ping`.
+    #[error("no data received from the stream for {timeout:?}")]
+    IdleTimeout {
+        /// The idle timeout that elapsed.
+        timeout: Duration,
+    },
+
+    /// The body ended, or an event of the stream was cut, before
+    /// `message_stop`.
+    #[error("the stream ended before `message_stop`")]
+    Incomplete,
+
+    /// An event of a known type, a completed content block or the assembled
+    /// message does not have its documented shape.
+    #[error("failed to decode the {what} of the stream")]
+    Decode {
+        /// What could not be decoded, for example `` `message_delta` event ``.
+        what: String,
+        /// The JSON error.
+        #[source]
+        source: serde_json::Error,
+    },
+
+    /// An event cannot follow the ones before it, for example a delta for a
+    /// content block that never started.
+    #[error("unexpected event in the stream: {0}")]
+    Protocol(String),
+
+    /// The JSON text of a tool input does not parse, in a response whose
+    /// stop reason presents it as usable. The call cannot be run and the
+    /// turn cannot be sent back: ask for the turn again.
+    #[error(
+        "the input of the tool call `{}` (content block {index}) is not valid JSON",
+        .name.as_deref().unwrap_or("unknown")
+    )]
+    InvalidToolInput {
+        /// Position of the block in the content of the message.
+        index: usize,
+        /// Id of the tool call, when the block has one.
+        id: Option<String>,
+        /// Name of the tool, when the block has one.
+        name: Option<String>,
+        /// The JSON text that was received.
+        partial_json: String,
+        /// Why it does not parse.
+        #[source]
+        source: serde_json::Error,
+    },
+}
+
+impl StreamErrorKind {
+    /// Whether the failure comes from the network or from the service and
+    /// can be gone on another attempt: a cut connection, an idle timeout, a
+    /// body that ends early, or an `error` event whose type is
+    /// `overloaded_error`, `api_error`, `timeout_error` or
+    /// `rate_limit_error`. A stream that cannot be decoded is not transient:
+    /// the same request is likely to produce it again.
+    pub fn is_transient(&self) -> bool {
+        match self {
+            Self::Api { error_type, .. } => error_type
+                .as_deref()
+                .is_some_and(|error_type| TRANSIENT_ERROR_TYPES.contains(&error_type)),
+            Self::Transport(_) | Self::IdleTimeout { .. } | Self::Incomplete => true,
+            Self::Decode { .. } | Self::Protocol(_) | Self::InvalidToolInput { .. } => false,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -185,6 +286,55 @@ mod tests {
         assert_eq!(api(502, None, 1).error_type(), None);
         assert_eq!(rate_limited(1).error_type(), Some("rate_limit_error"));
         assert_eq!(Error::Config("bad".to_owned()).error_type(), None);
+    }
+
+    fn api_event(error_type: Option<&str>) -> StreamErrorKind {
+        StreamErrorKind::Api {
+            error_type: error_type.map(str::to_owned),
+            message: "Overloaded".to_owned(),
+            request_id: None,
+        }
+    }
+
+    #[test]
+    fn transient_stream_failures_are_the_ones_of_the_network_and_the_service() {
+        for error_type in [
+            "overloaded_error",
+            "api_error",
+            "timeout_error",
+            "rate_limit_error",
+        ] {
+            assert!(api_event(Some(error_type)).is_transient(), "{error_type}");
+        }
+        assert!(StreamErrorKind::Incomplete.is_transient());
+        assert!(StreamErrorKind::IdleTimeout {
+            timeout: Duration::from_secs(1)
+        }
+        .is_transient());
+
+        for error_type in [
+            "invalid_request_error",
+            "authentication_error",
+            "billing_error",
+            "permission_error",
+        ] {
+            assert!(!api_event(Some(error_type)).is_transient(), "{error_type}");
+        }
+        assert!(!api_event(None).is_transient());
+        assert!(!StreamErrorKind::Protocol("out of order".to_owned()).is_transient());
+        assert!(!StreamErrorKind::Decode {
+            what: "`ping` event".to_owned(),
+            source: json_error()
+        }
+        .is_transient());
+        assert!(!StreamErrorKind::InvalidToolInput {
+            index: 1,
+            id: None,
+            name: None,
+            partial_json: "{".to_owned(),
+            source: json_error()
+        }
+        .is_transient());
     }
 
     #[test]
