@@ -1,0 +1,35 @@
+name: Set up Rust
+description: >-
+  Install the toolchain pinned in rust-toolchain.toml, restore the Cargo cache
+  and install prebuilt tools. Shared by the CI and release workflows.
+
+inputs:
+  tools:
+    description: Comma-separated tools installed with taiki-e/install-action. Empty installs none.
+    required: false
+    default: ""
+  save-cache:
+    description: Whether this run may write the Cargo cache. Keep it false on pull requests.
+    required: false
+    default: "false"
+  cache-key:
+    description: Extra cache key, to keep the caches of different kinds of builds apart.
+    required: false
+    default: ""
+
+runs:
+  using: composite
+  steps:
+    - name: Install the toolchain from rust-toolchain.toml
+      shell: bash
+      run: |
+        rustup toolchain install
+        rustc --version
+    - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      with:
+        key: ${{ inputs.cache-key }}
+        save-if: ${{ inputs.save-cache }}
+    - if: inputs.tools != ''
+      uses: taiki-e/install-action@ba5e746c23a7afe3397118297613968c6e2d46e6 # v2.90.16
+      with:
+        tool: ${{ inputs.tools }}
