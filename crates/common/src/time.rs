@@ -6,6 +6,11 @@
 /// `"2026-12-07T14:45:08Z"`. Sub-second digits appear only when they are not
 /// zero (`"2026-12-07T14:45:08.250Z"`). Strings carrying another offset are
 /// accepted on input and converted to UTC.
+///
+/// In the TypeScript bindings it is a `string`. `ts-rs` cannot learn that from
+/// an alias of a foreign type, so every field of this type says it:
+/// `#[cfg_attr(test, ts(as = "String"))]`, or `"Option<String>"` for an
+/// optional field.
 pub type Timestamp = chrono::DateTime<chrono::Utc>;
 
 #[cfg(test)]

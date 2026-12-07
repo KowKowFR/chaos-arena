@@ -14,6 +14,7 @@ use crate::Side;
 /// { "red": 135, "blue": 40 }
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct Score {
     /// Points of the Red side.
     pub red: i32,
@@ -44,6 +45,7 @@ impl Score {
 /// }
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct ScoreUpdate {
     /// Points earned in the current round so far (the per-step points of the
     /// Replay screen).

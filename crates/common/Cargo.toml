@@ -13,5 +13,15 @@ serde_json.workspace = true
 thiserror.workspace = true
 uuid = { workspace = true, features = ["serde"] }
 
+[dev-dependencies]
+# The TypeScript bindings are derived and written by the tests only (see
+# `src/typescript.rs`), so nothing of `ts-rs` reaches the other crates.
+# `chrono-impl` is left out on purpose: it would turn on the default features
+# of `chrono` for every test build of the workspace.
+# `no-serde-warnings`: `ts-rs` reports `#[serde(transparent)]` as unknown on
+# every build although it renders those types correctly; the web build checks
+# the bindings against real JSON instead.
+ts-rs = { workspace = true, features = ["no-serde-warnings", "serde-json-impl", "uuid-impl"] }
+
 [lints]
 workspace = true
