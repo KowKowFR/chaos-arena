@@ -3,5 +3,7 @@
 //! | Module | What it holds |
 //! | --- | --- |
 //! | [`blue_prompt`] | Blue's system prompt: its versions, its placeholders and their rendering |
+//! | [`referee_client`] | The agents' access to the referee: the trait, its HTTP client and a fake referee for tests |
 
 pub mod blue_prompt;
+pub mod referee_client;

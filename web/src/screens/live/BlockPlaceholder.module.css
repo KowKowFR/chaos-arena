@@ -1,0 +1,25 @@
+/* A block of the Live screen that is not built yet: the card of the mockup
+   (padding 18 x 20) with its title and one muted line. */
+.block {
+  padding: 18px 20px;
+}
+
+.header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+/* Card title of the mockup: 15 px / 500. */
+.title {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 500;
+}
+
+.note {
+  margin: 8px 0 0;
+  color: var(--mu);
+  font-size: 13px;
+}

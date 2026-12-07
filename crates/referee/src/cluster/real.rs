@@ -15,8 +15,9 @@ use kube::{Client, Config, Resource};
 use serde::Serialize;
 
 use super::request::{
-    custom_object_manifest, event_field_selector, label_selector, memory_limit_patch,
-    replica_count, restart_patch, scale_patch, validate_name,
+    custom_object_manifest, env_var_patch, event_field_selector, label_selector,
+    memory_limit_patch, replica_count, restart_patch, scale_patch, validate_env_name,
+    validate_name,
 };
 use super::{
     convert, Cluster, ClusterError, CustomKind, CustomObject, Description, Event, LogQuery,
@@ -266,6 +267,27 @@ impl Cluster for KubeCluster {
         let template = convert::deployment(service, &deployment).template;
         let container = template.container_of(service)?;
         let patch = memory_limit_patch(&container.name, limit);
+
+        self.patch_deployment(service, &Patch::Strategic(patch))
+            .await
+    }
+
+    async fn set_env_var(
+        &self,
+        service: Service,
+        name: &str,
+        value: Option<&str>,
+    ) -> Result<(), ClusterError> {
+        validate_env_name(name)?;
+        let deployment = self.deployment(service).await?;
+        let template = convert::deployment(service, &deployment).template;
+        let container = template.container_of(service)?;
+        if value.is_none() && !container.env.iter().any(|variable| variable.name == name) {
+            // Nothing to remove: no request, and no dependence on what the
+            // API server does with a delete directive that matches nothing.
+            return Ok(());
+        }
+        let patch = env_var_patch(&container.name, name, value);
 
         self.patch_deployment(service, &Patch::Strategic(patch))
             .await
@@ -1013,6 +1035,138 @@ mod tests {
                 .set_memory_limit(Service::Tasks, MemoryLimit::from_mebibytes(64))
                 .await,
             Err(ClusterError::Invalid(message.to_owned()))
+        );
+    }
+
+    #[tokio::test]
+    async fn set_env_var_patches_the_container_of_the_service() {
+        let (cluster, requests) =
+            cluster(vec![ok(fixtures::deployment()), ok(fixtures::deployment())]);
+
+        cluster
+            .set_env_var(Service::Tasks, "NOTIFIER_TIMEOUT_MS", Some("1"))
+            .await
+            .unwrap();
+
+        assert_eq!(
+            sent(&requests),
+            [
+                Sent::get(DEPLOYMENT),
+                Sent::patch(
+                    "/apis/apps/v1/namespaces/arena/deployments/tasks?",
+                    "application/strategic-merge-patch+json",
+                    json!({
+                        "spec": { "template": { "spec": { "containers": [{
+                            "name": "tasks",
+                            "env": [{ "name": "NOTIFIER_TIMEOUT_MS", "value": "1" }]
+                        }] } } }
+                    }),
+                ),
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn set_env_var_removes_a_variable_of_the_template() {
+        let (cluster, requests) =
+            cluster(vec![ok(fixtures::deployment()), ok(fixtures::deployment())]);
+
+        cluster
+            .set_env_var(Service::Tasks, "NOTIFIER_URL", None)
+            .await
+            .unwrap();
+
+        assert_eq!(
+            sent(&requests),
+            [
+                Sent::get(DEPLOYMENT),
+                Sent::patch(
+                    "/apis/apps/v1/namespaces/arena/deployments/tasks?",
+                    "application/strategic-merge-patch+json",
+                    json!({
+                        "spec": { "template": { "spec": { "containers": [{
+                            "name": "tasks",
+                            "env": [{ "name": "NOTIFIER_URL", "$patch": "delete" }]
+                        }] } } }
+                    }),
+                ),
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn set_env_var_does_not_remove_a_variable_that_is_not_set() {
+        let (cluster, requests) = cluster(vec![ok(fixtures::deployment())]);
+
+        assert_eq!(
+            cluster
+                .set_env_var(Service::Tasks, "NOTIFIER_TIMEOUT_MS", None)
+                .await,
+            Ok(())
+        );
+        assert_eq!(sent(&requests), [Sent::get(DEPLOYMENT)]);
+    }
+
+    #[tokio::test]
+    async fn set_env_var_checks_the_name_before_any_request() {
+        let (cluster, requests) = cluster(vec![]);
+
+        assert_eq!(
+            cluster.set_env_var(Service::Tasks, "A=B", Some("1")).await,
+            Err(ClusterError::Invalid(
+                "`A=B` is not a valid environment variable name".to_owned()
+            ))
+        );
+        assert_eq!(sent(&requests), []);
+    }
+
+    #[tokio::test]
+    async fn set_env_var_does_not_guess_between_containers() {
+        let mut deployment = fixtures::deployment();
+        deployment["spec"]["template"]["spec"]["containers"] = json!([
+            { "name": "app", "image": "tasks:1" },
+            { "name": "proxy", "image": "envoy:1" }
+        ]);
+        let (cluster, requests) = cluster(vec![ok(deployment)]);
+
+        assert_eq!(
+            cluster
+                .set_env_var(Service::Tasks, "NOTIFIER_TIMEOUT_MS", Some("1"))
+                .await,
+            Err(ClusterError::AmbiguousContainer {
+                service: Service::Tasks,
+                containers: vec!["app".to_owned(), "proxy".to_owned()],
+            })
+        );
+        assert_eq!(sent(&requests), [Sent::get(DEPLOYMENT)]);
+    }
+
+    #[tokio::test]
+    async fn set_env_var_errors() {
+        let message = "Deployment.apps \"tasks\" is invalid: spec.template.spec.containers[0].env[1].valueFrom: Invalid value: \"\": may not be specified when `value` is not empty";
+        let (cluster, _) = cluster(vec![
+            failure(404, "NotFound", "deployments.apps \"tasks\" not found"),
+            ok(fixtures::deployment()),
+            failure(422, "Invalid", message),
+            ok(fixtures::deployment()),
+            failure(403, "Forbidden", "deployments.apps \"tasks\" is forbidden"),
+        ]);
+        let set = |name: &'static str| cluster.set_env_var(Service::Tasks, name, Some("1"));
+
+        assert_eq!(
+            set("NOTIFIER_TIMEOUT_MS").await,
+            Err(ClusterError::not_found("Deployment", "tasks"))
+        );
+        // The value of this variable comes from a secret.
+        assert_eq!(
+            set("DATABASE_URL").await,
+            Err(ClusterError::Invalid(message.to_owned()))
+        );
+        assert_eq!(
+            set("NOTIFIER_TIMEOUT_MS").await,
+            Err(ClusterError::Forbidden(
+                "deployments.apps \"tasks\" is forbidden".to_owned()
+            ))
         );
     }
 

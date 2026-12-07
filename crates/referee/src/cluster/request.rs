@@ -76,6 +76,34 @@ pub(crate) fn memory_limit_patch(container: &str, limit: MemoryLimit) -> Value {
     })
 }
 
+/// Strategic merge patch that sets one environment variable of one container
+/// of a deployment, or removes it when `value` is `None`.
+///
+/// Containers are merged by name and so are the variables of a container:
+/// the other containers, the other variables and the other fields of this
+/// variable are left alone. A variable that does not exist yet is added.
+/// Removing uses the `$patch: delete` directive of strategic merge patches.
+///
+/// Only `value` is written. A variable whose value comes from a secret or a
+/// config map (`valueFrom`) would end up with both, which Kubernetes rejects:
+/// such a variable cannot be overridden with this patch.
+pub(crate) fn env_var_patch(container: &str, name: &str, value: Option<&str>) -> Value {
+    let variable = match value {
+        Some(value) => json!({ "name": name, "value": value }),
+        None => json!({ "name": name, "$patch": "delete" }),
+    };
+
+    json!({
+        "spec": {
+            "template": {
+                "spec": {
+                    "containers": [{ "name": container, "env": [variable] }]
+                }
+            }
+        }
+    })
+}
+
 /// JSON patch (RFC 6902) that replaces the pod template of a deployment with
 /// the template kept by one of its ReplicaSets, like `kubectl rollout undo`.
 ///
@@ -163,6 +191,27 @@ pub(crate) fn validate_name(kind: &str, name: &str) -> Result<(), ClusterError> 
     }
 }
 
+/// Checks that `name` can be the name of an environment variable: letters,
+/// digits, `_`, `-` and `.`, not starting with a digit.
+///
+/// This is the set every Kubernetes version accepts. It also keeps `=` out,
+/// which no process environment can hold in a name.
+pub(crate) fn validate_env_name(name: &str) -> Result<(), ClusterError> {
+    let allowed = |c: char| c.is_ascii_alphanumeric() || c == '_' || c == '-' || c == '.';
+
+    let valid = !name.is_empty()
+        && name.chars().all(allowed)
+        && !name.starts_with(|c: char| c.is_ascii_digit());
+
+    if valid {
+        Ok(())
+    } else {
+        Err(ClusterError::Invalid(format!(
+            "`{name}` is not a valid environment variable name"
+        )))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeMap;
@@ -171,8 +220,9 @@ mod tests {
     use serde_json::json;
 
     use super::{
-        custom_object_manifest, event_field_selector, label_selector, memory_limit_patch,
-        replica_count, restart_patch, restart_stamp, rollback_patch, scale_patch, validate_name,
+        custom_object_manifest, env_var_patch, event_field_selector, label_selector,
+        memory_limit_patch, replica_count, restart_patch, restart_stamp, rollback_patch,
+        scale_patch, validate_env_name, validate_name,
     };
     use crate::cluster::{ClusterError, CustomKind, CustomObject, MemoryLimit, ObjectRef};
 
@@ -233,6 +283,53 @@ mod tests {
                             "containers": [{
                                 "name": "tasks",
                                 "resources": { "limits": { "memory": "512Mi" } }
+                            }]
+                        }
+                    }
+                }
+            })
+        );
+    }
+
+    #[test]
+    fn env_var_patch_sets_one_variable_of_one_container() {
+        assert_eq!(
+            env_var_patch("gateway", "UPSTREAM_TIMEOUT_MS", Some("1")),
+            json!({
+                "spec": {
+                    "template": {
+                        "spec": {
+                            "containers": [{
+                                "name": "gateway",
+                                "env": [{ "name": "UPSTREAM_TIMEOUT_MS", "value": "1" }]
+                            }]
+                        }
+                    }
+                }
+            })
+        );
+    }
+
+    #[test]
+    fn env_var_patch_can_set_an_empty_value() {
+        assert_eq!(
+            env_var_patch("tasks", "NOTIFIER_URL", Some(""))["spec"]["template"]["spec"]
+                ["containers"][0]["env"],
+            json!([{ "name": "NOTIFIER_URL", "value": "" }])
+        );
+    }
+
+    #[test]
+    fn env_var_patch_removes_a_variable_with_the_delete_directive() {
+        assert_eq!(
+            env_var_patch("gateway", "UPSTREAM_TIMEOUT_MS", None),
+            json!({
+                "spec": {
+                    "template": {
+                        "spec": {
+                            "containers": [{
+                                "name": "gateway",
+                                "env": [{ "name": "UPSTREAM_TIMEOUT_MS", "$patch": "delete" }]
                             }]
                         }
                     }
@@ -401,6 +498,32 @@ mod tests {
                 validate_name("Pod", name),
                 Err(ClusterError::Invalid(format!(
                     "`{name}` is not a valid Pod name"
+                ))),
+                "{name}"
+            );
+        }
+    }
+
+    #[test]
+    fn validate_env_name_accepts_environment_variable_names() {
+        for name in [
+            "TASKS_URL",
+            "upstream_timeout_ms",
+            "_PRIVATE",
+            "A1",
+            "a.b-c",
+        ] {
+            assert_eq!(validate_env_name(name), Ok(()));
+        }
+    }
+
+    #[test]
+    fn validate_env_name_rejects_anything_else() {
+        for name in ["", "1ST", "A=B", "WITH SPACE", "TÂCHE", "A$B", "A\nB"] {
+            assert_eq!(
+                validate_env_name(name),
+                Err(ClusterError::Invalid(format!(
+                    "`{name}` is not a valid environment variable name"
                 ))),
                 "{name}"
             );

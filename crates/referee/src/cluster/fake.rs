@@ -8,11 +8,11 @@ use async_trait::async_trait;
 use common::{Service, Timestamp};
 
 use super::convert::sort_events;
-use super::request::{replica_count, restart_stamp, validate_name};
+use super::request::{replica_count, restart_stamp, validate_env_name, validate_name};
 use super::{
     Cluster, ClusterError, Container, ContainerSpec, ContainerState, CustomKind, CustomObject,
-    Deployment, Description, Event, LogQuery, MemoryLimit, ObjectRef, Pod, PodPhase, PodTemplate,
-    Replicas, Resources, Revision, Rollback, ARENA_NAMESPACE,
+    Deployment, Description, EnvVar, Event, LogQuery, MemoryLimit, ObjectRef, Pod, PodPhase,
+    PodTemplate, Replicas, Resources, Revision, Rollback, ARENA_NAMESPACE,
 };
 
 /// An operation of the [`Cluster`] trait, to say which call
@@ -37,6 +37,8 @@ pub enum Operation {
     Rollback,
     /// [`Cluster::set_memory_limit`].
     SetMemoryLimit,
+    /// [`Cluster::set_env_var`].
+    SetEnvVar,
     /// [`Cluster::create_object`].
     CreateObject,
     /// [`Cluster::delete_object`].
@@ -76,6 +78,15 @@ pub enum Call {
         /// The requested limit.
         limit: MemoryLimit,
     },
+    /// [`Cluster::set_env_var`].
+    SetEnvVar {
+        /// The deployment.
+        service: Service,
+        /// Name of the variable.
+        name: String,
+        /// The requested value, `None` to remove the variable.
+        value: Option<String>,
+    },
     /// [`Cluster::create_object`].
     CreateObject(CustomObject),
     /// [`Cluster::delete_object`].
@@ -108,6 +119,7 @@ impl Call {
             Self::Restart(_) => Operation::Restart,
             Self::Rollback(_) => Operation::Rollback,
             Self::SetMemoryLimit { .. } => Operation::SetMemoryLimit,
+            Self::SetEnvVar { .. } => Operation::SetEnvVar,
             Self::CreateObject(_) => Operation::CreateObject,
             Self::DeleteObject { .. } => Operation::DeleteObject,
             Self::ListObjects { .. } => Operation::ListObjects,
@@ -164,8 +176,13 @@ impl Call {
 ///   and revisions get distinct, predictable times.
 /// - **Names are checked like in the real client**, and a missing object is
 ///   a [`ClusterError::NotFound`].
+/// - **Environment variables keep their place.** A variable that is set
+///   again keeps its position in the container, a new one goes last, and a
+///   variable whose value came from a secret or a config map loses that
+///   source when it is given a value.
 /// - Kubernetes validation is not modelled (a memory limit below the request
-///   is accepted): use [`fail_next`](Self::fail_next) to script a refusal.
+///   is accepted, and so is a value for a variable that comes from a
+///   secret): use [`fail_next`](Self::fail_next) to script a refusal.
 /// - Every call is recorded, including those that fail.
 #[derive(Debug)]
 pub struct FakeCluster {
@@ -704,6 +721,48 @@ impl Cluster for FakeCluster {
         Ok(())
     }
 
+    async fn set_env_var(
+        &self,
+        service: Service,
+        name: &str,
+        value: Option<&str>,
+    ) -> Result<(), ClusterError> {
+        let mut state = self.state();
+        state.begin(Call::SetEnvVar {
+            service,
+            name: name.to_owned(),
+            value: value.map(str::to_owned),
+        })?;
+
+        validate_env_name(name)?;
+        let mut template = state.current_template(service)?;
+        let container = template.container_of(service)?.name.clone();
+        for spec in &mut template.containers {
+            if spec.name != container {
+                continue;
+            }
+            let position = spec.env.iter().position(|variable| variable.name == name);
+            match (position, value) {
+                (Some(index), Some(value)) => {
+                    spec.env[index].value = Some(value.to_owned());
+                    spec.env[index].value_from = None;
+                }
+                (Some(index), None) => {
+                    spec.env.remove(index);
+                }
+                (None, Some(value)) => spec.env.push(EnvVar {
+                    name: name.to_owned(),
+                    value: Some(value.to_owned()),
+                    value_from: None,
+                }),
+                (None, None) => {}
+            }
+        }
+        state.roll_out(service, template)?;
+        state.tick();
+        Ok(())
+    }
+
     async fn create_object(&self, object: &CustomObject) -> Result<(), ClusterError> {
         let mut state = self.state();
         state.begin(Call::CreateObject(object.clone()))?;
@@ -779,7 +838,7 @@ mod tests {
 
     use super::{tail, Call, FakeCluster, Operation};
     use crate::cluster::{
-        Cluster, ClusterError, ContainerSpec, CustomKind, CustomObject, Description, Event,
+        Cluster, ClusterError, ContainerSpec, CustomKind, CustomObject, Description, EnvVar, Event,
         EventKind, LogQuery, MemoryLimit, ObjectRef, PodTemplate, Replicas, Resources, Rollback,
     };
 
@@ -1374,6 +1433,179 @@ mod tests {
         );
     }
 
+    fn env(cluster: &FakeCluster, service: Service) -> Vec<(String, Option<String>)> {
+        cluster.deployment(service).unwrap().template.containers[0]
+            .env
+            .iter()
+            .map(|variable| (variable.name.clone(), variable.value.clone()))
+            .collect()
+    }
+
+    fn variable(name: &str, value: &str) -> (String, Option<String>) {
+        (name.to_owned(), Some(value.to_owned()))
+    }
+
+    #[tokio::test]
+    async fn set_env_var_adds_a_variable_and_creates_a_revision() {
+        let cluster = FakeCluster::healthy();
+
+        cluster
+            .set_env_var(Service::Gateway, "UPSTREAM_TIMEOUT_MS", Some("1"))
+            .await
+            .unwrap();
+
+        assert_eq!(
+            env(&cluster, Service::Gateway),
+            [variable("UPSTREAM_TIMEOUT_MS", "1")]
+        );
+        assert_eq!(
+            cluster.deployment(Service::Gateway).unwrap().revision,
+            Some(2)
+        );
+        assert_eq!(env(&cluster, Service::Tasks), []);
+        assert_eq!(
+            cluster.calls(),
+            [Call::SetEnvVar {
+                service: Service::Gateway,
+                name: "UPSTREAM_TIMEOUT_MS".to_owned(),
+                value: Some("1".to_owned()),
+            }]
+        );
+    }
+
+    #[tokio::test]
+    async fn set_env_var_changes_a_variable_in_place() {
+        let cluster = FakeCluster::new();
+        let mut template = FakeCluster::template(Service::Tasks);
+        template.containers[0].env = vec![
+            EnvVar {
+                name: "NOTIFIER_URL".to_owned(),
+                value: Some("http://notifier:8080".to_owned()),
+                value_from: None,
+            },
+            EnvVar {
+                name: "DATABASE_URL".to_owned(),
+                value: None,
+                value_from: Some("secret tasks-db/url".to_owned()),
+            },
+            EnvVar {
+                name: "NOTIFIER_TIMEOUT_MS".to_owned(),
+                value: Some("2000".to_owned()),
+                value_from: None,
+            },
+        ];
+        cluster.add_deployment(Service::Tasks, 1, template);
+
+        cluster
+            .set_env_var(Service::Tasks, "NOTIFIER_URL", Some("http://nowhere:8080"))
+            .await
+            .unwrap();
+        cluster
+            .set_env_var(Service::Tasks, "DATABASE_URL", Some("postgres://db/tasks"))
+            .await
+            .unwrap();
+
+        let template = cluster.deployment(Service::Tasks).unwrap().template;
+        assert_eq!(
+            env(&cluster, Service::Tasks),
+            [
+                variable("NOTIFIER_URL", "http://nowhere:8080"),
+                variable("DATABASE_URL", "postgres://db/tasks"),
+                variable("NOTIFIER_TIMEOUT_MS", "2000"),
+            ]
+        );
+        // The value replaces the source it came from.
+        assert_eq!(template.containers[0].env[1].value_from, None);
+    }
+
+    #[tokio::test]
+    async fn set_env_var_removes_a_variable() {
+        let cluster = FakeCluster::healthy();
+        cluster
+            .set_env_var(Service::Gateway, "UPSTREAM_TIMEOUT_MS", Some("1"))
+            .await
+            .unwrap();
+
+        cluster
+            .set_env_var(Service::Gateway, "UPSTREAM_TIMEOUT_MS", None)
+            .await
+            .unwrap();
+
+        assert_eq!(env(&cluster, Service::Gateway), []);
+        // Back to the first template: its ReplicaSet returns under a new
+        // revision number.
+        let history = cluster.rollout_history(Service::Gateway).await.unwrap();
+        let summary: Vec<(u64, &str)> = history
+            .iter()
+            .map(|revision| (revision.revision, revision.replica_set.as_str()))
+            .collect();
+        assert_eq!(summary, [(2, "gateway-rs2"), (3, "gateway-rs1")]);
+    }
+
+    #[tokio::test]
+    async fn set_env_var_without_a_change_is_not_a_new_revision() {
+        let cluster = FakeCluster::healthy();
+
+        cluster
+            .set_env_var(Service::Gateway, "UPSTREAM_TIMEOUT_MS", None)
+            .await
+            .unwrap();
+        cluster
+            .set_env_var(Service::Gateway, "UPSTREAM_TIMEOUT_MS", Some("1"))
+            .await
+            .unwrap();
+        cluster
+            .set_env_var(Service::Gateway, "UPSTREAM_TIMEOUT_MS", Some("1"))
+            .await
+            .unwrap();
+
+        assert_eq!(
+            cluster.deployment(Service::Gateway).unwrap().revision,
+            Some(2)
+        );
+        assert_eq!(cluster.calls().len(), 3);
+    }
+
+    #[tokio::test]
+    async fn set_env_var_errors() {
+        let cluster = FakeCluster::new();
+        let mut template = FakeCluster::template(Service::Tasks);
+        template.containers[0].name = "app".to_owned();
+        template.containers.push(ContainerSpec {
+            name: "proxy".to_owned(),
+            image: "envoy:1".to_owned(),
+            env: vec![],
+            resources: Resources::default(),
+        });
+        cluster.add_deployment(Service::Tasks, 1, template);
+
+        assert_eq!(
+            cluster
+                .set_env_var(Service::Tasks, "NOTIFIER_TIMEOUT_MS", Some("1"))
+                .await,
+            Err(ClusterError::AmbiguousContainer {
+                service: Service::Tasks,
+                containers: vec!["app".to_owned(), "proxy".to_owned()],
+            })
+        );
+        assert_eq!(
+            cluster
+                .set_env_var(Service::Gateway, "UPSTREAM_TIMEOUT_MS", Some("1"))
+                .await,
+            Err(ClusterError::not_found("Deployment", "gateway"))
+        );
+        assert_eq!(
+            cluster.set_env_var(Service::Tasks, "A=B", Some("1")).await,
+            Err(ClusterError::Invalid(
+                "`A=B` is not a valid environment variable name".to_owned()
+            ))
+        );
+        assert_eq!(
+            cluster.deployment(Service::Tasks).unwrap().revision,
+            Some(1)
+        );
+    }
+
     #[tokio::test]
     async fn rollback_restores_the_previous_template_under_a_new_revision() {
         let cluster = FakeCluster::healthy();
@@ -1656,6 +1888,7 @@ mod tests {
             Operation::Restart,
             Operation::Rollback,
             Operation::SetMemoryLimit,
+            Operation::SetEnvVar,
             Operation::CreateObject,
             Operation::DeleteObject,
             Operation::ListObjects,
@@ -1680,6 +1913,12 @@ mod tests {
         assert_eq!(cluster.rollback(Service::Tasks).await, Err(down.clone()));
         assert_eq!(
             cluster.set_memory_limit(Service::Tasks, limit).await,
+            Err(down.clone())
+        );
+        assert_eq!(
+            cluster
+                .set_env_var(Service::Tasks, "NOTIFIER_TIMEOUT_MS", Some("1"))
+                .await,
             Err(down.clone())
         );
         assert_eq!(
