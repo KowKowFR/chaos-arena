@@ -88,7 +88,10 @@
 //!
 //! The stream carries Red's attack in clear and is for spectators only
 //! ([`common::Event`]). The bus has no notion of who subscribes: nothing that
-//! serves an agent may hold a [`LiveStream`] or a subscription.
+//! serves an agent may hold a [`LiveStream`] or a subscription. What an agent
+//! endpoint needs from the stream is to be woken up when the round or its
+//! phase changes (`docs/agent-api.md`, `GET /agents/rounds/current`):
+//! [`EventBus::round_changes`] says that, and nothing else.
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
@@ -211,6 +214,8 @@ struct Inner {
     live: broadcast::Sender<Arc<Event>>,
     /// `true` once the open streams must end.
     closing: watch::Sender<bool>,
+    /// `seq` of the newest event that opened a round or changed its phase.
+    round_changed: watch::Sender<u64>,
     store: Arc<dyn EventStore>,
     settings: Settings,
     /// Times a stream went back to the table after it started following the
@@ -250,11 +255,13 @@ impl EventBus {
         let (commands, queue) = mpsc::channel(COMMAND_QUEUE);
         let (live, _) = broadcast::channel(settings.broadcast_capacity);
         let (closing, _) = watch::channel(false);
+        let (round_changed, _) = watch::channel(0);
 
         tokio::spawn(
             Writer {
                 store: Arc::clone(&store),
                 live: live.clone(),
+                round_changed: round_changed.clone(),
                 queue,
                 text: TextBatches::new(settings.text_window, settings.max_text_bytes),
                 store_timeout: settings.store_timeout,
@@ -267,6 +274,7 @@ impl EventBus {
                 commands,
                 live,
                 closing,
+                round_changed,
                 store,
                 settings,
                 refills: Arc::new(AtomicU64::new(0)),
@@ -369,6 +377,29 @@ impl EventBus {
         self.inner.live.subscribe()
     }
 
+    /// A value that changes every time a round is opened, enters another
+    /// phase or finishes: the `seq` of the newest `round.opened`,
+    /// `round.phase` or `round.finished` event this bus stored, `0` before
+    /// the first one.
+    ///
+    /// It is a signal to look at the state again, for code that waits for a
+    /// round to move without being allowed to read the stream: the endpoints
+    /// of the agents. It says nothing of what happened, and not every value
+    /// is seen: a receiver that was busy finds the newest one.
+    ///
+    /// ```
+    /// # async fn example(events: referee::bus::EventBus) {
+    /// let mut changes = events.round_changes();
+    /// // Read the state of the round, answer if it moved; otherwise:
+    /// let _ = changes.changed().await;
+    /// # }
+    /// ```
+    #[must_use]
+    pub fn round_changes(&self) -> watch::Receiver<u64> {
+        // A new receiver has seen the current value: it waits for the next.
+        self.inner.round_changed.subscribe()
+    }
+
     /// Ends every open [`LiveStream`], and refuses new ones.
     ///
     /// Call it when the process is asked to stop: an open stream is a
@@ -425,6 +456,7 @@ impl std::fmt::Debug for EventBus {
 struct Writer {
     store: Arc<dyn EventStore>,
     live: broadcast::Sender<Arc<Event>>,
+    round_changed: watch::Sender<u64>,
     queue: mpsc::Receiver<Command>,
     text: TextBatches,
     store_timeout: Duration,
@@ -543,6 +575,14 @@ impl Writer {
         // subscriber the send fails, and the event is in the table for
         // whoever connects next.
         let _ = self.live.send(Arc::new(event.clone()));
+        if matches!(
+            event.payload,
+            EventPayload::RoundOpened(_)
+                | EventPayload::RoundPhase(_)
+                | EventPayload::RoundFinished(_)
+        ) {
+            self.round_changed.send_replace(event.seq);
+        }
         Ok(event)
     }
 }
@@ -622,6 +662,50 @@ mod tests {
         // The subscriber sees what was stored, not what was given.
         assert_eq!(*subscriber.try_recv().unwrap(), stored);
         assert_eq!(store.events(), [stored]);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn round_changes_wakes_up_when_a_round_opens_moves_or_finishes_and_only_then() {
+        let (bus, store) = EventBus::in_memory();
+        let instant = at("2026-12-07T14:45:08Z");
+        let mut changes = bus.round_changes();
+        assert_eq!(*changes.borrow_and_update(), 0);
+
+        // Nothing of this moves a round.
+        bus.text(round_id(1), Side::Blue, "thinking").await.unwrap();
+        bus.publish(round_id(1), instant, tool_call(Side::Blue))
+            .await
+            .unwrap();
+        store.set_available(false);
+        let refused = bus
+            .publish(round_id(1), instant, phase(Phase::Attack))
+            .await;
+        assert!(refused.is_err());
+        store.set_available(true);
+        assert!(!changes.has_changed().unwrap());
+        let waiting = timeout(Duration::from_secs(60), changes.changed()).await;
+        assert!(waiting.is_err(), "woken up for nothing");
+
+        for (payload, seq) in [
+            (testing::opened(1), 3),
+            (phase(Phase::Attack), 4),
+            (testing::finished(1), 5),
+        ] {
+            bus.publish(round_id(1), instant, payload).await.unwrap();
+
+            timeout(DEADLINE, changes.changed()).await.unwrap().unwrap();
+            assert_eq!(*changes.borrow_and_update(), seq);
+        }
+
+        // A receiver taken now is not woken up for the past.
+        let mut late = bus.round_changes();
+        assert_eq!(*late.borrow(), 5);
+        assert!(!late.has_changed().unwrap());
+        bus.publish(round_id(2), instant, testing::opened(2))
+            .await
+            .unwrap();
+        timeout(DEADLINE, late.changed()).await.unwrap().unwrap();
+        assert_eq!(*late.borrow(), 6);
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

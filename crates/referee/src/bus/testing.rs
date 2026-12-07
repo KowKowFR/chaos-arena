@@ -30,6 +30,20 @@ pub(crate) fn opened(number: u32) -> EventPayload {
     })
 }
 
+/// `round.finished` of round `number`, won by Blue.
+pub(crate) fn finished(number: u32) -> EventPayload {
+    EventPayload::RoundFinished(Round {
+        id: round_id(number),
+        tournament_id: TournamentId(Uuid::from_u128(7)),
+        number,
+        phase: Phase::Finished,
+        score: Score { red: 5, blue: 40 },
+        winner: Some(Side::Blue),
+        opened_at: at("2026-12-07T14:45:00Z"),
+        finished_at: Some(at("2026-12-07T14:55:00Z")),
+    })
+}
+
 pub(crate) fn phase(phase: Phase) -> EventPayload {
     EventPayload::RoundPhase(PhaseChange { phase })
 }
