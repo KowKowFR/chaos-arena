@@ -1,7 +1,7 @@
 //! Runs rounds, applies faults, executes agent tools, scores and streams events.
 
 use anyhow::Context;
-use referee::{server, telemetry, AppState, Config};
+use referee::{db, server, telemetry, AppState, Config};
 use tokio::net::TcpListener;
 
 #[tokio::main]
@@ -17,12 +17,23 @@ async fn main() -> anyhow::Result<()> {
         .local_addr()
         .context("failed to read the listening address")?;
 
-    let app = referee::app(AppState::new(config));
+    // The address is taken first: it is checked at once, while the database
+    // may take a while to answer.
+    let pool = db::connect(&config.database_url)
+        .await
+        .context("cannot connect to PostgreSQL")?;
+    db::migrate(&pool)
+        .await
+        .context("cannot apply the database migrations")?;
+    tracing::info!("database migrations applied");
+
+    let app = referee::app(AppState::new(config, pool.clone()));
 
     tracing::info!(%addr, "listening");
     server::serve(listener, app, shutdown)
         .await
         .context("server failed")?;
+    pool.close().await;
     tracing::info!("stopped");
 
     Ok(())
