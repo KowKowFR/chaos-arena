@@ -1,18 +1,21 @@
 //! HTTP client for `POST /v1/messages`.
 
 use std::fmt;
+use std::future::Future;
 use std::sync::Arc;
 use std::time::Duration;
 
 use reqwest::header::{HeaderMap, HeaderValue, CONTENT_TYPE};
 use reqwest::Url;
+use serde::Serialize;
 use serde_json::Value;
 
-use crate::error::Error;
+use crate::error::{Error, StreamError};
 use crate::retry::{
     is_retryable_status, parse_retry_after, parse_should_retry, random_unit, RetryPolicy, Sleeper,
     TokioSleeper,
 };
+use crate::stream::MessageStream;
 use crate::types::{MessagesRequest, MessagesResponse};
 
 /// Base URL of the Claude API.
@@ -53,6 +56,7 @@ pub struct ClientBuilder {
     api_key: ApiKey,
     retry: RetryPolicy,
     timeout: Duration,
+    stream_idle_timeout: Option<Duration>,
     sleeper: Arc<dyn Sleeper>,
 }
 
@@ -66,9 +70,28 @@ impl ClientBuilder {
 
     /// Sets the time limit of one HTTP attempt, from sending the request to
     /// the end of the response body. Defaults to [`DEFAULT_TIMEOUT`].
+    ///
+    /// A streamed response is not held to that limit as a whole: see
+    /// [`ClientBuilder::stream_idle_timeout`].
     #[must_use]
     pub fn timeout(mut self, timeout: Duration) -> Self {
         self.timeout = timeout;
+        self
+    }
+
+    /// Sets how long [`Client::stream_message`] waits without receiving
+    /// anything: for the response to start, then between two reads of its
+    /// body. Defaults to the value of [`ClientBuilder::timeout`].
+    ///
+    /// A stream has no limit on its total duration: a long answer is
+    /// healthy as long as it keeps coming. Keep the limit generous: nothing
+    /// documents how often the API sends its `ping` events, a pause of
+    /// several seconds before a block is normal, and by default a tool input
+    /// is sent only once each of its values is complete, so a value that is
+    /// long to generate is a silence too.
+    #[must_use]
+    pub fn stream_idle_timeout(mut self, timeout: Duration) -> Self {
+        self.stream_idle_timeout = Some(timeout);
         self
     }
 
@@ -101,14 +124,25 @@ impl ClientBuilder {
         headers.insert(API_VERSION_HEADER, HeaderValue::from_static(API_VERSION));
         headers.insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
 
+        let config_error = |error| Error::Config(format!("cannot build the HTTP client: {error}"));
         let http = reqwest::Client::builder()
-            .default_headers(headers)
+            .default_headers(headers.clone())
             .timeout(self.timeout)
             .build()
-            .map_err(|error| Error::Config(format!("cannot build the HTTP client: {error}")))?;
+            .map_err(config_error)?;
+        // Streams get their own client: a read timeout instead of a limit on
+        // the whole response.
+        let stream_idle_timeout = self.stream_idle_timeout.unwrap_or(self.timeout);
+        let stream_http = reqwest::Client::builder()
+            .default_headers(headers)
+            .read_timeout(stream_idle_timeout)
+            .build()
+            .map_err(config_error)?;
 
         Ok(Client {
             http,
+            stream_http,
+            stream_idle_timeout,
             endpoint,
             retry: self.retry,
             sleeper: self.sleeper,
@@ -132,12 +166,22 @@ fn messages_endpoint(base_url: &str) -> Result<Url, Error> {
     Ok(url)
 }
 
+/// Body of a streamed request: the request with `"stream": true`.
+#[derive(Serialize)]
+struct StreamingBody<'a> {
+    #[serde(flatten)]
+    request: &'a MessagesRequest,
+    stream: bool,
+}
+
 /// Client for the Claude Messages API.
 ///
-/// Cheap to clone: clones share the connection pool.
+/// Cheap to clone: clones share the connection pools.
 #[derive(Clone)]
 pub struct Client {
     http: reqwest::Client,
+    stream_http: reqwest::Client,
+    stream_idle_timeout: Duration,
     endpoint: Url,
     retry: RetryPolicy,
     sleeper: Arc<dyn Sleeper>,
@@ -149,6 +193,7 @@ impl fmt::Debug for Client {
             .field("endpoint", &self.endpoint.as_str())
             .field("api_key", &"<redacted>")
             .field("retry", &self.retry)
+            .field("stream_idle_timeout", &self.stream_idle_timeout)
             .field("sleeper", &self.sleeper)
             .finish_non_exhaustive()
     }
@@ -171,6 +216,7 @@ impl Client {
             api_key: ApiKey(api_key.into()),
             retry: RetryPolicy::default(),
             timeout: DEFAULT_TIMEOUT,
+            stream_idle_timeout: None,
             sleeper: Arc::new(TokioSleeper),
         }
     }
@@ -185,12 +231,67 @@ impl Client {
     ) -> Result<MessagesResponse, Error> {
         let body = serde_json::to_vec(request).map_err(Error::Encode)?;
         let betas = request.beta_features();
+        self.with_retries(|| self.attempt(body.clone(), &betas))
+            .await
+    }
+
+    /// Sends the request to `POST /v1/messages` with `"stream": true` and
+    /// returns the message as a stream, once the message has started.
+    ///
+    /// The [`MessageStream`] gives the text of the answer as it is written,
+    /// then the same [`MessagesResponse`] that [`Client::create_message`]
+    /// would have returned.
+    ///
+    /// # What is retried
+    ///
+    /// The request is retried as the [`RetryPolicy`] says, with one budget
+    /// of attempts, for as long as nothing of the message exists:
+    ///
+    /// - before the response: a connection failure, a response that does not
+    ///   start within the idle timeout, a 429 or 5xx status, exactly as for
+    ///   [`Client::create_message`];
+    /// - after a 200 but before the `message_start` event: an `error` event
+    ///   that the API would send as a 429 or a 5xx outside streaming (an
+    ///   `overloaded_error`, typically), a connection that is cut, an idle
+    ///   timeout. Such a failure that outlasts the attempts, or one that
+    ///   cannot be retried, is returned as [`Error::Stream`].
+    ///
+    /// Nothing is retried once this method has returned. From `message_start`
+    /// on, the model is writing a message that the caller may be showing as
+    /// it comes; a failure of the stream is returned by the
+    /// [`MessageStream`] as a [`StreamError`], which holds what was received
+    /// and tells whether anything was given to the caller, and the caller
+    /// decides.
+    ///
+    /// # Timeouts
+    ///
+    /// A stream has no limit on its total duration. The idle timeout of the
+    /// client (see [`ClientBuilder::stream_idle_timeout`]) bounds the wait
+    /// for the response to start, then every wait for more of its body.
+    pub async fn stream_message(&self, request: &MessagesRequest) -> Result<MessageStream, Error> {
+        let body = StreamingBody {
+            request,
+            stream: true,
+        };
+        let body = serde_json::to_vec(&body).map_err(Error::Encode)?;
+        let betas = request.beta_features();
+        self.with_retries(|| self.open_stream(body.clone(), &betas))
+            .await
+    }
+
+    /// Runs `attempt` until it succeeds, fails for good or runs out of
+    /// attempts, waiting between attempts as the retry policy says.
+    async fn with_retries<T, F, Fut>(&self, mut attempt_once: F) -> Result<T, Error>
+    where
+        F: FnMut() -> Fut,
+        Fut: Future<Output = Result<T, Box<Failure>>>,
+    {
         let max_attempts = self.retry.max_attempts.max(1);
         let mut attempt = 1;
 
         loop {
-            let failure = match self.attempt(body.clone(), &betas).await {
-                Ok(message) => return Ok(message),
+            let failure = match attempt_once().await {
+                Ok(value) => return Ok(value),
                 Err(failure) => failure,
             };
 
@@ -216,35 +317,65 @@ impl Client {
         }
     }
 
-    /// One HTTP attempt.
+    /// One HTTP attempt of a non-streaming request.
     async fn attempt(
         &self,
         body: Vec<u8>,
         betas: &[&'static str],
     ) -> Result<MessagesResponse, Box<Failure>> {
-        let mut request = self.http.post(self.endpoint.clone()).body(body);
+        let response = self.send(&self.http, body, betas).await?;
+        let status = response.status().as_u16();
+        let bytes = response.bytes().await.map_err(Failure::transport)?;
+
+        serde_json::from_slice(&bytes).map_err(|source| {
+            Box::new(Failure {
+                kind: FailureKind::Decode { status, source },
+                retryable: false,
+            })
+        })
+    }
+
+    /// One HTTP attempt of a streaming request, up to `message_start`.
+    async fn open_stream(
+        &self,
+        body: Vec<u8>,
+        betas: &[&'static str],
+    ) -> Result<MessageStream, Box<Failure>> {
+        let response = self.send(&self.stream_http, body, betas).await?;
+        let mut stream = MessageStream::new(response, self.stream_idle_timeout);
+        match stream.start().await {
+            Ok(()) => Ok(stream),
+            Err(error) => Err(Box::new(Failure {
+                retryable: error.is_transient(),
+                kind: FailureKind::Stream(error),
+            })),
+        }
+    }
+
+    /// Sends the body and returns the response when its status is a success;
+    /// an error status is read and returned as the failure it describes.
+    async fn send(
+        &self,
+        http: &reqwest::Client,
+        body: Vec<u8>,
+        betas: &[&'static str],
+    ) -> Result<reqwest::Response, Box<Failure>> {
+        let mut request = http.post(self.endpoint.clone()).body(body);
         if !betas.is_empty() {
             request = request.header(BETA_HEADER, betas.join(","));
         }
         let response = request.send().await.map_err(Failure::transport)?;
+        if response.status().is_success() {
+            return Ok(response);
+        }
 
         let status = response.status().as_u16();
         let headers = response.headers();
         let retry_after = header_str(headers, RETRY_AFTER_HEADER).and_then(parse_retry_after);
         let should_retry = header_str(headers, SHOULD_RETRY_HEADER).and_then(parse_should_retry);
         let request_id = header_str(headers, REQUEST_ID_HEADER).map(str::to_owned);
-        let success = response.status().is_success();
 
         let bytes = response.bytes().await.map_err(Failure::transport)?;
-
-        if success {
-            return serde_json::from_slice(&bytes).map_err(|source| {
-                Box::new(Failure {
-                    kind: FailureKind::Decode { status, source },
-                    retryable: false,
-                })
-            });
-        }
 
         let body = ErrorBody::parse(&bytes, status);
         let retryable = is_retryable_status(status, should_retry, body.error_code.as_deref());
@@ -339,6 +470,8 @@ enum FailureKind {
         message: String,
         error_code: Option<String>,
     },
+    /// The stream of a 200 response failed before `message_start`.
+    Stream(StreamError),
 }
 
 /// Short description for the retry log line. Holds no request content.
@@ -353,6 +486,10 @@ impl fmt::Display for FailureKind {
             } => match error_type {
                 Some(error_type) => write!(f, "HTTP {status} {error_type}"),
                 None => write!(f, "HTTP {status}"),
+            },
+            Self::Stream(error) => match error.error_type() {
+                Some(error_type) => write!(f, "stream failure before the message ({error_type})"),
+                None => f.write_str("stream failure before the message"),
             },
         }
     }
@@ -410,6 +547,7 @@ impl Failure {
                 request_id,
                 attempts,
             },
+            FailureKind::Stream(source) => Error::Stream { source, attempts },
         }
     }
 }
@@ -482,6 +620,7 @@ mod tests {
         let builder = Client::builder(DEFAULT_BASE_URL, KEY);
         assert_eq!(builder.retry, RetryPolicy::default());
         assert_eq!(builder.timeout, DEFAULT_TIMEOUT);
+        assert_eq!(builder.stream_idle_timeout, None);
 
         let builder = builder
             .retry_policy(RetryPolicy::none())
@@ -490,6 +629,41 @@ mod tests {
         assert_eq!(builder.retry, RetryPolicy::none());
         assert_eq!(builder.timeout, Duration::from_secs(5));
         assert_eq!(builder.build().unwrap().retry, RetryPolicy::none());
+    }
+
+    #[test]
+    fn stream_idle_timeout_defaults_to_the_request_timeout() {
+        let builder = Client::builder(DEFAULT_BASE_URL, KEY).timeout(Duration::from_secs(5));
+        assert_eq!(
+            builder.clone().build().unwrap().stream_idle_timeout,
+            Duration::from_secs(5)
+        );
+
+        let client = builder
+            .stream_idle_timeout(Duration::from_secs(90))
+            .build()
+            .unwrap();
+        assert_eq!(client.stream_idle_timeout, Duration::from_secs(90));
+    }
+
+    #[test]
+    fn streaming_body_is_the_request_with_stream_set() {
+        let request = MessagesRequest::new(
+            "claude-haiku-5-5",
+            16,
+            vec![crate::types::Message::user("Hi")],
+        );
+
+        let body = serde_json::to_string(&StreamingBody {
+            request: &request,
+            stream: true,
+        })
+        .unwrap();
+
+        assert_eq!(
+            body,
+            r#"{"model":"claude-haiku-5-5","max_tokens":16,"messages":[{"role":"user","content":[{"type":"text","text":"Hi"}]}],"stream":true}"#
+        );
     }
 
     #[test]

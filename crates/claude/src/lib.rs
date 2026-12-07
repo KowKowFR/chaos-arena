@@ -4,6 +4,7 @@
 //! `POST /v1/messages` with the `x-api-key` and `anthropic-version` headers,
 //! retries 429, 5xx and transient transport errors as its [`RetryPolicy`]
 //! says, and returns a typed [`MessagesResponse`] or an [`Error`].
+//! [`Client::stream_message`] does the same with a streamed response.
 //!
 //! The base URL and the API key are constructor inputs: the binary reads the
 //! key from its environment and passes it in, tests point the client at a
@@ -78,6 +79,65 @@
 //! # Ok(())
 //! # }
 //! ```
+//!
+//! # Streaming
+//!
+//! [`Client::stream_message`] sends the same request with `"stream": true`
+//! and returns a [`MessageStream`]: the text as the model writes it, then the
+//! same [`MessagesResponse`] that [`Client::create_message`] would have
+//! returned, so the conversation continues exactly as above.
+//!
+//! ```no_run
+//! use claude::{Client, MessagesRequest, NextStep, StreamUpdate, ThinkingConfig, ThinkingDisplay};
+//!
+//! # fn show(text: &str) {}
+//! # fn run(name: &str, input: &serde_json::Value) -> String { todo!() }
+//! # async fn example(client: Client, request: MessagesRequest) -> Result<(), Box<dyn std::error::Error>> {
+//! // Ask for the progress notes the model writes between two tool calls.
+//! let mut request =
+//!     request.thinking(ThinkingConfig::adaptive().display(ThinkingDisplay::Updates));
+//!
+//! let mut stream = client.stream_message(&request).await?;
+//! while let Some(update) = stream.next().await? {
+//!     match update {
+//!         StreamUpdate::Text { text, .. } | StreamUpdate::Thinking { text, .. } => show(&text),
+//!         _ => {}
+//!     }
+//! }
+//! let response = stream.finish().await?;
+//!
+//! if let NextStep::RunTools(calls) = response.next_step() {
+//!     let results = calls.iter().map(|call| call.result(run(&call.name, &call.input)));
+//!     let results = response.tool_results_message(results)?;
+//!     request.messages.push(response.assistant_message());
+//!     request.messages.push(results);
+//! }
+//! # Ok(())
+//! # }
+//! ```
+//!
+//! What a spectator can read while the model works:
+//!
+//! - the text of the answer, as [`StreamUpdate::Text`];
+//! - readable thinking, as [`StreamUpdate::Thinking`], only when the request
+//!   asks for it with [`ThinkingDisplay`]. This matters with tools: current
+//!   models put what they write between two tool calls in `thinking` blocks,
+//!   which stream empty by default.
+//!
+//! Tool input is never given in pieces. Its JSON arrives in fragments that
+//! are accumulated per content block and parsed when the block stops: a tool
+//! call comes whole in [`StreamUpdate::Block`] and in the final response.
+//!
+//! The request is retried, as the [`RetryPolicy`] says, until the message
+//! starts; a stream that fails later is never retried by the client, since
+//! its text may already be in front of spectators. The [`StreamError`] it
+//! returns holds what was received and tells whether anything was yielded.
+//! A stream has no limit on its total duration, only on its silences:
+//! [`ClientBuilder::stream_idle_timeout`].
+//!
+//! The three layers are usable on their own: [`SseDecoder`] turns the bytes
+//! of a body into server-sent events whatever the chunking, [`StreamEvent`]
+//! types them, and [`MessageAccumulator`] folds them into the response.
 
 mod accumulator;
 mod client;
@@ -86,16 +146,18 @@ mod error;
 mod events;
 mod retry;
 mod sse;
+mod stream;
 mod tools;
 mod types;
 
 pub use accumulator::{MessageAccumulator, PartialMessage, StreamUpdate};
 pub use client::{Client, ClientBuilder, API_VERSION, DEFAULT_BASE_URL, DEFAULT_TIMEOUT};
 pub use conversation::{NextStep, ToolResultsError, Truncation};
-pub use error::{Error, StreamErrorKind};
+pub use error::{Error, StreamError, StreamErrorKind};
 pub use events::{ContentDelta, StreamEvent};
 pub use retry::{RetryPolicy, Sleeper, TokioSleeper};
 pub use sse::{SseDecoder, SseEvent};
+pub use stream::MessageStream;
 pub use tools::{ToolChoice, ToolDefinition, ToolResultBlock, ToolResultContent, ToolUseBlock};
 pub use types::{
     ContentBlock, Message, MessagesRequest, MessagesResponse, Role, StopDetails, StopReason,
