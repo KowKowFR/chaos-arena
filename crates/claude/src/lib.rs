@@ -33,12 +33,14 @@
 mod client;
 mod error;
 mod retry;
+mod tools;
 mod types;
 
 pub use client::{Client, ClientBuilder, API_VERSION, DEFAULT_BASE_URL, DEFAULT_TIMEOUT};
 pub use error::Error;
 pub use retry::{RetryPolicy, Sleeper, TokioSleeper};
+pub use tools::{ToolChoice, ToolDefinition, ToolResultBlock, ToolResultContent, ToolUseBlock};
 pub use types::{
-    ContentBlock, Message, MessagesRequest, MessagesResponse, Role, StopReason, SystemPrompt,
-    TextBlock, Usage,
+    ContentBlock, Message, MessagesRequest, MessagesResponse, Role, StopDetails, StopReason,
+    SystemPrompt, TextBlock, Usage,
 };
