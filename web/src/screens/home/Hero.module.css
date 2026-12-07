@@ -1,0 +1,115 @@
+/* Hero of the Home page (design/reference/01-home.dc.html). The entrance of
+   each block is `.ca-up`, staggered by 0.1 s (design/DESIGN.md §5). */
+
+.hero {
+  padding-top: 64px;
+  text-align: center;
+}
+
+.mark {
+  display: flex;
+  justify-content: center;
+}
+
+/* Live score banner and its sample-data badge. */
+.liveRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  margin-top: 26px;
+  animation-delay: 0.1s;
+}
+
+.pill {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 4px 10px;
+  padding: 6px 14px 6px 8px;
+  border: 1px solid var(--bd);
+  border-radius: 999px;
+  background: var(--sf);
+  color: var(--mu);
+  font-size: 13px;
+  text-decoration: none;
+  transition:
+    transform 0.3s var(--ease-out),
+    opacity 0.2s,
+    background-color 0.45s ease,
+    border-color 0.45s ease,
+    color 0.45s ease;
+}
+
+.pill:hover {
+  transform: translateY(-2px);
+  opacity: 0.9;
+}
+
+.liveBadge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: var(--reS);
+  color: var(--re);
+  font-weight: 500;
+}
+
+.liveDot {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--re);
+}
+
+.score {
+  color: var(--tx);
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Hero title (design/DESIGN.md §3). */
+.title {
+  max-width: 900px;
+  margin: 26px auto 0;
+  font-size: clamp(44px, 6.6vw, 84px);
+  font-weight: 600;
+  line-height: 1.02;
+  letter-spacing: -0.05em;
+  animation-delay: 0.2s;
+}
+
+.titleNext {
+  color: var(--mu);
+}
+
+.verb {
+  color: var(--bl);
+}
+
+.caret {
+  font-weight: 300;
+}
+
+.subtitle {
+  max-width: 620px;
+  margin: 26px auto 0;
+  color: var(--mu);
+  font-size: 19px;
+  line-height: 1.6;
+  animation-delay: 0.3s;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 12px;
+  margin-top: 34px;
+  animation-delay: 0.4s;
+}
