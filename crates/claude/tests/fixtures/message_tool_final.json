@@ -1,0 +1,29 @@
+{
+  "id": "msg_01Bq9w938a90dw8r",
+  "type": "message",
+  "role": "assistant",
+  "model": "claude-sonnet-5-5",
+  "content": [
+    {
+      "type": "thinking",
+      "thinking": "",
+      "signature": "ErUBCkYIBxgCIkDf0Jm4h3rTqk2H5sM1pXc9vWn8yLb6ZaQeRt7uYiOo"
+    },
+    {
+      "type": "text",
+      "text": "It is 72°F and sunny in Paris right now."
+    }
+  ],
+  "stop_details": null,
+  "stop_reason": "end_turn",
+  "stop_sequence": null,
+  "usage": {
+    "cache_creation_input_tokens": 0,
+    "cache_read_input_tokens": 0,
+    "input_tokens": 521,
+    "output_tokens": 39,
+    "output_tokens_details": {
+      "thinking_tokens": 12
+    }
+  }
+}
