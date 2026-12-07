@@ -19,6 +19,10 @@ chrono = { version = "0.4", default-features = false }
 claude = { path = "crates/claude" }
 common = { path = "crates/common" }
 futures = "0.3"
+metrics = "0.25"
+# Only the recorder and its text rendering: the HTTP listener and the push
+# gateway of the default features are not used.
+metrics-exporter-prometheus = { version = "0.19", default-features = false }
 observability = { path = "crates/observability" }
 reqwest = "0.13"
 serde = { version = "1", features = ["derive"] }

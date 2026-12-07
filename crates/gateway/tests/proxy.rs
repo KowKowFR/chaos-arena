@@ -707,3 +707,112 @@ async fn the_probes_are_answered_by_the_gateway_and_never_proxied() {
     assert_eq!(response.status(), StatusCode::OK);
     assert_eq!(upstream.request_count(), 0);
 }
+
+async fn metrics_of(gateway: &Router) -> String {
+    let response = gateway
+        .clone()
+        .oneshot(request(Method::GET, "/metrics"))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    String::from_utf8(body_of(response).await.to_vec()).unwrap()
+}
+
+fn requests_total(method: &str, route: &str, status: u16, count: u64) -> String {
+    format!(
+        "http_server_requests_total{{method=\"{method}\",route=\"{route}\",status=\"{status}\"}} {count}\n"
+    )
+}
+
+#[tokio::test]
+async fn proxied_requests_are_counted_by_route_template_and_upstream_status() {
+    let upstream = Upstream::start(Reply::json(StatusCode::NOT_FOUND, "{}")).await;
+    let gateway = gateway(&upstream.url(), 1_000);
+
+    for uri in ["/api/tasks/1", "/api/tasks/2?fields=id", "/api/tasks"] {
+        gateway
+            .clone()
+            .oneshot(request(Method::GET, uri))
+            .await
+            .unwrap();
+    }
+
+    let text = metrics_of(&gateway).await;
+    assert!(
+        text.contains(&requests_total("GET", "/api/tasks/{id}", 404, 2)),
+        "{text}"
+    );
+    assert!(
+        text.contains(&requests_total("GET", "/api/tasks", 404, 1)),
+        "{text}"
+    );
+    assert!(!text.contains("/api/tasks/1"), "{text}");
+    // The scrape itself is answered by the gateway and not proxied.
+    assert_eq!(upstream.request_count(), 3);
+}
+
+#[tokio::test]
+async fn the_answers_of_the_gateway_itself_are_counted_as_errors() {
+    let slow =
+        Upstream::start(Reply::json(StatusCode::OK, "[]").after(Duration::from_secs(5))).await;
+    let timing_out = gateway(&slow.url(), 100);
+    let unreachable = gateway(&refusing_url().await, 1_000);
+
+    timing_out
+        .clone()
+        .oneshot(request(Method::GET, "/api/tasks"))
+        .await
+        .unwrap();
+    unreachable
+        .clone()
+        .oneshot(request(Method::POST, "/api/tasks"))
+        .await
+        .unwrap();
+    unreachable
+        .clone()
+        .oneshot(request(Method::GET, "/somewhere/else"))
+        .await
+        .unwrap();
+
+    let text = metrics_of(&timing_out).await;
+    assert!(
+        text.contains(&requests_total("GET", "/api/tasks", 504, 1)),
+        "{text}"
+    );
+    // The request was cut at the timeout of 100 ms: above 0.1 s, below 0.15 s.
+    let bucket = |le: &str| {
+        format!(
+            "http_server_request_duration_seconds_bucket{{method=\"GET\",route=\"/api/tasks\",status=\"504\",le=\"{le}\"}}"
+        )
+    };
+    assert!(text.contains(&format!("{} 0\n", bucket("0.1"))), "{text}");
+    assert!(text.contains(&format!("{} 1\n", bucket("0.5"))), "{text}");
+
+    let text = metrics_of(&unreachable).await;
+    assert!(
+        text.contains(&requests_total("POST", "/api/tasks", 502, 1)),
+        "{text}"
+    );
+    assert!(
+        text.contains(&requests_total("GET", "unmatched", 404, 1)),
+        "{text}"
+    );
+}
+
+#[tokio::test]
+async fn probes_and_scrapes_do_not_appear_in_the_request_metrics() {
+    let upstream = Upstream::start(Reply::new(StatusCode::OK, "")).await;
+    let gateway = gateway(&upstream.url(), 1_000);
+
+    for uri in ["/healthz", "/readyz", "/metrics"] {
+        let response = gateway
+            .clone()
+            .oneshot(request(Method::GET, uri))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK, "{uri}");
+    }
+
+    let text = metrics_of(&gateway).await;
+    assert!(!text.contains("http_server_requests_total{"), "{text}");
+}

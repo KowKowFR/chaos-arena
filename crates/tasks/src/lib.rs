@@ -28,6 +28,12 @@
 //! readiness: without it the service still serves every read and delete, and
 //! taking the service out of rotation would turn failed creates into a full
 //! outage.
+//!
+//! # Metrics
+//!
+//! `GET /metrics` exposes the count and the duration of the requests in the
+//! Prometheus text format, by method, route template and status. Probes and
+//! scrapes are not counted.
 
 use std::fmt;
 use std::net::SocketAddr;
@@ -341,7 +347,8 @@ struct AppState {
     notifier: Arc<dyn Notifier>,
 }
 
-/// Builds the router of the service: the task routes and the probes.
+/// Builds the router of the service: the task routes, the probes and the
+/// metrics endpoint.
 ///
 /// `pool` must point at a database on which [`MIGRATOR`] has run. `notifier`
 /// is called once for every task created. `readiness_timeout` is how long
@@ -764,6 +771,50 @@ mod tests {
             "{body}"
         );
         assert_eq!(body["error"], format!("postgres: {reason}"));
+    }
+
+    #[tokio::test]
+    async fn requests_are_counted_by_route_template_and_status() {
+        let (app, _) = app_without_database();
+        let id = "7b0e7f0e-9a4f-4c58-8f0e-2f6f0c6f1a11";
+
+        let requests = [
+            (Method::GET, format!("/api/tasks/{id}"), None),
+            (Method::DELETE, format!("/api/tasks/{id}"), None),
+            (
+                Method::POST,
+                "/api/tasks".to_owned(),
+                Some(r#"{"title":" "}"#),
+            ),
+            (Method::GET, "/api/unknown".to_owned(), None),
+            (Method::GET, "/healthz".to_owned(), None),
+        ];
+        for (method, uri, body) in requests {
+            send(app.clone(), method, &uri, body).await;
+        }
+
+        let request = Request::builder()
+            .uri("/metrics")
+            .body(Body::empty())
+            .unwrap();
+        let response = app.oneshot(request).await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let bytes = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+        let text = String::from_utf8(bytes.to_vec()).unwrap();
+
+        for labels in [
+            r#"method="GET",route="/api/tasks/{id}",status="500""#,
+            r#"method="DELETE",route="/api/tasks/{id}",status="500""#,
+            r#"method="POST",route="/api/tasks",status="422""#,
+            r#"method="GET",route="unmatched",status="404""#,
+        ] {
+            assert!(
+                text.contains(&format!("http_server_requests_total{{{labels}}} 1\n")),
+                "{labels}: {text}"
+            );
+        }
+        assert!(!text.contains(id), "{text}");
+        assert!(!text.contains("healthz"), "{text}");
     }
 
     #[test]

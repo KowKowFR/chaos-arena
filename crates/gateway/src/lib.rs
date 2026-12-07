@@ -21,6 +21,10 @@
 //!   never proxied. The gateway is alive as long as it serves HTTP; it is
 //!   ready when the `tasks` service is reachable (its `/healthz` answers
 //!   within the readiness timeout).
+//! - `GET /metrics` exposes the count and the duration of the requests in
+//!   the Prometheus text format, by method, route template and status. The
+//!   answers of the gateway itself (502, 504, 404) are counted like the ones
+//!   of the upstream; probes and scrapes are not counted.
 //! - Any other path is answered with `404 Not Found` by the gateway.
 
 mod config;
@@ -48,7 +52,7 @@ pub const SERVICE: &str = "gateway";
 
 /// Builds the gateway router: the proxied routes, with request id
 /// propagation applied to every request, including the ones that match no
-/// route, and the probes.
+/// route, the probes and the metrics endpoint.
 ///
 /// `readiness_timeout` is how long the `tasks` service may take to answer
 /// the readiness check.

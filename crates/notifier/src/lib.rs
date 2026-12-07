@@ -7,7 +7,9 @@
 //! be visible to its caller.
 //!
 //! `GET /healthz` and `GET /readyz` both answer `200` as long as the service
-//! serves HTTP: it has no dependency.
+//! serves HTTP: it has no dependency. `GET /metrics` exposes the count and
+//! the duration of the requests in the Prometheus text format, by method,
+//! route template and status; the simulated delay is part of the duration.
 
 use std::env::VarError;
 use std::net::SocketAddr;
@@ -183,7 +185,8 @@ struct AppState {
     notify_delay: Duration,
 }
 
-/// Builds the HTTP router of the service: the event route and the probes.
+/// Builds the HTTP router of the service: the event route, the probes and
+/// the metrics endpoint.
 pub fn app(config: &Config) -> Router {
     let router = Router::new()
         .route("/events", post(receive_event))

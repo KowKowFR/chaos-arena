@@ -281,3 +281,45 @@ async fn the_service_is_alive_and_ready_without_any_dependency() {
         assert_eq!(body, expected, "{uri}");
     }
 }
+
+#[tokio::test(start_paused = true)]
+async fn events_are_counted_and_timed_with_the_simulated_delay() {
+    let app = app(&config());
+    let accepted = post_events(task_created().to_string());
+    let rejected = post_events(json!({ "event": "task.created" }).to_string());
+    for request in [accepted, rejected] {
+        app.clone().oneshot(request).await.unwrap();
+    }
+
+    let scrape = Request::builder()
+        .method(Method::GET)
+        .uri("/metrics")
+        .body(Body::empty())
+        .unwrap();
+    let response = app.oneshot(scrape).await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let text = String::from_utf8(body_bytes(response).await).unwrap();
+
+    let accepted = r#"method="POST",route="/events",status="202""#;
+    let rejected = r#"method="POST",route="/events",status="422""#;
+    for labels in [accepted, rejected] {
+        assert!(
+            text.contains(&format!("http_server_requests_total{{{labels}}} 1\n")),
+            "{labels}: {text}"
+        );
+    }
+    // The accepted event waited for the delay of 200 ms, the rejected one did not.
+    let bucket = "http_server_request_duration_seconds_bucket";
+    assert!(
+        text.contains(&format!("{bucket}{{{accepted},le=\"0.15\"}} 0\n")),
+        "{text}"
+    );
+    assert!(
+        text.contains(&format!("{bucket}{{{accepted},le=\"0.25\"}} 1\n")),
+        "{text}"
+    );
+    assert!(
+        text.contains(&format!("{bucket}{{{rejected},le=\"0.005\"}} 1\n")),
+        "{text}"
+    );
+}
