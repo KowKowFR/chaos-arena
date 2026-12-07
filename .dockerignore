@@ -1,0 +1,24 @@
+# Build context of the Dockerfile: nothing enters it unless it is listed here.
+# Secrets, the Git history, build output and local folders (.env, .git/,
+# target/, .worktrees/, web/node_modules/) therefore stay out by default.
+*
+
+# Inputs of the Rust build: the same paths as the `rust` filter of the CI,
+# without rust-toolchain.toml (the builder image provides the compiler).
+!Cargo.toml
+!Cargo.lock
+!crates/
+!migrations/
+!.cargo/
+
+# Never part of the context, even inside the folders above.
+**/target/
+**/.env
+**/.env.*
+**/kubeconfig
+**/kubeconfig.*
+**/*.kubeconfig
+**/*.pem
+**/*.key
+**/credentials.toml
+**/.DS_Store
