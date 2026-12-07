@@ -1,0 +1,28 @@
+# Local development dependencies. Not used in the cluster: deployment is GitOps only.
+#
+# Every value has a development default, so the stack starts without a `.env`.
+# Copy `.env.example` to `.env` to override them.
+name: chaos-arena-dev
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-arena}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-arena}
+      POSTGRES_DB: ${POSTGRES_DB:-arena}
+    ports:
+      # Published on the loopback interface only.
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      # Probe over TCP: the server used while the image initialises the database
+      # listens on the Unix socket only, so it is never reported as ready.
+      test: ["CMD-SHELL", "pg_isready --host 127.0.0.1 --username \"$${POSTGRES_USER}\" --dbname \"$${POSTGRES_DB}\""]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+volumes:
+  postgres-data:
