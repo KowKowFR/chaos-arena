@@ -1,0 +1,27 @@
+/* A block marked `data-motion="paused"` by `useMotionGate` is off-screen or
+   in a hidden tab: the CSS animations inside it stop until it comes back.
+   The block itself is left alone, so its own scroll reveal keeps working. */
+[data-motion="paused"] *,
+[data-motion="paused"] *::before,
+[data-motion="paused"] *::after {
+  animation-play-state: paused !important;
+}
+
+/* Keyframes of design/tokens.css that have no class there, bound to the
+   timings of design/DESIGN.md. They are global classes because a CSS module
+   cannot name a keyframe defined outside of it. */
+
+/* Ring of the animated logo mark (§2). */
+.motion-spin {
+  animation: ca-spin 22s linear infinite;
+}
+
+/* Halo of the animated logo mark (§2). */
+.motion-halo {
+  animation: ca-halo 2.4s var(--ease-out) infinite;
+}
+
+/* Marquee (§5): the element holds its content twice and slides by half. */
+.motion-marquee {
+  animation: ca-marquee 28s linear infinite;
+}

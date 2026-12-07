@@ -7,15 +7,17 @@
 set dotenv-load
 
 compose := "docker compose --file docker-compose.dev.yml"
-database_url := env("DATABASE_URL", "postgres://arena:arena@127.0.0.1:5432/arena")
+# The referee has a database of its own, `referee`, next to the `arena` database
+# of the `tasks` service: each service keeps its own migration history.
+referee_database_url := env("REFEREE_DATABASE_URL", "postgres://arena:arena@127.0.0.1:5432/referee")
 
 # List the available recipes.
 default:
     @{{ just_executable() }} --list
 
-# Start PostgreSQL, then run the referee against it.
+# Start PostgreSQL, then run the referee against its own database.
 dev: db-up
-    DATABASE_URL={{ quote(database_url) }} cargo run --package referee
+    DATABASE_URL={{ quote(referee_database_url) }} cargo run --package referee
 
 # Run the web dev server.
 web-dev:
@@ -55,15 +57,16 @@ web-build:
 # Run every check required before pushing.
 check: lint test web-build
 
-# Start PostgreSQL and wait until it accepts connections.
+# Start PostgreSQL, wait until it accepts connections and create the `referee` database if it is missing.
 db-up:
     {{ compose }} up --detach --wait postgres
+    {{ compose }} exec --no-TTY postgres sh -c 'psql --username "$POSTGRES_USER" --dbname referee --command "SELECT 1" >/dev/null 2>&1 || createdb --username "$POSTGRES_USER" referee'
 
 # Stop PostgreSQL and keep its data.
 db-down:
     {{ compose }} down
 
-# Delete the local database and start again from an empty one.
+# Delete the local databases and start again from empty ones.
 db-reset:
     {{ compose }} down --volumes
-    {{ compose }} up --detach --wait postgres
+    @{{ just_executable() }} db-up

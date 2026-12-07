@@ -1,0 +1,458 @@
+# Agent API
+
+The contract between the referee and the Red and Blue agents. Agents never touch the cluster ([ADR 002](adr/002-referee-is-the-only-cluster-writer.md)): everything they do is one of the seven requests below, served by the referee under `/agents`.
+
+This document is meant to be precise enough to implement the referee side from (roadmap M3-06 to M3-10 and M3-14). The same contract exists as code in three places:
+
+| Where | What |
+| --- | --- |
+| `crates/common/src/agent_api/` | The request and response types, the paths, the headers and the error codes, with tests that pin their JSON |
+| `crates/agents/src/referee_client/` | `Referee`, the trait the agent loops and the baselines depend on, and `HttpReferee`, its HTTP client |
+| `crates/agents/src/referee_client/fake.rs` | `FakeReferee`, an in-memory referee that enforces these rules, for tests |
+
+Where the roadmap does not decide something, this document does not either: see [Open points](#open-points).
+
+## Conventions
+
+- **Base path**: `/agents`. Bodies are JSON (`Content-Type: application/json`) and follow the conventions of `common`: snake_case names, UUID strings for ids, RFC 3339 UTC timestamps, durations in milliseconds, optional fields written as `null` and accepted when left out, unknown fields ignored.
+- **Authentication**: every request carries `Authorization: Bearer <key>`. There is one key per side, and the referee derives the side of the caller from the key and from nothing else. No request names its side in the path.
+- **Idempotency**: every `POST` except the text one carries `Idempotency-Key: <uuid>`. See [Idempotency and retries](#idempotency-and-retries).
+- **Errors**: every error response has the body `{"error": {"code": "...", "message": "..."}}` that the referee already uses. `code` is for programs, `message` for people. See [Errors](#errors).
+- **Refusals are not errors**: a tool call or an attack that breaks a rule of the game is answered with `200` and a verdict. The agent loop hands the reason to its model and goes on.
+
+## Endpoints
+
+| Method and path | Caller | Phases | Request | Response | Errors |
+| --- | --- | --- | --- | --- | --- |
+| `GET /agents/rounds/current` | Red, Blue | any, also with no round | query `after`, `wait_ms` | `200` `CurrentRound` | `invalid_request`, `unauthorized` |
+| `GET /agents/rounds/{id}/briefing` | Red | `attack` | | `200` `RedBriefing` | `invalid_request`, `unauthorized`, `wrong_side`, `round_not_found`, `wrong_phase`, `round_finished` |
+| `POST /agents/rounds/{id}/attack` | Red | `attack` | `Attack` | `200` `AttackResponse` | the same, and `idempotency_key_reused` |
+| `POST /agents/rounds/{id}/tools` | Red, Blue | the caller's turn: `attack` for Red, `in_progress` for Blue | `ToolRequest` | `200` `ToolResponse` | `invalid_request`, `unauthorized`, `round_not_found`, `idempotency_key_reused`, `wrong_phase`, `round_finished` |
+| `POST /agents/rounds/{id}/diagnosis` | Blue | `in_progress` | `Diagnosis` | `200` `ToolResponse` | the same, and `wrong_side` |
+| `POST /agents/rounds/{id}/text` | Red, Blue | any but `finished` | `TextChunk` | `200` `TextAck` | `invalid_request`, `unauthorized`, `round_not_found`, `round_finished` |
+| `POST /agents/usage` | Red, Blue | any, `finished` included | `LlmUsage` | `204`, no body | `invalid_request`, `unauthorized`, `wrong_side`, `round_not_found`, `idempotency_key_reused` |
+
+Any endpoint can also answer `internal` (500), and an unknown path or method gets the existing `not_found` (404) and `method_not_allowed` (405).
+
+`{id}` is a `RoundId`. `Attack`, `Diagnosis`, `LlmUsage`, `Round`, `ToolCall`, `ToolResult`, `ToolVerdict` and `GradedDiagnosis` are the existing types of `common`; the others are in `common::agent_api`.
+
+## Turns
+
+An agent acts only on its turn. The referee is waiting for Red in `attack` and for Blue in `in_progress`, and for nobody in `open`, `recovering` and `finished` (`agent_api::side_to_move`).
+
+| Phase | Red may | Blue may |
+| --- | --- | --- |
+| `open` | watch, send text, report usage | watch, send text, report usage |
+| `attack` | read its briefing, attack, send text, report usage | watch, send text, report usage |
+| `in_progress` | watch, send text, report usage | call tools, declare, send text, report usage |
+| `recovering` | watch, send text, report usage | watch, send text, report usage |
+| `finished` | watch, report usage | watch, report usage |
+
+"Watch" is `GET /agents/rounds/current`. A request outside this table is answered `409 wrong_phase`, or `409 round_finished` once the round is over.
+
+## `GET /agents/rounds/current`
+
+How an agent learns which round is running, in which phase and whether it is its turn.
+
+Query parameters, both optional:
+
+| Parameter | Meaning |
+| --- | --- |
+| `after` | The `cursor` of the last answer the agent received |
+| `wait_ms` | How long the referee may hold the request while nothing changes, in milliseconds. Default `0` |
+
+Behaviour:
+
+- Without `after`, or when `after` differs from the current cursor, the referee answers at once.
+- When `after` is the current cursor, the referee holds the request until the cursor changes or `wait_ms` has passed, then answers with the current state. An unchanged answer is a normal `200` with the same cursor.
+- The referee may answer earlier than `wait_ms` for reasons of its own (a cap on held requests, a shutdown). It never holds a request longer.
+
+The cursor changes exactly when the current round changes or its phase changes. It is opaque to agents. The referee derives it from the state, not from a counter in memory, so that it stays valid across a restart: `"<round id>:<phase>"`, and a fixed word such as `idle` when there is no round.
+
+Response, `CurrentRound`:
+
+```json
+{
+  "cursor": "0193a0c2-7d1e-7b3a-9c4f-5e6a7b8c9d01:in_progress",
+  "side": "blue",
+  "now": "2026-12-07T14:47:00Z",
+  "status": {
+    "round": {
+      "id": "0193a0c2-7d1e-7b3a-9c4f-5e6a7b8c9d01",
+      "tournament_id": "0193a0c2-7d1e-7b3a-9c4f-5e6a7b8c9d00",
+      "number": 7,
+      "phase": "in_progress",
+      "score": { "red": 0, "blue": 0 },
+      "winner": null,
+      "opened_at": "2026-12-07T14:45:00Z",
+      "finished_at": null
+    },
+    "phase_deadline": "2026-12-07T14:52:00Z",
+    "budget": {
+      "calls": { "used": 0, "limit": 30 },
+      "actions": { "used": 0, "limit": 4 },
+      "diagnoses": { "used": 0, "limit": 3 }
+    }
+  }
+}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `side` | The side the key belongs to. An agent started with the other side's key finds out here and stops |
+| `now` | The referee's clock when it answered. Deadlines are compared with this, never with the agent's clock |
+| `status` | The most recent round, whatever its phase. A finished round stays until the next one opens. `null` when no round was opened yet |
+| `status.phase_deadline` | When the phase times out and the round ends. `null` once the round is finished |
+| `status.budget` | What the calling side has used in this round, so that an agent restarted in the middle of a round resumes without overspending |
+
+Nothing here reveals Red's attack, whichever side asks.
+
+**Why a long poll.** The agents are long-running processes and the network policy lets them reach only the referee and the model API (M4-13), so the referee cannot call them. Polling in a loop wastes requests and adds up to a poll interval of latency to every turn, on a clock that counts against the agent. A held request costs one request per `wait_ms` while nothing happens and returns within milliseconds of a change. It was preferred to a server-sent event stream because it needs no stream parser in the agents, a reconnection is just the next request, and the existing event stream cannot be reused: it carries `red.attack` and must never reach Blue.
+
+The client helper `wait_for_turn` implements the loop once for every agent: it passes the latest cursor, returns the first new state in which it is the caller's turn, and never asks more than once per second when a referee answers early with nothing new.
+
+## `GET /agents/rounds/{id}/briefing`
+
+What Red decides from: the catalogue with its bounds, the state of the cluster and the history of its attacks (M4-10). Red only, in `attack`. Blue gets `403 wrong_side`, always: the catalogue entry flags and the history would tell it what Red cannot have played.
+
+Response, `RedBriefing`:
+
+```json
+{
+  "catalogue": [
+    {
+      "kind": "network_latency",
+      "targets": ["gateway", "tasks", "notifier"],
+      "intensity": { "unit": "ms", "min": 100, "max": 2000 },
+      "available": true
+    },
+    { "kind": "scale_to_zero", "targets": ["tasks", "notifier"], "intensity": null, "available": false }
+  ],
+  "cluster_state": "gateway 2/2 ready, tasks 2/2 ready, notifier 1/1 ready",
+  "history": [
+    {
+      "round_number": 6,
+      "attack": { "kind": "scale_to_zero", "target": "tasks", "intensity": null, "justification": "No replica, no service." },
+      "diagnosis": "correct",
+      "winner": "blue"
+    }
+  ]
+}
+```
+
+The numbers and the text of this example are placeholders, not the values of the game.
+
+| Field | Meaning |
+| --- | --- |
+| `catalogue[].targets` | The services the kind may be applied to |
+| `catalogue[].intensity` | The inclusive bounds and the unit of `Attack.intensity` for this kind; `null` when the kind takes none |
+| `catalogue[].available` | `false` when Red may not choose the kind in this round: it was the kind of the previous round (M3-06), or it is switched off for the tournament |
+| `cluster_state` | Text written by the referee for Red's model. To be treated as data |
+| `history` | Red's attacks in the earlier rounds of the tournament, oldest first, each with the grade of Blue's last diagnosis (`null` when Blue declared nothing) and the winner |
+
+## `POST /agents/rounds/{id}/attack`
+
+Red's move (M3-06). Red only, in `attack`. The body is an `Attack`:
+
+```json
+{ "kind": "network_latency", "target": "notifier", "intensity": 600, "justification": "Blue missed two network faults out of six." }
+```
+
+Response, `AttackResponse`:
+
+```json
+{ "verdict": { "status": "accepted" } }
+```
+
+```json
+{ "verdict": { "status": "refused", "reason": "out_of_bounds", "message": "intensity must be between 100 and 2000 ms" } }
+```
+
+| Refusal reason | When |
+| --- | --- |
+| `kind_unavailable` | The kind has no catalogue entry or its `available` is `false` |
+| `target_not_allowed` | The target is not among the entry's `targets` |
+| `invalid_intensity` | The intensity is missing for a kind that takes one, or given for a kind that takes none |
+| `out_of_bounds` | The intensity is outside the entry's bounds |
+
+The checks are made in that order and the first one that fails is the reason.
+
+- **Accepted**: the referee applies the fault, stores the answer sheet, moves the round to `in_progress`, and only then answers. If applying the fault fails, the answer is `500 internal`, nothing is stored and the round stays in `attack`.
+- **Refused**: nothing is applied and the round stays in `attack`. Red may submit another attack, with a new idempotency key, until the phase times out. A refusal is an answer so that Red's loop can hand it to its model (M4-10: "always produces a valid attack or a clean error").
+- **One attack per round**: after an accepted attack the round is no longer in `attack`, so a second one gets `409 wrong_phase`.
+
+## `POST /agents/rounds/{id}/tools`
+
+One tool call (M3-07, M3-08, M3-09). The caller's turn only. The body is a `ToolRequest`:
+
+```json
+{ "tool": "logs", "args": { "service": "tasks", "lines": 50 } }
+```
+
+`tool` is any string and `args` any JSON object (it may be left out when empty).
+
+**Why one endpoint for every tool.** A model can ask for a tool that does not exist, or send arguments of the wrong shape, and M3-09 wants every verdict stored. With one endpoint per tool, `exec` would be a 404 and malformed arguments a 400: rejected by the HTTP layer, recorded nowhere, and indistinguishable for the agent from a bug in its client. With the name and the raw arguments in the body, such a call is a request like any other, the referee records it as a `ToolCall` with a refused verdict, and the agent loop forwards whatever its model asked for without judging it.
+
+Response, `ToolResponse`:
+
+```json
+{
+  "call": {
+    "id": "0193a0c2-7d1e-7b3a-9c4f-5e6a7b8c9d02",
+    "side": "blue",
+    "tool": "scale",
+    "args": { "service": "tasks", "replicas": 40 },
+    "verdict": { "status": "refused", "reason": "out_of_bounds", "message": "replicas must be between 1 and 5" }
+  },
+  "result": null,
+  "budget": {
+    "calls": { "used": 13, "limit": 30 },
+    "actions": { "used": 1, "limit": 4 },
+    "diagnoses": { "used": 0, "limit": 3 }
+  }
+}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `call` | The `ToolCall` exactly as the referee recorded it and emits it in `tool.call`: its id, the side, the tool and arguments as sent, and the `ToolVerdict` |
+| `result` | The `ToolResult` of an allowed call, as emitted in `tool.result`; `null` for a refused call. `output` is already truncated to 2,000 characters. `is_error: true` means the tool was allowed but failed to run (Prometheus unreachable, object not found): it is still a `200` |
+| `budget` | The budget of the calling side after this call, so the agent loop can tell its model what is left |
+
+### The tools and their arguments
+
+The arguments of each tool are a struct of `common::agent_api`, gathered in the `ToolArgs` enum. `ToolArgs::parse(tool, args)` reads raw arguments, and the model's tool definitions will be generated from the same structs (M4-08). The types check shapes only; the bounds are rules of the referee.
+
+| Tool | Kind | Arguments | Struct |
+| --- | --- | --- | --- |
+| `promql` | observation | `query`: string, a PromQL expression evaluated now | `PromqlArgs` |
+| `pods` | observation | `service`?: service, keep only its pods | `PodsArgs` |
+| `logs` | observation | `service`: service; `pod`?: string, read this pod only; `lines`?: integer, how many lines from the end; `previous`?: boolean (default `false`), read the previous run of the container | `LogsArgs` |
+| `events` | observation | `service`?: service, keep only the events about its deployment and pods | `EventsArgs` |
+| `describe` | observation | `kind`: `"deployment"` or `"pod"`; `name`: string | `DescribeArgs` |
+| `rollout_history` | observation | `service`: service | `RolloutHistoryArgs` |
+| `restart` | action | `service`: service | `RestartArgs` |
+| `scale` | action | `service`: service; `replicas`: integer, the referee allows 1 to 5 | `ScaleArgs` |
+| `rollback` | action | `service`: service | `RollbackArgs` |
+| `set_memory_limit` | action | `service`: service; `limit_mib`: integer, mebibytes, the referee allows up to 1024 (1 GiB) | `SetMemoryLimitArgs` |
+| `declare` | diagnosis | `service`: service; `kind`: fault kind | `Diagnosis` |
+
+A service is `"gateway"`, `"tasks"` or `"notifier"`. A `?` marks an optional argument: it may be left out or `null`. Unknown arguments are ignored.
+
+### Guardrails
+
+Red has no tool in this version: every tool call with Red's key is refused with `tool_not_allowed`. Blue's allow-list is the eleven tools above.
+
+The referee checks a call in this order, and the first check that fails is the reason of the refusal:
+
+1. **Call budget**: the side has no call left: `call_budget_exhausted`.
+2. **Allow-list**: the tool is not one the side may use, or does not exist: `tool_not_allowed`.
+3. **Shape**: a required argument is missing or a value has the wrong type: `invalid_arguments`.
+4. **Bounds**: `scale` outside 1 to 5 replicas, `set_memory_limit` above 1 GiB or of zero: `out_of_bounds`.
+5. **Limit of the kind**: an action when the four actions are used: `action_limit_reached`. A `declare` when the three attempts are used: `attempts_exhausted`.
+
+What is counted:
+
+| Quota | Counts | Does not count |
+| --- | --- | --- |
+| `calls` (30) | Every tool call the referee rules on: allowed or refused, `declare` included | A request answered with an HTTP error; the replay of an idempotency key; a call refused with `call_budget_exhausted` |
+| `actions` (4) | Action tools that were allowed | Refused actions |
+| `diagnoses` (3) | Diagnoses that were graded | Refused `declare` calls |
+
+Every call the referee rules on is stored in `tool_calls` and emitted as `tool.call`, refused ones included (M3-09). This matches what the Blue prompt tells its model: every request counts as spent, at most 4 of the 30 calls may be actions, and a declaration needs a call in reserve.
+
+## `POST /agents/rounds/{id}/diagnosis`
+
+Blue's diagnosis (M3-10). Blue only, in `in_progress`. The body is a `Diagnosis`:
+
+```json
+{ "service": "tasks", "kind": "packet_loss" }
+```
+
+It has exactly the effect and the answer of a `declare` tool call with these arguments: a `ToolResponse` whose `call.tool` is `declare` and whose `result.diagnosis` is the `GradedDiagnosis`.
+
+```json
+{
+  "call": {
+    "id": "0193a0c2-7d1e-7b3a-9c4f-5e6a7b8c9d02",
+    "side": "blue",
+    "tool": "declare",
+    "args": { "service": "tasks", "kind": "packet_loss" },
+    "verdict": { "status": "allowed" }
+  },
+  "result": {
+    "call_id": "0193a0c2-7d1e-7b3a-9c4f-5e6a7b8c9d02",
+    "output": "partial: 2 attempt(s) left",
+    "is_error": false,
+    "diagnosis": {
+      "diagnosis": { "service": "tasks", "kind": "packet_loss" },
+      "outcome": "partial",
+      "attempt": 1,
+      "attempts_left": 2
+    }
+  },
+  "budget": {
+    "calls": { "used": 9, "limit": 30 },
+    "actions": { "used": 0, "limit": 4 },
+    "diagnoses": { "used": 1, "limit": 3 }
+  }
+}
+```
+
+- **Grading**: `correct` when the service and the kind are those of the attack, `partial` when exactly one is, `wrong` when neither is. `output` and `message` never say which half of a `partial` is right.
+- **Correct**: the referee lifts the fault and moves the round to `recovering` before answering. From then on Blue's tool calls and diagnoses get `409 wrong_phase`: the round is over for Blue.
+- **Fourth attempt**: answered `200` with a refused verdict, `attempts_exhausted`. So is a diagnosis after the call budget, with `call_budget_exhausted`.
+- A body that is not a `Diagnosis` gets `400 invalid_request` and uses neither a call nor an attempt.
+
+**Why two ways to declare.** The roadmap names this endpoint, and a typed body is what the baselines and the scripts want. But a model can also write a malformed `declare`, which has to be recorded and refused like any other malformed call, and a typed endpoint cannot carry it. So the tools endpoint accepts `declare` with raw arguments, and this endpoint is the typed entry to the same operation. An agent loop sends everything its model asks for to the tools endpoint; code that already holds a `Diagnosis` uses this one.
+
+## `POST /agents/rounds/{id}/text`
+
+A piece of an agent's reasoning, for the spectators (M4-08). Both sides, in any phase but `finished`. The body is a `TextChunk`:
+
+```json
+{ "seq": 3, "text": "The p95 is above 300 ms. Which service is slow?" }
+```
+
+Response, `TextAck`: `{ "last_seq": 3 }`, the highest `seq` accepted from this side in this round.
+
+- **Deltas**: `text` is appended to what the side already wrote in the round. The referee re-emits it as `agent.text` events, batched every 100 ms (M3-13).
+- **Ordering**: `seq` numbers the chunks of one side in one round, from 1, by steps of 1. An agent sends one chunk at a time.
+- **Sent twice**: a chunk whose `seq` is lower than or equal to `last_seq` is dropped and answered `200`. Retrying a chunk is therefore always safe, and this endpoint needs no idempotency key.
+- **Lost**: when an agent gives up on a chunk, it goes on with the next number. The referee accepts the gap: a `seq` greater than `last_seq` is appended whatever the distance. That text is missing from the stream, and an older chunk that arrives later is dropped.
+- **Batching**: an agent does not send one request per token. It collects the deltas of its model and sends at most one chunk per 100 ms (`TextSequencer` numbers them).
+- **Never blocking**: text decides nothing. An agent logs a failure of this endpoint and carries on; it never stops a round over it.
+- An empty `text` or a `seq` of `0` gets `400 invalid_request`.
+
+## `POST /agents/usage`
+
+The usage of one model call (M3-14, M4-05). Both sides, at any time. The body is an `LlmUsage`; the response is `204` with no body.
+
+- **Exactly once**: the `Idempotency-Key` identifies the model call. The agent draws it when it makes the call and keeps it for every attempt to report it, in this process or after a restart. The referee stores a key once: a repeat with the same body is answered `204` and stores nothing, so the totals of a round are the sum of its calls.
+- **After the round**: accepted in every phase, `finished` included. A model call that was running when the round ended still cost its tokens.
+- `side` in the body must be the side of the key (`403 wrong_side`), and `round_id` must be a round the referee knows (`404 round_not_found`).
+
+## Errors
+
+| Code | Status | When |
+| --- | --- | --- |
+| `invalid_request` | 400 | The request cannot be read: malformed JSON, a body of the wrong shape, a missing or malformed `Idempotency-Key`, query parameter or round id, an empty text chunk |
+| `unauthorized` | 401 | The `Authorization` header is missing or malformed, or the key belongs to neither side |
+| `wrong_side` | 403 | The key is valid but the endpoint belongs to the other side, or a usage record names the other side |
+| `not_found` | 404 | No route matches the path |
+| `round_not_found` | 404 | The round id is unknown |
+| `method_not_allowed` | 405 | The route does not accept the method |
+| `wrong_phase` | 409 | The round is not finished, and not in a phase where the caller may send this request |
+| `round_finished` | 409 | The round is over, or its phase has passed its deadline |
+| `idempotency_key_reused` | 422 | The key was already used by this side for a different request |
+| `internal` | 500 | The referee failed. The cause is logged and never sent |
+
+The referee checks a request in this order, and answers with the first error it finds:
+
+1. the key (`unauthorized`);
+2. that the request can be read (`invalid_request`);
+3. that the endpoint, or the usage record, belongs to the caller's side (`wrong_side`);
+4. that the round exists (`round_not_found`);
+5. the idempotency key: a known key returns its stored answer, or `idempotency_key_reused`;
+6. the phase (`wrong_phase`, `round_finished`);
+7. the rules of the game, which produce a verdict and not an error.
+
+The key is checked before the phase on purpose: a retry of a request that moved the round forward (an accepted attack, a correct diagnosis) gets its stored answer, not `wrong_phase`.
+
+**The wrong key or the wrong side.** An agent with a key that is not a side key gets `401` on everything. An agent with the other side's key is, for the referee, the other side: it gets `403 wrong_side` on that side's endpoints and `tool_not_allowed` verdicts on its tools, and it sees its real side in `CurrentRound.side`. Neither is retried by the client. Error messages never contain a key.
+
+A client newer or older than the referee may meet a code it does not know: `ErrorCode` keeps it as text and the client falls back on the HTTP status.
+
+## When the round ends in the middle of an agent's work
+
+A round can end at any moment for an agent: the other side made it move, or a phase timed out while the agent was waiting for its model. The agent finds out through its next request:
+
+- Any request for that round except a usage report gets `409 round_finished`. A request sent at or after the deadline of the phase gets the same answer, even if the referee has not processed the timeout yet.
+- Blue after its correct diagnosis, and Red after its accepted attack, get `409 wrong_phase`.
+- A request that the referee had already ruled on before the round ended keeps its answer; one that arrives after is not recorded and spends nothing.
+
+The client returns both codes as `RefereeError::OutOfTurn`, apart from every other failure. An agent that receives it stops working on the round, reports the usage of the model calls it made (always accepted), and goes back to waiting for its next turn. Being told once that the round is over is expected; sending more requests for that round afterwards is a bug of the agent.
+
+## Idempotency and retries
+
+**Keys.** For each thing that must happen once (one tool call, one diagnosis, one attack, the usage of one model call), the agent draws a random UUID and sends it as `Idempotency-Key` on every HTTP attempt of that request.
+
+| The referee has | It does |
+| --- | --- |
+| never seen the key from this side | Processes the request and stores the answer with the key |
+| seen the key with the same request (path and body) | Returns the stored answer. Nothing runs again, no budget is spent again, no event is emitted again |
+| seen the key with a different request | Answers `422 idempotency_key_reused` |
+
+Rules for the referee:
+
+- Keys are scoped by side and kept for the whole tournament.
+- The key is stored in the same transaction as the record it protects (the `tool_calls`, `diagnoses`, `attacks` or `llm_calls` row), so that a crash cannot leave one without the other.
+- Only answers that were given are stored. A request that ended in a 5xx left no record and is processed again when retried.
+- If a tool call was recorded as allowed and the referee failed before storing its result, the replay returns a result with `is_error: true`. The tool never runs a second time.
+- Two requests with the same key that overlap are served one after the other; the second gets the answer of the first.
+- A refused attack and a refused tool call are stored answers like the others: sending them again returns the same refusal. A new attempt needs a new key.
+
+**Retries.** `HttpReferee` retries by itself, with the same key and body:
+
+| Failure | Retried |
+| --- | --- |
+| No complete response: connection failure, timeout, interrupted body | yes |
+| `5xx`, and `429` from a proxy | yes |
+| Any other `4xx`, including `wrong_phase` and `round_finished` | no |
+| A `2xx` whose body cannot be decoded | no |
+
+By default it makes 3 attempts, waiting 200 ms then 400 ms (doubling, capped at 2 s), with a timeout of 30 s per attempt; a held `GET /agents/rounds/current` gets its `wait_ms` on top. This is safe for every request of the API: the two `GET`s change nothing, the keyed `POST`s are answered from the store, and text chunks are de-duplicated by `seq`.
+
+When the client gives up, the caller may send the same request again later with the same key and loses nothing. For usage reports it should: that is what "exactly one record per model call" rests on.
+
+## Secrecy
+
+Nothing that reveals Red's attack may reach Blue before the round is finished:
+
+- `CurrentRound`, `ToolResponse`, `TextAck` and every error message carry nothing about the attack. A `Round` never contains it.
+- The briefing is closed to Blue.
+- The grade of a diagnosis says `correct`, `partial` or `wrong` and nothing more.
+- The observation tools show the target application, not the referee's work: `describe` is limited to deployments and pods, and the outputs of `pods`, `events` and `describe` must not show the objects the referee creates to inject a fault. This is a requirement on M3-07.
+- The spectator event stream (`/api/live`) is not part of this API and must not be reachable with a side key.
+
+## The fake referee
+
+`agents::referee_client::fake::FakeReferee` implements these rules in memory, behind the same `Referee` trait as the HTTP client:
+
+- scripted: a round with a given fault, a round waiting for Red with a given briefing, the rules (budgets, bounds), tool outputs per tool, grades, phase changes, lost requests and lost responses;
+- it records every request it received, the tool calls with their verdicts, the diagnoses, the text and the usage records;
+- it lists as violations the requests a correct agent never sends: a call after the budget, a fifth action, a fourth diagnosis, a Blue tool with Red's key, a request out of turn, a second request after being told the round is finished.
+
+It has no clock, no scoring and no simulated cluster. It does not serve HTTP: tests of the agent loops and the baselines depend on the trait, and `HttpReferee` is tested against a local HTTP server that checks the exact requests.
+
+## For the referee issues
+
+| Issue | What this contract asks of it |
+| --- | --- |
+| M3-06 | `briefing` and `attack`; the four refusal reasons; `available` from "same kind not twice in a row"; `attack` answers after the fault is applied |
+| M3-07, M3-08 | The tools endpoint with the argument structs; truncation; `is_error` results; the secrecy requirement on observation outputs |
+| M3-09 | Bearer keys, one per side; the allow-lists; the guardrail order and the counting table; every ruled call stored; the idempotency store |
+| M3-10 | The diagnosis endpoint as a typed `declare`; grading; `recovering` before the answer |
+| M3-13 | `text` with `seq`, re-emitted as `agent.text`; `GET /agents/rounds/current` wakes up on every phase change |
+| M3-14 | `usage` with the key as the identity of the model call, accepted after the round |
+| M3-03 | Requests at or after a phase deadline are answered `round_finished` |
+
+## Open points
+
+Nothing below is decided by the roadmap. The contract carries each of them as data the referee fills, or leaves it out, and none of the numbers in the examples is a decision.
+
+1. **How an agent learns what to play.** The tournament configuration chooses, per side, a model or a baseline (M5-06, M6-02). Nothing says how the agents process learns it. `CurrentRound` does not carry it, because the type of that configuration does not exist yet. Proposal: add the side's player (model id or baseline name) to `RoundStatus` once the tournament configuration type is in `common`.
+2. **The constants of the game for the prompts.** Blue's prompt needs the SLO thresholds, the name of the per-service latency series, the time Blue has and the scoring table as text. This API serves none of them. Proposal: a `GET /agents/rules` once M2-12 and M3-11 have fixed them, or the agents' own configuration.
+3. **The scoring table** (M3-11). Not part of this API. In particular it does not say whether a refused call, a `partial` or an unused attempt costs points.
+4. **The per-phase timeouts.** The state machine has defaults (1, 1, 5 and 3 minutes) that it documents as its own choice. The API only carries `phase_deadline`.
+5. **What `cluster_state` contains for Red.** Free text here. It could become a structure (pods per service, last SLO sample) once someone decides what Red should see.
+6. **The fault bounds and units** (M3-05). `IntensityBounds` carries whatever the catalogue says; whether every kind may hit every service is carried by `targets`.
+7. **What Red's history contains.** Here: the attack, the grade of Blue's last diagnosis and the winner. Whether Red should also see the scores or Blue's time to diagnose is open.
+8. **Tools for Red.** None in this version, so "Red cannot call Blue tools" is "Red can call no tool". If Red gets observation tools later, only its allow-list changes.
+9. **Whether refused attacks are limited.** Red may resubmit until the `attack` phase times out. M3-09's "30 calls per round" is applied to tool calls only.
+10. **What counts against each quota.** The counting table above is this contract's reading of M3-08 to M3-10 and of the Blue prompt. The alternative for `actions` and `diagnoses` (count refused ones too) is stricter and would also agree with the prompt.
+11. **Tools in `recovering`.** Blue can do nothing after a correct diagnosis, not even observe. The prompt tells it to stop, so nothing is lost, but letting it watch the recovery is a possible change.
+12. **Limits on text.** No maximum chunk size and no rate limit are fixed. The referee may refuse an oversized chunk with `invalid_request`.
+13. **Defaults of `logs`.** How many lines when `lines` is left out, and which pod when `pod` is left out, are the referee's choice (M3-07).
+14. **Key distribution and rotation** (M3-09, M4-13). The contract says one bearer key per side; how the keys reach the referee and the agents, and whether they change per tournament, is not decided.
+15. **An HTTP fake referee.** Left out: nothing needs it yet. If an end-to-end script wants to run the agents binary without a cluster, it is a thin HTTP layer over the same in-memory referee.

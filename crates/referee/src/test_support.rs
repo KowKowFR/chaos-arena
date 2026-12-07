@@ -28,8 +28,15 @@ pub(crate) fn config() -> Config {
 }
 
 /// An application state for tests.
+///
+/// Its pool points at nothing and connects only when a query needs it: enough
+/// for handlers that do not touch the database. Code that queries is tested
+/// against a real PostgreSQL, in `tests/postgres.rs`. Needs a Tokio runtime:
+/// call it from a `#[tokio::test]`.
 pub(crate) fn state() -> AppState {
-    AppState::new(config())
+    let config = config();
+    let db = crate::db::connect_lazy(&config.database_url).unwrap();
+    AppState::new(config, db)
 }
 
 /// Sends a request without a body to `app` and returns the status and the
