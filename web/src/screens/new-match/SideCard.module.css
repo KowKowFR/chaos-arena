@@ -1,0 +1,37 @@
+.card {
+  padding: 22px 22px 18px;
+}
+
+/* The control wraps under the title when the card is too narrow for both. */
+.header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.title {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.description {
+  margin: 8px 0 0;
+  color: var(--mu);
+  font-size: 13.5px;
+}
+
+.listTitle {
+  margin: 16px 0 0;
+  color: var(--mu);
+  font-size: 12.5px;
+}
+
+.list {
+  margin-top: 8px;
+}

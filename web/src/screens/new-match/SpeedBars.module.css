@@ -1,0 +1,31 @@
+.bars {
+  position: relative;
+  display: flex;
+  gap: 3px;
+}
+
+/* Read by assistive technology, not shown. */
+.text {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.bar {
+  width: 4px;
+  height: 12px;
+  border-radius: 2px;
+  background: var(--bd);
+}
+
+.red .on {
+  background: var(--re);
+}
+
+.blue .on {
+  background: var(--bl);
+}
