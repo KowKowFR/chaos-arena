@@ -1,0 +1,170 @@
+# Chaos Arena — UI/UX specification
+
+This folder is the reference for the web UI (milestone M5). Build the screens to match it.
+
+| Path | Content |
+| --- | --- |
+| `DESIGN.md` | This specification: principles, tokens, components, motion, every screen |
+| `tokens.css` | Colors (light and dark), radii, easing, fonts, motion classes. Import as-is |
+| `logo/` | Logo mark and lockups (light, dark, mono, animated) as SVG |
+| `reference/*.dc.html` | Mockup sources of each screen. Read them for exact layout, copy, spacing and the animation logic. They use a mockup runtime (`<x-dc>`, `{{holes}}`, `<sc-for>`, `<sc-if>`, a `renderVals()` class), so port them to React components; do not ship them. Data inside them is sample data. |
+
+## 1. Principles
+
+- **Language.** The reference mockups are written in French. The product UI is in English: translate their copy (the English wording used in this file is the reference), and keep every string in one place (`web/src/i18n/en.ts`) so a French version can be added later.
+
+- **Clean and modern.** Neutral surfaces, generous spacing, one accent per meaning. Red and blue are reserved for the two sides; green means healthy; amber means threshold or sample data.
+- **Light and dark are equal citizens.** Every screen works in both. The user toggles with a button; the choice is saved in `localStorage` and defaults to the system preference.
+- **Live by default.** The product is a match: numbers move, text types itself, lines extend. Motion explains what is happening, never decorates.
+- **Smooth motion.** Ease-out `cubic-bezier(.22,1,.36,1)` for entrances and value changes, ease-in-out `cubic-bezier(.65,0,.35,1)` for loops. Respect `prefers-reduced-motion`.
+- **Honest data.** Sample or estimated numbers carry an amber "Sample data" or "Estimate" badge.
+- **Accessible.** Real `<button>`, `<a>`, `<label>`; `aria-label` on icon buttons; `aria-pressed` / `aria-selected` on toggles and tabs; text contrast 4.5:1 minimum; color never the only signal (dots come with labels).
+
+## 2. Brand
+
+**Logo meaning**: two chevrons facing each other (red = attack, blue = defence) around a dot (the service), inside a dashed ring (the arena).
+
+- Mark: `logo/mark-light.svg`, `logo/mark-dark.svg`, `logo/mark-mono.svg` (uses `currentColor`).
+- Lockup with wordmark "Chaos Arena" in Geist 600, letter-spacing −0.045em: `logo/lockup-light.svg`, `logo/lockup-dark.svg`.
+- Animated mark: `logo/mark-animated.svg`. Chevrons move 5 px toward the center and back (2.4 s, ease-in-out), the dot emits a fading halo (2.4 s), the ring rotates (22 s, linear). Used on the home hero and the brand page.
+- In the UI chrome (sidebar, header) the mark is 26–30 px, static, colors from tokens (`--re`, `--bl`, `--tx`, ring `--mu` at 55 % opacity).
+
+## 3. Tokens
+
+See `tokens.css`. Summary:
+
+| Token | Light | Dark | Use |
+| --- | --- | --- | --- |
+| `--bg` | `#F7F7F8` | `#0B0C0F` | Page |
+| `--sf` | `#FFFFFF` | `#131418` | Cards |
+| `--sf2` | `#F1F2F4` | `#1A1C21` | Insets, tracks, terminals |
+| `--bd` | `#E6E7EA` | `#25272E` | Borders, grid lines |
+| `--tx` | `#0B0C0F` | `#EDEEF0` | Text, primary button |
+| `--mu` | `#5B616E` | `#9BA1AD` | Secondary text |
+| `--re` | `#E5484D` | `#FF6369` | Red side, errors |
+| `--bl` | `#3E63DD` | `#7C9CFF` | Blue side, main series |
+| `--gr` | `#2F9E68` | `#4CC38A` | Healthy, allowed |
+| `--am` | `#C9761F` | `#F0A04B` | Thresholds, sample data |
+
+**Typography**: Geist for UI, Geist Mono for numbers in tables, logs, commands, clocks and model ids. Use `font-variant-numeric: tabular-nums` for counters.
+
+| Role | Size / weight / tracking |
+| --- | --- |
+| Hero title | clamp(44px, 6.6vw, 84px) / 600 / −0.05em |
+| Page title | 34–36px / 600 / −0.035em |
+| Section title (marketing) | 42px / 600 / −0.035em |
+| Card title | 15–16px / 500–600 |
+| Big number | 30–44px / 600 / −0.04em |
+| Body | 15–17px / 400, line-height 1.6 |
+| Caption, labels | 12–13.5px / 400–500, color `--mu` |
+
+**Spacing**: 4 px base. Cards: padding 18–24 px, gap 12–16 px between cards. Page padding 44–56 px on desktop, 24 px on mobile. Content max width 1040–1180 px.
+
+**Radius**: 8 (buttons), 10–12 (inputs, rows, insets), 18 (cards), 22 (hero preview), 999 (pills).
+
+## 4. Components
+
+| Component | Spec |
+| --- | --- |
+| Primary button | Background `--tx`, text `--bg`, 500, padding 12–14 × 20–22, radius 12. Hover: translateY(−1/−2 px), opacity .9 |
+| Secondary button | Background `--sf`, 1 px `--bd` border, same metrics |
+| Icon button | 38–40 px square, radius 10, `aria-label` required |
+| Card | `--sf`, 1 px `--bd`, radius 18. Optional hover lift (−4/−5 px + `--sh`) on marketing cards only |
+| Segmented control | Track `--sf2` padding 4 radius 10–12; active segment `--sf` + small shadow; used for rounds, periods, AI/Baseline, result tabs |
+| Selectable option row | Radio dot (18 px, 5 px colored border when selected), title + description, selected state: colored border + tinted background + 3 px tinted ring |
+| Toggle switch | 30 × 18 track, 14 px knob, `--gr` when on, knob slides 12 px with ease-out .35 s |
+| Badge / pill | 12–13 px, 500, padding 3–5 × 9–11, radius 999, tinted background with matching text (`--reS`/`--re`, `--blS`/`--bl`, 14 % mix for green and amber) |
+| Live dot | 6–7 px circle with `.ca-live` pulse |
+| Side chip | 8 × 8 px square radius 3 in `--re` or `--bl` next to "Red" / "Blue" |
+| Terminal | `--sf2` or `--bg` inset, radius 12, Geist Mono 12.5 px, line-height 1.65–1.75; caret = 7 × 14 px block with `.ca-caret` |
+| Progress bar | 6–8 px track `--sf2`, fill animates `width` .4–.9 s ease-out |
+| Sidebar (app screens) | 220–248 px, logo, nav items with 16 px stroke icons (active: `--sf2` background, 500), footer with cluster status card and theme toggle. Wraps above content on narrow screens |
+
+Icons: 1.8 px stroke, round caps, 16–20 px, `currentColor`. No emoji.
+
+## 5. Motion catalogue
+
+| Motion | Where | Spec |
+| --- | --- | --- |
+| Entrance | Every screen | `ca-up` (16 px rise + fade, .8 s ease-out), staggered by .1 s per block |
+| Scroll reveal | Home sections | `ca-reveal` (CSS scroll-driven; falls back to visible) |
+| Theme switch | Everywhere | Color transitions .45 s |
+| Typing | Hero verb, agent reasoning, home preview terminal | Reveal characters progressively (≈ 2–5 chars per 100–200 ms) with a blinking caret |
+| Count-up | Home stats, usage KPIs | Values ease from 0 with cubic ease-out over ≈ 1 s; restart when the period changes |
+| Line drawing | Latency and token charts | Path extends as data arrives; head dot moves with `transform` transition matching the tick |
+| Flow dots | Live traffic map | Dots travel along each edge (`ca-flow`, 1.1 s). Degraded edge: red dashed stroke, dots red and slowed to 3.4 s |
+| Phase progress | Live header, home round steps | Segment fill animates width .5–.6 s ease-out; active step lifts 6 px with shadow |
+| Bars | Results, usage | Widths animate .9 s ease-out on load and on tab change |
+| Donut / gauge | Usage | `stroke-dasharray` grows with the count-up |
+| Blur reveal | Red's secret answer sheet | `filter: blur(7px) → none` and opacity .6 → 1 over .6 s |
+| Marquee | Home "Built with" | Infinite horizontal scroll, 28 s, edge fade mask |
+| Live dot | Anything live | Pulse 1.8 s |
+
+Update rates: live UI state at 5–10 Hz maximum; batch incoming text deltas every 100 ms.
+
+## 6. Screens
+
+All app screens share the sidebar layout. Marketing home uses a top navigation. Reference sources are in `reference/`.
+
+### 6.1 Brand page — `00-brand.dc.html`
+Light and dark lockups side by side with the animated mark and sample buttons and badges; color pairs (light/dark) for Red, Blue, Green, Amber, Background, Surface; typography samples. Internal page, optional in the product.
+
+### 6.2 Home — `01-home.dc.html`
+Top nav: logo, Live (with live dot), Tournaments, Usage, Brand, theme toggle, primary "Start a match".
+1. Hero: animated mark (96 px); live pill linking to Live ("Live · Round 07 · Blue 538 – Red 412", scores update); title "A model breaks it. / Another one [repairs | diagnoses | investigates | holds on]." with the verb typed and rotating every 3 s; subtitle; two CTAs.
+2. Live preview card (window chrome with three dots, round label, clock): left column with Red and Blue scores and model names plus Blue's terminal typing commands; right column with a p95 latency chart drawing in a loop with a moving head dot, threshold line in amber.
+3. Stats row (count-up): 8 fault types, 20 rounds per tournament, 5 models (4 Claude), 0 direct cluster access (green).
+4. Round steps: progress bar plus six cards (Calm, Attack, Detection, Repair, Back to green, Reveal); the active card cycles every 1.5 s and lifts.
+5. Security: "No AI touches the cluster." plus a list of referee verdicts (allowed / refused with reason) highlighted one after another.
+6. "Built with" marquee: Claude, Rust, axum, kube-rs, Chaos Mesh, Prometheus, Argo CD, GitHub Actions, k3d, k6.
+7. Dark CTA band (inverted colors) and footer.
+
+### 6.3 New match — `02-new-match.dc.html`
+1. Two side cards (Red · attack, Blue · defence). Each has an AI / Baseline segmented control.
+   - AI: model list with radio rows: Claude Opus 5.5 ("Recommended for Blue"), Claude Sonnet 5.5 ("Balanced"), Claude Haiku 5.5 ("Fastest"), Claude Fable 5.2 ("Max · Ultra"), Local model (Ollama, "Offline"). Each row shows a 3-bar speed indicator.
+   - Baseline: Red random or Blue runbook, single selected row.
+   - Defaults: Red = Sonnet 5.5, Blue = Opus 5.5.
+2. Claude connection: three option cards — Plan API credits (recommended), Claude Code session (`claude -p`, uses plan limits), Local Ollama — with an explanatory note that changes with the selection.
+3. Rules: rounds segmented control (5 / 10 / 20), max round duration 10 min, Blue budget 30 calls · 4 actions, eight fault toggles with their Chaos Mesh technique in mono.
+4. Sticky-looking summary bar: "Red model vs Blue model · N rounds · about X h · estimated credits", primary "Start the match" → Live.
+
+### 6.4 Live — `03-live.dc.html` (the main dashboard)
+1. Header: live badge, tournament and matchup, "Round 07 / 20", six-segment phase timeline (Calm, Attack, Detection, Repair, Back to green, Reveal), large mono clock "mm:ss of 10:00".
+2. Two agent cards:
+   - Icon tile, side name, state line with colored dot ("Thinking…", "Investigating · 3 searches", "Waiting for green"), big score, model id in mono.
+   - Reasoning terminal (fixed height, previous lines muted, current line typed with caret). Red's attack line shows masked parameters (`type=███████`) until reveal.
+   - Footer stats: input tokens, output tokens, tool calls / 30 (Blue) or attacks (Red), actions / 4 or thinking time.
+3. "Blue's searches, live": terminal listing each tool call: timestamp, colored kind tag (promql amber, k8s green, logs blue, declare red), command, and result line (red when it reveals a problem, green when it wins). Blinking cursor line at the bottom.
+4. Service traffic map: gateway → tasks → notifier, plus postgres under tasks; animated flow dots; the attacked edge turns red, dashed, slower, with a "+600 ms" label; three small cards with p95 per service.
+5. Latency chart: p95 of the gateway with grid, amber threshold, Blue area fill, attack marker (red dashed), diagnosis marker (green dashed), moving head dot, legend.
+6. Claude usage card: total round tokens with a Red/Blue split bar, monthly API credits bar ("$X / $100"), three mini stats (this round, tournament, LLM calls). "Sample" badge until real data.
+7. Rounds strip: 20 cells colored by winner, current one pulsing; Red's answer sheet chip blurred until revealed, with a "Reveal" button.
+
+### 6.5 Results — `04-results.dc.html`
+Header with tournament info and a sample-data badge; segmented tabs per matchup (Red AI vs Blue AI, Blue AI vs runbook, Red AI vs random); the question each matchup answers; four KPI cards; paired bars per fault type (series A blue, series B muted) animating on tab change; "Key takeaways" list with colored dots and a CTA to a lost round's replay; full table per fault (resolved, median detection, correct diagnosis, MTTR, advantage pill).
+
+### 6.6 Replay — `05-replay.dc.html`
+Back link; title "Why Blue lost this round" with winner and fault pills; player card (previous, play/pause, next, "Step n of N", time / 10:00, progress bar, clickable step pills colored by actor); step detail card (actor chip, verdict pill green or red, title, agent reasoning, a code panel with the call sent to the referee and its result); side cards "Points at this step" (two animated bars) and "Analysis" (what went wrong and the prompt fix). Play advances every 1.8 s.
+
+### 6.7 Usage — `06-usage.dc.html`
+Header with "Claude usage · plan API credits" and period segmented control (This round, This tournament, This month); four KPI cards (tokens consumed with live dot and count-up, credits used, tokens per won round, current rate with a moving sparkline); stacked token chart Red/Blue over the period with a left-to-right reveal; model donut (Opus, Sonnet, Haiku) with legend and roles; budget card (monthly credit ring, end-of-month projection bar, note that credits do not roll over); "Blue efficiency by model" bars (tokens per solved round, lower is better); recent calls list rotating; per-round table with stacked Red/Blue volume bars, cost and winner pill.
+
+## 7. Responsive behavior
+
+- ≥ 1280 px: layouts as in the references.
+- 768–1279 px: two-column rows wrap to one column; sidebar stays.
+- < 768 px: sidebar becomes a top block, cards full width, tables scroll horizontally inside their card, terminals keep a fixed height.
+
+## 8. Data mapping
+
+Each screen reads the referee API listed in `ROADMAP.md` (M3-13 live stream, M3-15 read API). Event-to-UI mapping:
+
+| Event | UI |
+| --- | --- |
+| `round.opened`, `round.phase`, `round.finished` | Phase timeline, clock, rounds strip |
+| `red.attack` | Red card (masked until finished), answer sheet |
+| `agent.text` | Typed reasoning lines |
+| `tool.call`, `tool.result` | Blue's searches terminal, counters |
+| `llm.usage` | Token counters, usage card, usage page |
+| `slo.sample` | Latency chart, traffic map, per-service p95 |
+| `score.updated` | Scores everywhere |

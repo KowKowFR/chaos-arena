@@ -1,0 +1,77 @@
+/* Chaos Arena — design tokens.
+   Apply `.ca` on the app root; add `.dark` for the dark theme.
+   Fonts: Geist (400, 500, 600, 700) and Geist Mono (400, 500) from Google Fonts. */
+
+.ca {
+  /* Surfaces */
+  --bg: #F7F7F8;        /* page background */
+  --sf: #FFFFFF;        /* cards, panels */
+  --sf2: #F1F2F4;       /* inset areas, tracks, terminals, segmented controls */
+  --bd: #E6E7EA;        /* borders, grid lines */
+
+  /* Text */
+  --tx: #0B0C0F;        /* primary text, primary button background */
+  --mu: #5B616E;        /* secondary text (passes 4.5:1 on --bg and --sf) */
+
+  /* Semantic */
+  --re: #E5484D;        /* Red side: attack, errors, degraded */
+  --bl: #3E63DD;        /* Blue side: defence, primary data series */
+  --gr: #2F9E68;        /* healthy SLO, success, allowed */
+  --am: #C9761F;        /* thresholds, warnings, sample-data badges */
+  --reS: #E5484D14;     /* Red tint (badges, selected cards, chart area) */
+  --blS: #3E63DD14;     /* Blue tint */
+
+  /* Elevation */
+  --sh: 0 1px 2px #0B0C0F0A, 0 12px 32px #0B0C0F12;
+
+  /* Shape and motion */
+  --radius-sm: 8px;     /* buttons, small chips */
+  --radius-md: 12px;    /* inputs, list rows, inner panels */
+  --radius-lg: 18px;    /* cards */
+  --radius-xl: 22px;    /* hero preview */
+  --ease-out: cubic-bezier(.22, 1, .36, 1);
+  --ease-in-out: cubic-bezier(.65, 0, .35, 1);
+  --font-sans: Geist, system-ui, sans-serif;
+  --font-mono: "Geist Mono", ui-monospace, monospace;
+}
+
+.ca.dark {
+  --bg: #0B0C0F;
+  --sf: #131418;
+  --sf2: #1A1C21;
+  --bd: #25272E;
+  --tx: #EDEEF0;
+  --mu: #9BA1AD;
+  --re: #FF6369;
+  --bl: #7C9CFF;
+  --gr: #4CC38A;
+  --am: #F0A04B;
+  --reS: #FF636918;
+  --blS: #7C9CFF1C;
+  --sh: 0 1px 2px #0008, 0 12px 36px #000A;
+}
+
+/* Smooth theme switch */
+.ca, .ca * {
+  transition: background-color .45s ease, border-color .45s ease, color .45s ease;
+}
+
+/* Motion library */
+@keyframes ca-up    { from { opacity: 0; transform: translateY(16px) } to { opacity: 1; transform: none } }
+@keyframes ca-soft  { 0%, 100% { opacity: 1; transform: scale(1) } 50% { opacity: .4; transform: scale(.8) } }
+@keyframes ca-blink { 50% { opacity: 0 } }
+@keyframes ca-spin  { to { transform: rotate(360deg) } }
+@keyframes ca-halo  { 0% { transform: scale(.6); opacity: .5 } 100% { transform: scale(3.2); opacity: 0 } }
+@keyframes ca-flow  { from { transform: translateX(0); opacity: 0 } 15%, 85% { opacity: 1 } to { transform: translateX(var(--flow-len, 54px)); opacity: 0 } }
+@keyframes ca-marquee { to { transform: translateX(-50%) } }
+
+.ca-up    { animation: ca-up .8s var(--ease-out) both }      /* entrance; stagger with animation-delay .1s steps */
+.ca-live  { animation: ca-soft 1.8s ease-in-out infinite }   /* "live" dots */
+.ca-caret { animation: ca-blink 1s steps(1) infinite }       /* typing caret */
+.ca-reveal { animation: ca-up linear both; animation-timeline: view(); animation-range: entry 0% cover 28% } /* scroll reveal */
+.ca-lift  { transition: transform .45s var(--ease-out), box-shadow .45s ease, border-color .3s ease }
+.ca-lift:hover { transform: translateY(-4px); box-shadow: var(--sh) }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition: none !important }
+}

@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="360" height="64" viewBox="0 0 360 64">
+  <circle cx="32" cy="32" r="29" fill="none" stroke="#4A4E58" stroke-width="2.5" stroke-dasharray="3 5"/>
+  <path d="M12 18h7l8 14-8 14h-7l8-14z" fill="#FF6369"/>
+  <path d="M52 18h-7l-8 14 8 14h7l-8-14z" fill="#7C9CFF"/>
+  <circle cx="32" cy="32" r="3.6" fill="#EDEEF0"/>
+  <text x="80" y="43" font-family="Geist, system-ui, sans-serif" font-size="32" font-weight="600" letter-spacing="-1.4" fill="#EDEEF0">Chaos Arena</text>
+</svg>
