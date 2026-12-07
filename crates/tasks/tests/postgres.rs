@@ -10,6 +10,8 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+mod support;
+
 use std::io::Write;
 use std::str::FromStr;
 use std::sync::{Arc, Mutex};
@@ -24,6 +26,7 @@ use axum::{Json, Router};
 use serde_json::{json, Value};
 use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
 use sqlx::{AssertSqlSafe, PgPool};
+use support::{completed, serve_alone};
 use tasks::notifier::{HttpNotifier, Notifier, NotifyError};
 use tasks::{Task, MIGRATOR};
 use tokio::net::TcpListener;
@@ -555,6 +558,130 @@ async fn served_over_http_with_the_http_notifier() {
         .unwrap();
     assert_eq!(fetched, task);
 
+    db.drop().await;
+}
+
+/// Acceptance of the request ids: one request goes through the three real
+/// services, `gateway → tasks → notifier`, each with its own log output, and
+/// the same id is found in the log lines of all three.
+#[tokio::test]
+async fn one_request_is_followed_across_the_logs_of_the_three_services() {
+    let Some(db) = TestDb::create().await else {
+        return;
+    };
+
+    let notifier = serve_alone("notifier", || async {
+        let config = notifier::Config {
+            notify_delay: Duration::from_millis(10),
+            ..notifier::Config::default()
+        };
+        notifier::app(&config)
+    });
+    let notifier_url = notifier.url.clone();
+    // Same database and same schema as the test, on a pool that belongs to
+    // the runtime of the service.
+    let options = (*db.pool.connect_options()).clone();
+    let tasks = serve_alone("tasks", move || async move {
+        let pool = PgPoolOptions::new()
+            .max_connections(2)
+            .acquire_timeout(Duration::from_secs(10))
+            .connect_with(options)
+            .await
+            .unwrap();
+        let notifier = HttpNotifier::new(&notifier_url, Duration::from_secs(5)).unwrap();
+        tasks::app(pool, Arc::new(notifier), Duration::from_secs(5))
+    });
+    let tasks_url = tasks.url.parse().unwrap();
+    let gateway = serve_alone("gateway", move || async move {
+        let tasks = gateway::TasksClient::new(tasks_url, Duration::from_secs(10)).unwrap();
+        gateway::app(tasks, Duration::from_secs(5))
+    });
+    let client = reqwest::Client::builder().no_proxy().build().unwrap();
+
+    // An id chosen by the client is kept all the way down.
+    let response = client
+        .post(format!("{}/api/tasks", gateway.url))
+        .header("x-request-id", "follow-me-1")
+        .json(&json!({ "title": "Followed across three services" }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), reqwest::StatusCode::CREATED);
+    assert_eq!(response.headers()["x-request-id"], "follow-me-1");
+    let task: Task = response.json().await.unwrap();
+
+    completed(
+        &gateway.lines_of("follow-me-1"),
+        "gateway",
+        "/api/tasks",
+        201,
+    );
+    completed(&tasks.lines_of("follow-me-1"), "tasks", "/api/tasks", 201);
+    let notifier_lines = notifier.lines_of("follow-me-1");
+    completed(&notifier_lines, "notifier", "/events", 202);
+    // Not only the closing line: every line written for the request has the id.
+    let sent = notifier_lines
+        .iter()
+        .find(|line| line["message"] == "notification sent")
+        .expect("the notifier logs the notification with the request id");
+    assert_eq!(sent["task_id"], task.id.to_string());
+
+    // Without an id from the client, the gateway generates the one the two
+    // other services log.
+    let response = client
+        .post(format!("{}/api/tasks", gateway.url))
+        .json(&json!({ "title": "Followed with a generated id" }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), reqwest::StatusCode::CREATED);
+    let generated = response.headers()["x-request-id"]
+        .to_str()
+        .unwrap()
+        .to_owned();
+    assert_eq!(Uuid::parse_str(&generated).unwrap().get_version_num(), 4);
+    completed(&gateway.lines_of(&generated), "gateway", "/api/tasks", 201);
+    completed(&tasks.lines_of(&generated), "tasks", "/api/tasks", 201);
+    completed(&notifier.lines_of(&generated), "notifier", "/events", 202);
+
+    // A read stops at `tasks`: the notifier never sees its id.
+    let response = client
+        .get(format!("{}/api/tasks/{}", gateway.url, task.id))
+        .header("x-request-id", "follow-me-2")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), reqwest::StatusCode::OK);
+    completed(
+        &gateway.lines_of("follow-me-2"),
+        "gateway",
+        "/api/tasks/{id}",
+        200,
+    );
+    completed(
+        &tasks.lines_of("follow-me-2"),
+        "tasks",
+        "/api/tasks/{id}",
+        200,
+    );
+    assert!(notifier.lines_of("follow-me-2").is_empty());
+
+    // Every line of the three outputs is one JSON object naming its service,
+    // and no line shows the connection string of the database.
+    for (service, served) in [
+        ("gateway", &gateway),
+        ("tasks", &tasks),
+        ("notifier", &notifier),
+    ] {
+        let lines = served.lines();
+        assert!(!lines.is_empty(), "{service}");
+        for line in &lines {
+            assert_eq!(line["service"], service, "{line}");
+            assert!(!line.to_string().contains("arena:arena"), "{line}");
+        }
+    }
+
+    drop((gateway, tasks, notifier));
     db.drop().await;
 }
 

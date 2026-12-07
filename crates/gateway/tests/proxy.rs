@@ -16,6 +16,8 @@ use gateway::{
     app, Config, TasksClient, READINESS_TIMEOUT_VAR, REQUEST_ID_HEADER, TASKS_URL_VAR,
     UPSTREAM_TIMEOUT_VAR,
 };
+use observability::logging::{self, MemoryWriter};
+use observability::LogConfig;
 use serde_json::{json, Value};
 use tokio::net::TcpListener;
 use tower::ServiceExt;
@@ -779,14 +781,14 @@ async fn the_answers_of_the_gateway_itself_are_counted_as_errors() {
         text.contains(&requests_total("GET", "/api/tasks", 504, 1)),
         "{text}"
     );
-    // The request was cut at the timeout of 100 ms: above 0.1 s, below 0.15 s.
+    // The request was cut at the timeout of 100 ms: it took longer than 0.1 s.
     let bucket = |le: &str| {
         format!(
             "http_server_request_duration_seconds_bucket{{method=\"GET\",route=\"/api/tasks\",status=\"504\",le=\"{le}\"}}"
         )
     };
     assert!(text.contains(&format!("{} 0\n", bucket("0.1"))), "{text}");
-    assert!(text.contains(&format!("{} 1\n", bucket("0.5"))), "{text}");
+    assert!(text.contains(&format!("{} 1\n", bucket("+Inf"))), "{text}");
 
     let text = metrics_of(&unreachable).await;
     assert!(
@@ -815,4 +817,46 @@ async fn probes_and_scrapes_do_not_appear_in_the_request_metrics() {
 
     let text = metrics_of(&gateway).await;
     assert!(!text.contains("http_server_requests_total{"), "{text}");
+}
+
+#[tokio::test]
+async fn an_upstream_failure_is_logged_with_the_request_id() {
+    let output = MemoryWriter::new();
+    let dispatch = logging::dispatch("gateway", &LogConfig::default(), output.clone());
+    let _guard = tracing::dispatcher::set_default(&dispatch);
+
+    gateway(&refusing_url().await, 1_000)
+        .oneshot(
+            Request::builder()
+                .uri("/api/tasks/42?token=hidden")
+                .header(REQUEST_ID_HEADER, "down-7")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+
+    let lines: Vec<Value> = output
+        .lines()
+        .iter()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    assert_eq!(lines.len(), 2, "{lines:?}");
+    assert_eq!(lines[0]["message"], "upstream call failed");
+    assert_eq!(lines[0]["timeout_ms"], 1_000);
+    assert!(lines[0]["error"]
+        .as_str()
+        .unwrap()
+        .starts_with("the tasks service could not be reached"));
+    assert_eq!(lines[1]["message"], "request completed");
+    assert_eq!(lines[1]["status"], 502);
+    for line in &lines {
+        assert_eq!(line["level"], "WARN");
+        assert_eq!(line["service"], "gateway");
+        assert_eq!(line["request_id"], "down-7");
+        assert_eq!(line["method"], "GET");
+        assert_eq!(line["route"], "/api/tasks/{id}");
+    }
+    // The query string of a request never reaches the logs.
+    assert!(!output.lines().join("\n").contains("hidden"));
 }

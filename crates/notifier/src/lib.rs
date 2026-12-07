@@ -10,6 +10,12 @@
 //! serves HTTP: it has no dependency. `GET /metrics` exposes the count and
 //! the duration of the requests in the Prometheus text format, by method,
 //! route template and status; the simulated delay is part of the duration.
+//!
+//! Logs are one JSON object per line, or readable text with
+//! `LOG_FORMAT=text`. A request keeps the `x-request-id` it arrives with (the
+//! `tasks` service forwards the one of the gateway) and gets a new one
+//! otherwise; the id is echoed on the response and written on every log line
+//! of the request.
 
 use std::env::VarError;
 use std::net::SocketAddr;
@@ -21,12 +27,12 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::routing::post;
 use axum::{Json, Router};
-use observability::Readiness;
+use observability::{LogConfig, Readiness, LOG_FORMAT_VAR, LOG_LEVEL_VAR};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 use uuid::Uuid;
 
-/// Name of the service in its probes.
+/// Name of the service in its probes and in its logs.
 pub const SERVICE: &str = "notifier";
 
 /// Environment variable holding the address the server listens on.
@@ -46,6 +52,9 @@ pub struct Config {
     pub listen_addr: SocketAddr,
     /// How long sending one notification takes (`NOTIFY_DELAY_MS`, default 50 ms).
     pub notify_delay: Duration,
+    /// Log output (`LOG_FORMAT`, `json` or `text`, default `json`, and
+    /// `LOG_LEVEL`, default `info`).
+    pub log: LogConfig,
 }
 
 impl Default for Config {
@@ -53,6 +62,7 @@ impl Default for Config {
         Self {
             listen_addr: SocketAddr::from(([0, 0, 0, 0], 8080)),
             notify_delay: DEFAULT_NOTIFY_DELAY,
+            log: LogConfig::default(),
         }
     }
 }
@@ -79,11 +89,7 @@ impl Config {
     ///
     /// Returns an error when a variable is set to a value that cannot be parsed.
     pub fn from_env() -> Result<Self, ConfigError> {
-        Self::from_lookup(|name| match std::env::var(name) {
-            Ok(value) => Ok(Some(value)),
-            Err(VarError::NotPresent) => Ok(None),
-            Err(VarError::NotUnicode(_)) => Err(ConfigError::NotUnicode { name }),
-        })
+        Self::from_lookup(Self::env_lookup)
     }
 
     /// Builds the configuration from `lookup`, which returns the value of a
@@ -120,7 +126,49 @@ impl Config {
             config.notify_delay = Duration::from_millis(millis);
         }
 
+        config.log = Self::log_from_lookup(&lookup)?;
+
         Ok(config)
+    }
+
+    /// Reads `LOG_FORMAT` and `LOG_LEVEL` from `lookup`.
+    ///
+    /// `main` calls it on its own when the rest of the configuration is
+    /// invalid, so the error is still logged in the format that was asked for.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when `lookup` fails or a value cannot be parsed.
+    pub fn log_from_lookup(
+        lookup: impl Fn(&'static str) -> Result<Option<String>, ConfigError>,
+    ) -> Result<LogConfig, ConfigError> {
+        let format = lookup(LOG_FORMAT_VAR)?;
+        let level = lookup(LOG_LEVEL_VAR)?;
+        LogConfig::from_values(format.as_deref(), level.as_deref()).map_err(|error| {
+            ConfigError::Invalid {
+                name: error.name,
+                value: error.value,
+                reason: error.reason,
+            }
+        })
+    }
+
+    /// Looks a variable up in the process environment.
+    fn env_lookup(name: &'static str) -> Result<Option<String>, ConfigError> {
+        match std::env::var(name) {
+            Ok(value) => Ok(Some(value)),
+            Err(VarError::NotPresent) => Ok(None),
+            Err(VarError::NotUnicode(_)) => Err(ConfigError::NotUnicode { name }),
+        }
+    }
+
+    /// Reads `LOG_FORMAT` and `LOG_LEVEL` from the process environment.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when a variable is set to a value that cannot be parsed.
+    pub fn log_from_env() -> Result<LogConfig, ConfigError> {
+        Self::log_from_lookup(Self::env_lookup)
     }
 }
 
@@ -290,6 +338,39 @@ mod tests {
     }
 
     #[test]
+    fn config_reads_the_log_settings() {
+        let config = Config::from_lookup(lookup_from(&[
+            ("LOG_FORMAT", "text"),
+            ("LOG_LEVEL", "debug"),
+        ]))
+        .unwrap();
+
+        assert_eq!(config.log.format, observability::LogFormat::Text);
+        assert_eq!(config.log.level, tracing::Level::DEBUG);
+        assert_eq!(
+            Config::log_from_lookup(lookup_from(&[("LOG_LEVEL", "debug")])),
+            Ok(LogConfig {
+                level: tracing::Level::DEBUG,
+                ..LogConfig::default()
+            })
+        );
+    }
+
+    #[test]
+    fn config_rejects_invalid_log_settings() {
+        for (name, value) in [("LOG_FORMAT", "xml"), ("LOG_LEVEL", "loud")] {
+            let lookup = move |variable| Ok((variable == name).then(|| value.to_owned()));
+            let error = Config::from_lookup(lookup).unwrap_err();
+
+            assert!(
+                matches!(&error, ConfigError::Invalid { name: invalid, value: got, .. }
+                    if *invalid == name && got == value),
+                "unexpected error for {name}={value}: {error}"
+            );
+        }
+    }
+
+    #[test]
     fn config_accepts_a_zero_delay() {
         let config = Config::from_lookup(lookup_from(&[("NOTIFY_DELAY_MS", "0")])).unwrap();
 
@@ -356,6 +437,12 @@ mod tests {
         std::env::remove_var(LISTEN_ADDR_VAR);
         std::env::remove_var(NOTIFY_DELAY_MS_VAR);
         assert_eq!(Config::from_env().unwrap(), Config::default());
+
+        std::env::set_var(LOG_LEVEL_VAR, "warn");
+        assert_eq!(Config::log_from_env().unwrap().level, tracing::Level::WARN);
+        assert_eq!(Config::from_env().unwrap().log.level, tracing::Level::WARN);
+        std::env::remove_var(LOG_LEVEL_VAR);
+        assert_eq!(Config::log_from_env(), Ok(LogConfig::default()));
     }
 
     #[test]

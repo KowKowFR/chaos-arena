@@ -18,10 +18,12 @@ sqlx = { workspace = true, features = ["macros", "migrate", "postgres", "runtime
 thiserror.workspace = true
 tokio = { workspace = true, features = ["macros", "net", "rt-multi-thread", "signal"] }
 tracing.workspace = true
-tracing-subscriber.workspace = true
 uuid = { workspace = true, features = ["serde"] }
 
 [dev-dependencies]
+gateway.workspace = true
+notifier.workspace = true
+tokio = { workspace = true, features = ["rt", "sync"] }
 tower = { workspace = true, features = ["util"] }
 
 [lints]

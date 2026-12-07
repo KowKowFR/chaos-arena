@@ -665,7 +665,6 @@ dependencies = [
  "tokio",
  "tower",
  "tracing",
- "tracing-subscriber",
  "uuid",
 ]
 
@@ -1312,7 +1311,6 @@ dependencies = [
  "tokio",
  "tower",
  "tracing",
- "tracing-subscriber",
  "uuid",
 ]
 
@@ -1375,6 +1373,8 @@ dependencies = [
  "tokio",
  "tower",
  "tracing",
+ "tracing-subscriber",
+ "uuid",
 ]
 
 [[package]]
@@ -2307,6 +2307,8 @@ dependencies = [
  "anyhow",
  "async-trait",
  "axum",
+ "gateway",
+ "notifier",
  "observability",
  "reqwest",
  "serde",
@@ -2316,7 +2318,6 @@ dependencies = [
  "tokio",
  "tower",
  "tracing",
- "tracing-subscriber",
  "uuid",
 ]
 

@@ -2,10 +2,15 @@
 //!
 //! The service is an external system: handlers only see the [`Notifier`] trait,
 //! so tests replace the HTTP client with a fake.
+//!
+//! The HTTP client forwards the id of the request being handled in the
+//! `x-request-id` header, so the notifier logs the same id as the gateway
+//! and this service.
 
 use std::time::Duration;
 
 use async_trait::async_trait;
+use observability::{request_id, REQUEST_ID_HEADER};
 use serde::Serialize;
 use uuid::Uuid;
 
@@ -68,7 +73,8 @@ struct EventTask<'a> {
 ///
 /// It sends `POST {base_url}/events` with the body
 /// `{"event": "task.created", "task": {"id": "<uuid>", "title": "<title>"}}`
-/// and expects a success status (the service answers `202 Accepted`).
+/// and expects a success status (the service answers `202 Accepted`). The
+/// call carries the `x-request-id` of the request being handled, if any.
 #[derive(Debug, Clone)]
 pub struct HttpNotifier {
     client: reqwest::Client,
@@ -116,19 +122,18 @@ impl Notifier for HttpNotifier {
             },
         };
 
-        let response = self
-            .client
-            .post(self.events_url.clone())
-            .json(&event)
-            .send()
-            .await
-            .map_err(|error| {
-                if error.is_timeout() {
-                    NotifyError::Timeout
-                } else {
-                    NotifyError::Unreachable(error.to_string())
-                }
-            })?;
+        let mut request = self.client.post(self.events_url.clone()).json(&event);
+        if let Some(id) = request_id::current() {
+            request = request.header(REQUEST_ID_HEADER, id.header_value());
+        }
+
+        let response = request.send().await.map_err(|error| {
+            if error.is_timeout() {
+                NotifyError::Timeout
+            } else {
+                NotifyError::Unreachable(error.to_string())
+            }
+        })?;
 
         let status = response.status();
         if status.is_success() {
@@ -144,9 +149,10 @@ mod tests {
     use std::net::SocketAddr;
     use std::sync::{Arc, Mutex};
 
-    use axum::http::StatusCode;
+    use axum::http::{HeaderMap, HeaderValue, StatusCode};
     use axum::routing::post;
     use axum::{Json, Router};
+    use observability::RequestId;
     use serde_json::{json, Value};
     use tokio::net::TcpListener;
 
@@ -201,6 +207,46 @@ mod tests {
                 "task": { "id": TASK_ID, "title": "Water the plants" }
             })]
         );
+    }
+
+    /// A notifier stub that records the request id of every call.
+    async fn id_recorder() -> (String, Arc<Mutex<Vec<Option<String>>>>) {
+        let received = Arc::new(Mutex::new(Vec::new()));
+        let recorder = Arc::clone(&received);
+        let router = Router::new().route(
+            "/events",
+            post(move |headers: HeaderMap| async move {
+                let id = headers
+                    .get(REQUEST_ID_HEADER)
+                    .map(|value| value.to_str().unwrap().to_owned());
+                recorder.lock().unwrap().push(id);
+                StatusCode::ACCEPTED
+            }),
+        );
+        (serve(router).await, received)
+    }
+
+    #[tokio::test]
+    async fn forwards_the_id_of_the_request_being_handled() {
+        let (url, received) = id_recorder().await;
+        let notifier = HttpNotifier::new(&url, Duration::from_secs(5)).unwrap();
+        let id = RequestId::parse(&HeaderValue::from_static("abc-123")).unwrap();
+
+        request_id::scope(id, notifier.task_created(&task()))
+            .await
+            .unwrap();
+
+        assert_eq!(*received.lock().unwrap(), [Some("abc-123".to_owned())]);
+    }
+
+    #[tokio::test]
+    async fn sends_no_request_id_outside_a_request() {
+        let (url, received) = id_recorder().await;
+        let notifier = HttpNotifier::new(&url, Duration::from_secs(5)).unwrap();
+
+        notifier.task_created(&task()).await.unwrap();
+
+        assert_eq!(*received.lock().unwrap(), [None]);
     }
 
     #[tokio::test]

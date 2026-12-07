@@ -6,18 +6,54 @@ use axum::extract::{MatchedPath, Request, State};
 use axum::middleware::Next;
 use axum::response::Response;
 use tokio::time::Instant;
+use tracing::{Instrument, Span};
 
 use crate::metrics::{method_label, Metrics, CLIENT_CLOSED_REQUEST, UNMATCHED_ROUTE};
+use crate::request_id::{self, RequestId, REQUEST_ID_HEADER};
 
-/// Records the request in the metrics of the service, whatever its outcome.
+/// Follows one request from its arrival to its response:
+///
+/// - gives it a request id (the one it came with when usable, a new one
+///   otherwise), sets it on the request, so a proxy forwards it, and on the
+///   response, whoever produced it;
+/// - runs the rest of the stack inside a span that carries the request id,
+///   the method and the route, so every log line written meanwhile has them;
+/// - counts and times the request, and writes the line that closes it.
 pub(crate) async fn track(
     State(metrics): State<Metrics>,
-    request: Request,
+    mut request: Request,
     next: Next,
 ) -> Response {
-    let in_flight = InFlight::start(metrics, &request);
-    let response = next.run(request).await;
+    let id = RequestId::from_headers(request.headers());
+    request
+        .headers_mut()
+        .insert(REQUEST_ID_HEADER, id.header_value());
+
+    let method = method_label(request.method());
+    let route = request
+        .extensions()
+        .get::<MatchedPath>()
+        .map_or(UNMATCHED_ROUTE, MatchedPath::as_str)
+        .to_owned();
+    // An error-level span is never filtered out, whatever `LOG_LEVEL` is:
+    // the lines of the request keep their fields.
+    let span = tracing::error_span!("request", request_id = %id, method, route = %route);
+    let in_flight = InFlight {
+        metrics,
+        method,
+        route,
+        span: span.clone(),
+        started: Instant::now(),
+        recorded: false,
+    };
+
+    let mut response = request_id::scope(id.clone(), next.run(request))
+        .instrument(span)
+        .await;
     in_flight.finish(response.status().as_u16());
+    response
+        .headers_mut()
+        .insert(REQUEST_ID_HEADER, id.header_value());
     response
 }
 
@@ -26,40 +62,35 @@ pub(crate) async fn track(
 ///
 /// The server drops the handler when the client closes the connection before
 /// the response is ready. Without the drop path such a request would vanish
-/// from the metrics, and those are the slowest ones: a caller that gave up
-/// after its own timeout.
+/// from the metrics and from the logs, and those are the slowest ones: a
+/// caller that gave up after its own timeout.
 struct InFlight {
     metrics: Metrics,
     method: &'static str,
     route: String,
+    span: Span,
     started: Instant,
     recorded: bool,
 }
 
 impl InFlight {
-    fn start(metrics: Metrics, request: &Request) -> Self {
-        let route = request
-            .extensions()
-            .get::<MatchedPath>()
-            .map_or(UNMATCHED_ROUTE, MatchedPath::as_str)
-            .to_owned();
-        Self {
-            metrics,
-            method: method_label(request.method()),
-            route,
-            started: Instant::now(),
-            recorded: false,
+    fn finish(mut self, status: u16) {
+        let duration = self.record(status);
+        let duration_ms = milliseconds(duration);
+        let _entered = self.span.enter();
+        if status >= 500 {
+            tracing::warn!(status, duration_ms, "request completed");
+        } else {
+            tracing::info!(status, duration_ms, "request completed");
         }
     }
 
-    fn finish(mut self, status: u16) {
-        self.record(status, self.started.elapsed());
-    }
-
-    fn record(&mut self, status: u16, duration: Duration) {
+    fn record(&mut self, status: u16) -> Duration {
+        let duration = self.started.elapsed();
         self.recorded = true;
         self.metrics
             .record_request(self.method, &self.route, status, duration);
+        duration
     }
 }
 
@@ -70,11 +101,40 @@ impl Drop for InFlight {
         }
         // A panicking handler produces no response either: that is a server
         // error, not a client that left.
-        let status = if std::thread::panicking() {
+        let panicking = std::thread::panicking();
+        let status = if panicking {
             500
         } else {
             CLIENT_CLOSED_REQUEST
         };
-        self.record(status, self.started.elapsed());
+        let duration_ms = milliseconds(self.record(status));
+        let _entered = self.span.enter();
+        if panicking {
+            tracing::error!(status, duration_ms, "request aborted by a panic");
+        } else {
+            tracing::warn!(
+                status,
+                duration_ms,
+                "request abandoned: the client closed the connection"
+            );
+        }
+    }
+}
+
+/// A duration in milliseconds, rounded to the microsecond.
+fn milliseconds(duration: Duration) -> f64 {
+    (duration.as_secs_f64() * 1_000_000.0).round() / 1000.0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn durations_are_logged_in_milliseconds() {
+        assert_eq!(milliseconds(Duration::ZERO), 0.0);
+        assert_eq!(milliseconds(Duration::from_micros(3_210)), 3.21);
+        assert_eq!(milliseconds(Duration::from_nanos(1_234_567)), 1.235);
+        assert_eq!(milliseconds(Duration::from_secs(2)), 2000.0);
     }
 }

@@ -34,6 +34,14 @@
 //! `GET /metrics` exposes the count and the duration of the requests in the
 //! Prometheus text format, by method, route template and status. Probes and
 //! scrapes are not counted.
+//!
+//! # Logs and request ids
+//!
+//! Logs are one JSON object per line, or readable text with
+//! `LOG_FORMAT=text`. A request keeps the `x-request-id` it arrives with (the
+//! gateway sets it) and gets a new one otherwise; the id is echoed on the
+//! response, written on every log line of the request and forwarded to the
+//! notifier. The connection string of the database is never logged.
 
 use std::fmt;
 use std::net::SocketAddr;
@@ -47,7 +55,10 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum::{Json, Router};
-use observability::{parse_readiness_timeout, Readiness, READINESS_TIMEOUT_VAR};
+use observability::{
+    parse_readiness_timeout, LogConfig, Readiness, LOG_FORMAT_VAR, LOG_LEVEL_VAR,
+    READINESS_TIMEOUT_VAR,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use sqlx::migrate::Migrator;
@@ -61,7 +72,7 @@ mod store;
 
 pub use observability::DEFAULT_READINESS_TIMEOUT;
 
-/// Name of the service in its probes.
+/// Name of the service in its probes and in its logs.
 pub const SERVICE: &str = "tasks";
 
 /// Migrations of the service, embedded at compile time from `migrations/`.
@@ -95,6 +106,8 @@ pub struct Config {
     /// `READINESS_TIMEOUT_MS`: how long PostgreSQL may take to answer the
     /// readiness check.
     pub readiness_timeout: Duration,
+    /// `LOG_FORMAT` (`json` or `text`) and `LOG_LEVEL`: the log output.
+    pub log: LogConfig,
 }
 
 /// The connection string holds a password: keep it out of logs.
@@ -106,6 +119,7 @@ impl fmt::Debug for Config {
             .field("notifier_url", &self.notifier_url)
             .field("notifier_timeout", &self.notifier_timeout)
             .field("readiness_timeout", &self.readiness_timeout)
+            .field("log", &self.log)
             .finish()
     }
 }
@@ -175,7 +189,46 @@ impl Config {
             notifier_url: required("NOTIFIER_URL")?,
             notifier_timeout,
             readiness_timeout,
+            log: Self::log_from_lookup(&lookup)?,
         })
+    }
+
+    /// Reads `LOG_FORMAT` and `LOG_LEVEL` from `lookup`. An empty value
+    /// counts as not set.
+    ///
+    /// `main` calls it on its own when the rest of the configuration is
+    /// invalid, so the error is still logged in the format that was asked for.
+    pub fn log_from_lookup(
+        lookup: impl Fn(&str) -> Option<String>,
+    ) -> Result<LogConfig, ConfigError> {
+        let get = |name: &str| lookup(name).filter(|value| !value.trim().is_empty());
+        LogConfig::from_values(
+            get(LOG_FORMAT_VAR).as_deref(),
+            get(LOG_LEVEL_VAR).as_deref(),
+        )
+        .map_err(|error| ConfigError::Invalid {
+            name: error.name,
+            reason: error.reason,
+        })
+    }
+
+    /// Where the database is, without the credentials of the connection
+    /// string: `host:port/database`. This is what the logs may show.
+    ///
+    /// Anything that is not a `postgres://` URL with a host gives
+    /// `<unknown>`: no part of a string that cannot be understood is shown.
+    pub fn database_location(&self) -> String {
+        const UNKNOWN: &str = "<unknown>";
+
+        let Ok(url) = reqwest::Url::parse(&self.database_url) else {
+            return UNKNOWN.to_owned();
+        };
+        match (url.scheme(), url.host_str()) {
+            ("postgres" | "postgresql", Some(host)) => {
+                format!("{host}:{}{}", url.port().unwrap_or(5432), url.path())
+            }
+            _ => UNKNOWN.to_owned(),
+        }
     }
 }
 
@@ -418,6 +471,7 @@ mod tests {
     use axum::body::{to_bytes, Body};
     use axum::http::header::CONTENT_TYPE;
     use axum::http::{Method, Request};
+    use observability::LogFormat;
     use serde_json::Value;
     use sqlx::postgres::PgPoolOptions;
     use tower::ServiceExt;
@@ -450,6 +504,8 @@ mod tests {
         assert_eq!(config.notifier_url, "http://notifier:8080");
         assert_eq!(config.notifier_timeout, Duration::from_millis(2000));
         assert_eq!(config.readiness_timeout, Duration::from_millis(1000));
+        assert_eq!(config.log, LogConfig::default());
+        assert_eq!(config.log.format, LogFormat::Json);
     }
 
     #[test]
@@ -458,12 +514,16 @@ mod tests {
             ("LISTEN_ADDR", "127.0.0.1:9000"),
             ("NOTIFIER_TIMEOUT_MS", "250"),
             ("READINESS_TIMEOUT_MS", "400"),
+            ("LOG_FORMAT", "text"),
+            ("LOG_LEVEL", "warn"),
         ]))
         .unwrap();
 
         assert_eq!(config.listen_addr, "127.0.0.1:9000".parse().unwrap());
         assert_eq!(config.notifier_timeout, Duration::from_millis(250));
         assert_eq!(config.readiness_timeout, Duration::from_millis(400));
+        assert_eq!(config.log.format, LogFormat::Text);
+        assert_eq!(config.log.level, tracing::Level::WARN);
     }
 
     #[test]
@@ -484,12 +544,15 @@ mod tests {
             ("LISTEN_ADDR", ""),
             ("NOTIFIER_TIMEOUT_MS", " "),
             ("READINESS_TIMEOUT_MS", ""),
+            ("LOG_FORMAT", ""),
+            ("LOG_LEVEL", " "),
         ]))
         .unwrap();
 
         assert_eq!(config.listen_addr, DEFAULT_LISTEN_ADDR.parse().unwrap());
         assert_eq!(config.notifier_timeout, DEFAULT_NOTIFIER_TIMEOUT);
         assert_eq!(config.readiness_timeout, DEFAULT_READINESS_TIMEOUT);
+        assert_eq!(config.log, LogConfig::default());
     }
 
     #[test]
@@ -501,6 +564,8 @@ mod tests {
             ("NOTIFIER_TIMEOUT_MS", "2s"),
             ("READINESS_TIMEOUT_MS", "0"),
             ("READINESS_TIMEOUT_MS", "soon"),
+            ("LOG_FORMAT", "xml"),
+            ("LOG_LEVEL", "loud"),
         ] {
             let error = config(&with_required(&[(name, value)])).unwrap_err();
             assert!(
@@ -516,6 +581,44 @@ mod tests {
 
         assert!(!debug.contains("secret"), "{debug}");
         assert!(debug.contains("http://notifier:8080"), "{debug}");
+    }
+
+    #[test]
+    fn the_log_settings_can_be_read_without_the_rest_of_the_configuration() {
+        let log = Config::log_from_lookup(|name| (name == "LOG_FORMAT").then(|| "text".to_owned()))
+            .unwrap();
+
+        assert_eq!(log.format, LogFormat::Text);
+        assert_eq!(log.level, tracing::Level::INFO);
+    }
+
+    #[test]
+    fn the_database_location_has_no_credentials() {
+        let location = |url: &str| {
+            config(&[
+                ("DATABASE_URL", url),
+                ("NOTIFIER_URL", "http://notifier:8080"),
+            ])
+            .unwrap()
+            .database_location()
+        };
+
+        assert_eq!(
+            location("postgres://user:secret@db.arena.svc:6432/tasks?sslmode=disable"),
+            "db.arena.svc:6432/tasks"
+        );
+        assert_eq!(
+            location("postgresql://user:secret@db/tasks"),
+            "db:5432/tasks"
+        );
+        for unusable in [
+            "user:secret@db/tasks",
+            "secret",
+            "postgres:secret",
+            "mysql://user:secret@db/tasks",
+        ] {
+            assert_eq!(location(unusable), "<unknown>", "{unusable}");
+        }
     }
 
     fn create(title: &str, description: Option<&str>) -> CreateTask {
