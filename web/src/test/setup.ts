@@ -7,3 +7,7 @@ import { afterEach } from "vitest";
 afterEach(() => {
   cleanup();
 });
+
+// jsdom does not implement scrolling, and the router resets the scroll
+// position on every navigation. Spy on it in a test to assert the reset.
+window.scrollTo = () => {};

@@ -13,6 +13,7 @@ use crate::wire::wire_names;
 /// In JSON: `"gateway"`, `"tasks"` or `"notifier"`. The name is also the
 /// Kubernetes deployment name and the value of the `service` metric label.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum Service {
     /// Public entry point; proxies `/api/tasks` to `tasks`.

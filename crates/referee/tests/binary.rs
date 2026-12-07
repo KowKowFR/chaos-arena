@@ -1,0 +1,215 @@
+//! Runs the real `referee` binary: startup, `/healthz`, shutdown on a signal
+//! and startup failures.
+
+#![cfg(unix)]
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::{SocketAddr, TcpStream};
+use std::process::{Child, Command, ExitStatus, Output, Stdio};
+use std::sync::mpsc::{self, Receiver};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use serde_json::Value;
+
+const DEADLINE: Duration = Duration::from_secs(20);
+const DATABASE_URL: &str = "postgres://arena:s3cret@127.0.0.1:5432/arena";
+
+/// A `referee` command that sees only the given environment variables.
+fn referee(vars: &[(&str, &str)]) -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_referee"));
+    command.env_clear().envs(vars.iter().copied());
+    command
+}
+
+/// A running referee whose JSON log lines are collected. Killed on drop so a
+/// failed assertion never leaves a process behind.
+struct Running {
+    child: Child,
+    logs: Receiver<Value>,
+}
+
+impl Running {
+    /// Starts the referee on a free local port and waits until it listens.
+    fn start() -> (Self, SocketAddr) {
+        let mut child = referee(&[
+            ("DATABASE_URL", DATABASE_URL),
+            ("LISTEN_ADDR", "127.0.0.1:0"),
+            ("LOG_FORMAT", "json"),
+        ])
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+
+        let stdout = BufReader::new(child.stdout.take().unwrap());
+        let (sender, logs) = mpsc::channel();
+        thread::spawn(move || {
+            for line in stdout.lines().map_while(Result::ok) {
+                let entry = serde_json::from_str(&line).expect("every log line is JSON");
+                if sender.send(entry).is_err() {
+                    break;
+                }
+            }
+        });
+
+        let running = Self { child, logs };
+        let listening = running.wait_for_log("listening");
+        let addr = listening["fields"]["addr"].as_str().unwrap();
+        (running, addr.parse().unwrap())
+    }
+
+    /// Returns the next log entry with this message.
+    fn wait_for_log(&self, message: &str) -> Value {
+        let deadline = Instant::now() + DEADLINE;
+        loop {
+            let left = deadline.saturating_duration_since(Instant::now());
+            let entry = self
+                .logs
+                .recv_timeout(left)
+                .unwrap_or_else(|_| panic!("no {message:?} log entry"));
+            if entry["fields"]["message"] == message {
+                return entry;
+            }
+        }
+    }
+
+    fn send_signal(&self, signal: &str) {
+        let status = Command::new("kill")
+            .args([signal, &self.child.id().to_string()])
+            .status()
+            .unwrap();
+        assert!(status.success());
+    }
+
+    fn wait_for_exit(&mut self) -> ExitStatus {
+        let deadline = Instant::now() + DEADLINE;
+        loop {
+            if let Some(status) = self.child.try_wait().unwrap() {
+                return status;
+            }
+            assert!(Instant::now() < deadline, "the referee did not exit");
+            thread::sleep(Duration::from_millis(20));
+        }
+    }
+}
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+/// Sends one `GET` over a fresh connection and returns the raw response.
+fn http_get(addr: SocketAddr, path: &str) -> String {
+    let mut stream = TcpStream::connect_timeout(&addr, DEADLINE).unwrap();
+    stream.set_read_timeout(Some(DEADLINE)).unwrap();
+    write!(
+        stream,
+        "GET {path} HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\n\r\n"
+    )
+    .unwrap();
+
+    let mut response = String::new();
+    stream.read_to_string(&mut response).unwrap();
+    response
+}
+
+fn assert_serves_then_stops_on(signal: &str, logged_signal: &str) {
+    let (mut running, addr) = Running::start();
+
+    let response = http_get(addr, "/healthz");
+    assert!(response.starts_with("HTTP/1.1 200 OK\r\n"), "{response}");
+    assert!(
+        response.contains("content-type: application/json\r\n"),
+        "{response}"
+    );
+    assert!(response.ends_with(r#"{"status":"ok"}"#), "{response}");
+
+    running.send_signal(signal);
+
+    let received = running.wait_for_log("shutdown signal received");
+    assert_eq!(received["fields"]["signal"], logged_signal);
+    running.wait_for_log("stopped");
+    let status = running.wait_for_exit();
+    assert!(status.success(), "{status}");
+}
+
+#[test]
+fn serves_healthz_then_stops_cleanly_on_sigterm() {
+    assert_serves_then_stops_on("-TERM", "SIGTERM");
+}
+
+#[test]
+fn serves_healthz_then_stops_cleanly_on_sigint() {
+    assert_serves_then_stops_on("-INT", "SIGINT");
+}
+
+#[test]
+fn unknown_route_returns_a_json_404() {
+    let (_running, addr) = Running::start();
+
+    let response = http_get(addr, "/nope");
+
+    assert!(
+        response.starts_with("HTTP/1.1 404 Not Found\r\n"),
+        "{response}"
+    );
+    assert!(
+        response.ends_with(r#"{"error":{"code":"not_found","message":"resource not found"}}"#),
+        "{response}"
+    );
+}
+
+/// Runs the referee to completion; it is expected to fail at startup.
+fn run_to_failure(vars: &[(&str, &str)]) -> (Output, String) {
+    let output = referee(vars).output().unwrap();
+    let stderr = String::from_utf8(output.stderr.clone()).unwrap();
+    (output, stderr)
+}
+
+#[test]
+fn refuses_to_start_without_a_database_url() {
+    let (output, stderr) = run_to_failure(&[]);
+
+    assert!(!output.status.success());
+    assert!(stderr.contains("invalid configuration"), "{stderr}");
+    assert!(
+        stderr.contains("DATABASE_URL is required but not set"),
+        "{stderr}"
+    );
+}
+
+#[test]
+fn refuses_to_start_with_an_invalid_setting() {
+    let (output, stderr) = run_to_failure(&[
+        ("DATABASE_URL", DATABASE_URL),
+        ("LISTEN_ADDR", "localhost:8080"),
+    ]);
+
+    assert!(!output.status.success());
+    assert!(
+        stderr.contains(
+            r#"LISTEN_ADDR is invalid: "localhost:8080" is not an IP address and port such as 0.0.0.0:8080"#
+        ),
+        "{stderr}"
+    );
+    assert!(!stderr.contains("s3cret"), "{stderr}");
+}
+
+#[test]
+fn refuses_to_start_when_the_address_is_taken() {
+    let (_running, addr) = Running::start();
+
+    let (output, stderr) = run_to_failure(&[
+        ("DATABASE_URL", DATABASE_URL),
+        ("LISTEN_ADDR", &addr.to_string()),
+    ]);
+
+    assert!(!output.status.success());
+    assert!(
+        stderr.contains(&format!("failed to listen on {addr}")),
+        "{stderr}"
+    );
+}

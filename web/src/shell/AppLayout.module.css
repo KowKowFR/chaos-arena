@@ -1,0 +1,25 @@
+/* Sidebar layout (design/DESIGN.md §7).
+   - below 768 px: the sidebar is a block above the content;
+   - from 768 px up: the sidebar is a column on the left, at every width.
+   Screens use the same breakpoints for their own content: 768 px, and
+   1280 px where two-column rows start. */
+
+.layout {
+  display: flex;
+  flex-direction: column;
+  min-height: 100vh;
+}
+
+.main {
+  flex: 1 1 auto;
+}
+
+@media (min-width: 768px) {
+  .layout {
+    flex-direction: row;
+  }
+
+  .main {
+    flex: 999 1 560px;
+  }
+}

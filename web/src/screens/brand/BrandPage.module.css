@@ -1,0 +1,106 @@
+.page {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  max-width: 1040px;
+  margin: 0 auto;
+  padding: 24px;
+}
+
+@media (min-width: 768px) {
+  .page {
+    padding: 48px;
+  }
+}
+
+.header {
+  margin-bottom: 8px;
+}
+
+.title {
+  margin: 0;
+  font-size: 34px;
+  font-weight: 600;
+  letter-spacing: -0.035em;
+  line-height: 1.15;
+}
+
+.tagline {
+  margin: 8px 0 0;
+  color: var(--mu);
+}
+
+.card {
+  padding: 24px;
+  border: 1px solid var(--bd);
+  border-radius: var(--radius-lg);
+  background: var(--sf);
+}
+
+.cardTitle {
+  margin: 0 0 16px;
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.swatches {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(148px, 1fr));
+  gap: 16px 12px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.swatch {
+  height: 56px;
+  border: 1px solid var(--bd);
+  border-radius: var(--radius-md);
+}
+
+.tokenName {
+  display: block;
+  margin-top: 8px;
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.4;
+}
+
+.caption {
+  display: block;
+  margin: 0;
+  color: var(--mu);
+  font-size: 13px;
+  line-height: 1.4;
+}
+
+.specimens {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 20px;
+}
+
+.sansSamples,
+.monoSamples,
+.numbers {
+  display: flex;
+  flex-direction: column;
+  margin: 0 0 6px;
+  line-height: 1.4;
+}
+
+.sansSamples {
+  font-size: 20px;
+  letter-spacing: -0.02em;
+}
+
+.monoSamples {
+  color: var(--bl);
+  font-size: 15px;
+}
+
+.numbers {
+  font-family: var(--font-mono);
+  font-size: 15px;
+}

@@ -8,6 +8,7 @@ use crate::wire::wire_names;
 ///
 /// In JSON: `"red"` or `"blue"`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum Side {
     /// The attacker: picks one fault per round and asks the referee to inject it.
