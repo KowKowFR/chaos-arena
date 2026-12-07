@@ -9,7 +9,9 @@
 //! | --- | --- |
 //! | [`Referee`] | The trait: what an agent can ask the referee |
 //! | [`HttpReferee`] | The real implementation, over HTTP with the side key |
+//! | [`fake::FakeReferee`] | An in-memory referee for tests, scriptable, that enforces the rules |
 //! | [`RefereeError`] | Why a call did not return its answer |
+//! | [`wait_for_turn`] | Waits for the calling side's turn without polling in a loop |
 //! | [`TextSequencer`] | Numbers the chunks of reasoning text |
 //! | [`new_idempotency_key`] | Draws the key of one logical request |
 //!
@@ -40,12 +42,15 @@ use common::agent_api::{
 use common::{Attack, Diagnosis, LlmUsage, RoundId};
 
 mod error;
+pub mod fake;
 mod http;
 mod text;
+mod turn;
 
 pub use error::RefereeError;
 pub use http::{HttpReferee, HttpRefereeBuilder, RetryPolicy, DEFAULT_TIMEOUT};
 pub use text::TextSequencer;
+pub use turn::{wait_for_turn, DEFAULT_POLL};
 
 /// What an agent can ask the referee, for the side its key belongs to.
 ///
