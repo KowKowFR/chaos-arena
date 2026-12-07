@@ -29,12 +29,14 @@ use crate::{
 /// until the round is finished. Events must therefore never be served to
 /// Blue.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct Event {
     /// Position of the event in the stream. Assigned by the referee when the
     /// event is persisted; strictly increasing, so a client that reconnects
     /// can ask for everything after the last `seq` it has seen.
     pub seq: u64,
     /// When the event happened.
+    #[cfg_attr(test, ts(as = "String"))]
     pub at: Timestamp,
     /// The round the event belongs to.
     pub round_id: RoundId,
@@ -61,6 +63,7 @@ pub struct Event {
 /// | `slo.sample`     | [`SloSample`]    | the referee read the SLO series                 |
 /// | `score.updated`  | [`ScoreUpdate`]  | the score of either side changed                |
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(tag = "type", content = "data")]
 pub enum EventPayload {
     /// A round was created. Carries the round in phase `open`.
@@ -124,6 +127,7 @@ impl EventPayload {
 /// { "phase": "recovering" }
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct PhaseChange {
     /// The new phase of the round.
     pub phase: Phase,
@@ -139,6 +143,7 @@ pub struct PhaseChange {
 /// { "side": "blue", "text": "The p95 is above 300 ms. Which service is slow?" }
 /// ```
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct AgentText {
     /// The side whose agent is reasoning.
     pub side: Side,

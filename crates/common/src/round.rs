@@ -33,6 +33,7 @@ use crate::{RoundId, Score, Side, Timestamp, TournamentId};
 /// UI derives it from the other events of the stream while the round is
 /// `in_progress`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum Phase {
     /// The round exists and the target application is calm: no fault is
@@ -79,6 +80,7 @@ wire_names!(Phase as "phase" {
 /// }
 /// ```
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct Round {
     /// Identifier of the round.
     pub id: RoundId,
@@ -94,8 +96,10 @@ pub struct Round {
     /// The side that won the round. `null` until the round is finished.
     pub winner: Option<Side>,
     /// When the round entered [`Phase::Open`]. The round clock starts here.
+    #[cfg_attr(test, ts(as = "String"))]
     pub opened_at: Timestamp,
     /// When the round entered [`Phase::Finished`]. `null` until then.
+    #[cfg_attr(test, ts(as = "Option<String>"))]
     pub finished_at: Option<Timestamp>,
 }
 

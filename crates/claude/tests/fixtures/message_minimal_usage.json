@@ -1,0 +1,20 @@
+{
+  "id": "msg_01XFDUDYJgAACzvnptvVoYEL",
+  "type": "message",
+  "role": "assistant",
+  "model": "claude-haiku-5-5",
+  "content": [
+    {
+      "type": "text",
+      "text": "Paris."
+    }
+  ],
+  "stop_reason": "stop_sequence",
+  "stop_sequence": "\n\n",
+  "usage": {
+    "input_tokens": 14,
+    "output_tokens": 4,
+    "cache_creation_input_tokens": null,
+    "cache_read_input_tokens": null
+  }
+}

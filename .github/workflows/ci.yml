@@ -46,9 +46,13 @@ jobs:
               - '.cargo/**'
               - '.github/workflows/ci.yml'
               - '.github/actions/**'
+              # Rewritten by the tests of `common`; this job checks that it is up to date.
+              - 'web/src/types/generated/**'
             web:
               - 'web/**'
               - 'design/tokens.css'
+              # The web app compiles against the types generated from `common`.
+              - 'crates/common/**'
               - '.github/workflows/ci.yml'
 
   rust:
@@ -57,6 +61,23 @@ jobs:
     if: needs.changes.outputs.rust == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    services:
+      # Database of the integration tests: same major version and development
+      # credentials as docker-compose.dev.yml.
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: arena
+          POSTGRES_PASSWORD: arena
+          POSTGRES_DB: arena
+        ports:
+          - 127.0.0.1:5432:5432
+        # The steps start once the server accepts TCP connections.
+        options: >-
+          --health-cmd "pg_isready --host 127.0.0.1 --username arena --dbname arena"
+          --health-interval 2s
+          --health-timeout 3s
+          --health-retries 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/setup-rust
@@ -69,7 +90,23 @@ jobs:
       - name: Clippy
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - name: Tests
+        env:
+          # Tests that need PostgreSQL fail in CI when this variable is missing
+          # or the server is unreachable: they are only skipped on machines
+          # without a database.
+          DATABASE_URL: postgres://arena:arena@127.0.0.1:5432/arena
         run: cargo nextest run --workspace --locked
+      # The tests of `common` rewrite the TypeScript bindings: any difference
+      # with the committed files means they were not regenerated.
+      - name: TypeScript bindings are up to date
+        run: |
+          stale="$(git status --porcelain -- web/src/types/generated)"
+          if [ -n "$stale" ]; then
+            echo "$stale"
+            git diff -- web/src/types/generated
+            echo "::error::web/src/types/generated is out of date: run 'cargo test -p common' and commit the result"
+            exit 1
+          fi
       - name: Audit
         run: cargo audit
 

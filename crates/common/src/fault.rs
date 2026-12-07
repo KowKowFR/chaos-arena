@@ -24,6 +24,7 @@ use crate::Service;
 /// The mapping to Chaos Mesh objects and deployment patches, and the bounds
 /// of each kind, belong to the referee's fault catalogue.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum FaultKind {
     /// A pod of the target service is killed.
@@ -74,6 +75,7 @@ wire_names!(FaultKind as "fault kind" {
 /// }
 /// ```
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct Attack {
     /// The kind of fault to inject.
     pub kind: FaultKind,

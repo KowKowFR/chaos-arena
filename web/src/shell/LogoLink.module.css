@@ -1,0 +1,39 @@
+.logo {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  white-space: nowrap;
+  text-decoration: none;
+}
+
+.logo svg {
+  flex: none;
+}
+
+.sidebar {
+  font-size: 16px;
+}
+
+.header {
+  font-size: 17px;
+}
+
+/* Mark colors come from the tokens so the logo follows the theme. */
+.ring {
+  stroke: var(--mu);
+  opacity: 0.55;
+}
+
+.red {
+  fill: var(--re);
+}
+
+.blue {
+  fill: var(--bl);
+}
+
+.dot {
+  fill: var(--tx);
+}
