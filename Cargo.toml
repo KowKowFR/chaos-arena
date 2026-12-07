@@ -10,8 +10,25 @@ publish = false
 
 # Every dependency is declared once here; crates inherit it with
 # `<name>.workspace = true` (or `<name> = { workspace = true, features = [...] }`).
+# Keep the list sorted. Crates enable the features they need on their side.
 [workspace.dependencies]
 anyhow = "1"
+async-trait = "0.1"
+axum = "0.8"
+claude = { path = "crates/claude" }
+common = { path = "crates/common" }
+futures = "0.3"
+reqwest = "0.13"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sqlx = { version = "0.9", default-features = false }
+thiserror = "2"
+tokio = "1"
+tower = "0.5"
+tower-http = "0.7"
+tracing = "0.1"
+tracing-subscriber = "0.3"
+uuid = "1"
 
 [workspace.lints.clippy]
 # Project rule: no `unwrap()` or `expect()` outside tests.
