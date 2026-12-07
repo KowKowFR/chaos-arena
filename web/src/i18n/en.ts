@@ -163,6 +163,155 @@ export const en = {
   // --- Live (src/screens/live) ---
   live: {
     title: "Live",
+
+    // Header: the status badge and the sentence next to it, keyed by status
+    // (src/screens/live/header/liveStatus.ts).
+    status: {
+      connecting: {
+        badge: "Connecting…",
+        hint: "Opening the stream of the referee.",
+      },
+      reconnecting: {
+        badge: "Reconnecting…",
+        hint: "No connection to the referee. Retrying.",
+        // With a round on screen.
+        stale:
+          "No connection to the referee. Retrying; what you see is the last state received.",
+      },
+      waiting: {
+        badge: "Waiting",
+        hint: "Connected. No round has been opened yet.",
+      },
+      live: {
+        badge: "Live",
+        hint: "",
+      },
+      finished: {
+        badge: "Round over",
+        hint: "Waiting for the next round.",
+      },
+    },
+    // Shown with ?demo=1, when the screen plays its sample round.
+    sample: {
+      badge: "Sample data",
+      hint: "A sample round played in this browser, not by the referee.",
+    },
+    round: (number: string) => `Round ${number}`,
+    noRound: "No round yet",
+
+    // Header: the phase timeline. Segments and states are keyed as in
+    // src/screens/live/header/phaseTimeline.ts.
+    timeline: {
+      label: "Round phases",
+      segments: {
+        calm: "Calm",
+        attack: "Attack",
+        detection: "Detection",
+        repair: "Repair",
+        recovery: "Back to green",
+        reveal: "Reveal",
+      },
+      states: {
+        done: "done",
+        current: "current phase",
+        upcoming: "not reached yet",
+        skipped: "skipped",
+        unknown: "not received",
+      },
+      current: (name: string, position: number, count: number) =>
+        `Current phase: ${name}, ${position} of ${count}.`,
+      none: "No round in progress.",
+    },
+
+    // Header: the round clock.
+    clock: {
+      label: "Round clock",
+      empty: "--:--",
+      notStarted: "not started",
+      elapsed: "elapsed",
+      limit: (limit: string) => `of ${limit}`,
+    },
+
+    // The big score of a side (src/screens/live/scoreboard).
+    score: {
+      label: {
+        red: "Red, tournament score",
+        blue: "Blue, tournament score",
+      },
+      empty: "–",
+      none: "no score yet",
+    },
+
+    // The rounds strip. Cell states are keyed as in
+    // src/screens/live/rounds/roundsStrip.ts.
+    rounds: {
+      title: "Rounds",
+      tally: (blue: number, red: number) => `Blue ${blue}, Red ${red}`,
+      empty: "No round played yet.",
+      cell: (number: number, state: string) => `Round ${number}: ${state}`,
+      states: {
+        red: "won by Red",
+        blue: "won by Blue",
+        playing: "in progress",
+        no_winner: "no winner",
+        unknown: "result not loaded",
+        upcoming: "not played yet",
+      },
+    },
+    answerSheet: {
+      label: "Red's answer sheet",
+      hidden: "hidden",
+      reveal: "Reveal",
+      revealHint: "Revealed when the round is over.",
+      none: "no attack recorded",
+      attack: (fault: string, target: string) => `${fault} · ${target}`,
+    },
+    // Keyed by fault kind (FaultKind in src/types).
+    faults: {
+      pod_kill: "Pod killed",
+      network_latency: "Network latency",
+      packet_loss: "Packet loss",
+      http_error: "Error responses",
+      cpu_stress: "CPU saturated",
+      memory_stress: "Memory saturated",
+      bad_config: "Bad configuration",
+      scale_to_zero: "Service stopped",
+    },
+
+    // Body of a block that is not built yet. Goes away with the last one.
+    placeholder: "Not built yet.",
+
+    // One sub-section per block still to build, named after its folder in
+    // src/screens/live/. Add the strings of a block inside its own
+    // sub-section only.
+
+    // Agent cards (src/screens/live/agents).
+    agents: {
+      title: {
+        red: "Red · attack",
+        blue: "Blue · defence",
+      },
+    },
+
+    // Blue's searches terminal (src/screens/live/searches).
+    searches: {
+      title: "Blue's searches, live",
+    },
+
+    // Service traffic map (src/screens/live/traffic).
+    traffic: {
+      title: "Service traffic map",
+    },
+
+    // Latency chart (src/screens/live/latency).
+    latency: {
+      title: "p95 latency · gateway",
+    },
+
+    // Claude usage card (src/screens/live/usage).
+    usage: {
+      title: "Claude usage",
+    },
   },
 
   // --- Results (src/screens/results) ---

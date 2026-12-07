@@ -1,0 +1,13 @@
+/* Big score of an agent card (design/reference/03-live.dc.html):
+   30 px / 600 / -0.04em, on one tight line. */
+.score {
+  margin: 0;
+  font-size: 30px;
+  font-weight: 600;
+  letter-spacing: -0.04em;
+  line-height: 1;
+}
+
+.empty {
+  color: var(--mu);
+}
