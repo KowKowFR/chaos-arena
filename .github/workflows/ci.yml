@@ -29,6 +29,7 @@ jobs:
     outputs:
       rust: ${{ steps.filter.outputs.rust }}
       web: ${{ steps.filter.outputs.web }}
+      images: ${{ steps.filter.outputs.images }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
@@ -53,6 +54,19 @@ jobs:
               - 'design/tokens.css'
               # The web app compiles against the types generated from `common`.
               - 'crates/common/**'
+              - '.github/workflows/ci.yml'
+            # What can break an image or change its size: the Dockerfile, its
+            # context, the dependencies and the build scripts. Other Rust
+            # sources are compiled by the `rust` job on every pull request and
+            # built into images by the release workflow.
+            images:
+              - 'Dockerfile'
+              - '.dockerignore'
+              - 'Cargo.toml'
+              - 'Cargo.lock'
+              - 'crates/*/Cargo.toml'
+              - 'crates/*/build.rs'
+              - '.cargo/**'
               - '.github/workflows/ci.yml'
 
   rust:
@@ -135,11 +149,159 @@ jobs:
       - name: Build
         run: npm run build
 
+  # Builds the six service images without pushing them, then checks what the
+  # cluster relies on: size, user, entry point, labels, start and stop.
+  images:
+    name: images
+    needs: changes
+    if: needs.changes.outputs.images == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      BINS: gateway tasks notifier referee agents eval
+      # Size budget of one image: 50 MB.
+      MAX_IMAGE_BYTES: "50000000"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      # The dependency layer is the expensive one and the same for the six
+      # images: it is the only one kept in the GitHub Actions cache. Pull
+      # requests write it too, because this job runs on the pull requests that
+      # change it, where the cache written by main cannot help.
+      - name: Build the dependency layer
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        env:
+          DOCKER_BUILD_RECORD_UPLOAD: "false"
+        with:
+          context: .
+          target: deps
+          cache-from: type=gha,scope=image-deps
+          cache-to: type=gha,scope=image-deps,mode=max,ignore-error=true
+      - name: Build the images
+        run: |
+          for bin in $BINS; do
+            echo "::group::$bin"
+            docker buildx build \
+              --build-arg "BIN=$bin" \
+              --build-arg "REVISION=$GITHUB_SHA" \
+              --provenance=false \
+              --load \
+              --tag "chaos-arena-$bin:ci" \
+              .
+            echo "::endgroup::"
+          done
+      - name: Check size, content and configuration
+        run: |
+          failed=0
+          fail() {
+            echo "::error::$1"
+            failed=1
+          }
+          {
+            echo "| Image | Size (bytes) | Size (MB) | User |"
+            echo "| --- | ---: | ---: | --- |"
+          } >> "$GITHUB_STEP_SUMMARY"
+          for bin in $BINS; do
+            image="chaos-arena-$bin:ci"
+
+            # Size of the files of the image, uncompressed, whatever the
+            # storage driver of the Docker engine.
+            container="$(docker create "$image")"
+            docker export --output "$RUNNER_TEMP/rootfs.tar" "$container"
+            docker rm "$container" > /dev/null
+            bytes="$(tar --list --verbose --numeric-owner --file "$RUNNER_TEMP/rootfs.tar" | awk '{ total += $3 } END { print total }')"
+            megabytes="$(awk -v bytes="$bytes" 'BEGIN { printf "%.1f", bytes / 1000000 }')"
+            if [ "$bytes" -gt "$MAX_IMAGE_BYTES" ]; then
+              fail "$image is $megabytes MB: over the budget of $((MAX_IMAGE_BYTES / 1000000)) MB"
+            fi
+
+            files="$(tar --list --file "$RUNNER_TEMP/rootfs.tar")"
+            for path in usr/local/bin/service etc/ssl/certs/ca-certificates.crt; do
+              if ! grep --quiet --line-regexp --fixed-strings "$path" <<< "$files"; then
+                fail "$image has no /$path"
+              fi
+            done
+            if grep --extended-regexp '(^|/)bin/(sh|bash|dash|busybox)$' <<< "$files"; then
+              fail "$image contains a shell"
+            fi
+
+            user="$(docker image inspect --format '{{ .Config.User }}' "$image")"
+            if ! grep --quiet --extended-regexp '^[1-9][0-9]*(:[1-9][0-9]*)?$' <<< "$user"; then
+              fail "$image runs as '$user': expected a numeric user other than root"
+            fi
+            entrypoint="$(docker image inspect --format '{{ json .Config.Entrypoint }}' "$image")"
+            if [ "$entrypoint" != '["/usr/local/bin/service"]' ]; then
+              fail "$image has the entry point $entrypoint"
+            fi
+            revision="$(docker image inspect --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}' "$image")"
+            if [ "$revision" != "$GITHUB_SHA" ]; then
+              fail "$image has the revision label '$revision': expected $GITHUB_SHA"
+            fi
+
+            echo "$image: $bytes bytes ($megabytes MB), user $user"
+            echo "| \`$bin\` | $bytes | $megabytes | \`$user\` |" >> "$GITHUB_STEP_SUMMARY"
+          done
+          exit "$failed"
+      # The restrictions are the ones the manifests apply in the cluster.
+      - name: Smoke test
+        run: |
+          trap 'docker logs notifier || true; docker logs gateway || true' EXIT
+          restricted=(--read-only --cap-drop ALL --security-opt no-new-privileges)
+
+          # notifier needs no other service: it must answer, run as the
+          # unprivileged user and stop by itself on SIGTERM.
+          docker run --detach --name notifier "${restricted[@]}" \
+            --publish 127.0.0.1:8080:8080 chaos-arena-notifier:ci
+          status=000
+          for _ in $(seq 1 50); do
+            status="$(curl --silent --output /dev/null --write-out '%{http_code}' --max-time 2 \
+              --header 'content-type: application/json' \
+              --data '{"event":"task.created","task":{"id":"7f9c24e8-3b1a-4c5d-9e2f-0a1b2c3d4e5f","title":"smoke test"}}' \
+              http://127.0.0.1:8080/events || true)"
+            if [ "$status" != 000 ]; then break; fi
+            sleep 0.2
+          done
+          if [ "$status" != 202 ]; then
+            echo "::error::notifier answered $status to POST /events: expected 202"
+            exit 1
+          fi
+          pid="$(docker inspect --format '{{ .State.Pid }}' notifier)"
+          uid="$(awk '/^Uid:/ { print $2 }' "/proc/$pid/status")"
+          if [ "$uid" != 65532 ]; then
+            echo "::error::notifier runs with the user id $uid: expected 65532"
+            exit 1
+          fi
+          docker kill --signal TERM notifier > /dev/null
+          if ! exit_code="$(timeout 5 docker wait notifier)" || [ "$exit_code" != 0 ]; then
+            echo "::error::notifier did not exit cleanly within 5 seconds of SIGTERM (exit code: ${exit_code:-none})"
+            exit 1
+          fi
+
+          # gateway forwards one request to an HTTPS upstream: an answer of the
+          # upstream proves that the CA certificates of the image are used.
+          docker run --detach --name gateway "${restricted[@]}" \
+            --env TASKS_URL=https://api.github.com --env UPSTREAM_TIMEOUT_MS=10000 \
+            --publish 127.0.0.1:8081:8080 chaos-arena-gateway:ci
+          status=000
+          for _ in $(seq 1 50); do
+            status="$(curl --silent --output /dev/null --write-out '%{http_code}' --max-time 15 \
+              http://127.0.0.1:8081/api/tasks || true)"
+            if [ "$status" != 000 ]; then break; fi
+            sleep 0.2
+          done
+          case "$status" in
+            000 | 502 | 504)
+              echo "::error::gateway could not reach its HTTPS upstream (status $status)"
+              exit 1
+              ;;
+          esac
+          echo "notifier: 202, user id $uid, exit code $exit_code on SIGTERM; gateway: upstream answered $status over HTTPS"
+
   # Single required status check: green when every job that ran succeeded.
   ci-ok:
     name: ci-ok
     if: always()
-    needs: [changes, rust, web]
+    needs: [changes, rust, web, images]
     runs-on: ubuntu-latest
     timeout-minutes: 2
     steps:
