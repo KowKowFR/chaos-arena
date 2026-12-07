@@ -6,8 +6,11 @@ export const en = {
     tagline: "Red injects faults, Blue fixes them, the referee keeps score.",
   },
   theme: {
-    // Accessible name of the theme toggle; its pressed state says whether dark is on.
+    // Accessible name of the icon-only toggle; its pressed state says whether dark is on.
     darkToggle: "Dark theme",
+    // Labelled toggle (sidebar): the label names the theme the click leads to.
+    switchToDark: "Dark mode",
+    switchToLight: "Light mode",
   },
   // Placeholder screen that shows the design tokens until the real screens land.
   tokens: {
