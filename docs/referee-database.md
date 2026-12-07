@@ -305,6 +305,21 @@ What the event bus (M3-13) must respect in return:
 4. Broadcast the event `events::append` returns, not its input: it carries
    the assigned `seq` and the stored instant.
 
+The bus (`crates/referee/src/bus/`) does all four: one task appends each
+event in a statement of its own, then sends what `events::append` returned to
+the subscribers of `GET /api/live`. **Everything else publishes through it**
+(`state.events.publish(round_id, at, payload)`, `state.events.text(..)` for
+the agents' reasoning) and never calls `events::append` itself: an event
+appended behind the bus is stored but not sent, and spectators only get it
+from the table when the next event is published. The price is that an event
+is not in the transaction of the row it reports: write the row, commit, then
+publish.
+
+The live endpoint reads the table with `events::list_after`, and finds where
+a client without a position starts with `events::newest_round_opened_seq`
+(the round being played, from its `round.opened`). `events::newest_seq` tells
+a position from another history, ahead of everything stored, from a real one.
+
 Events are for spectators and carry Red's answer sheet (`red.attack`): never
 serve this table to Blue.
 
@@ -318,7 +333,7 @@ serve this table to Blue.
 | M3-10 Diagnosis | `tool_calls` (the `declare` call), `diagnoses` | `attacks`, `diagnoses` |
 | M3-11 Scoring | `rounds` (scores, winner) | `rounds`, `diagnoses`, `tool_calls` |
 | M3-12 Cleanup | `tournaments` (`ended_at`, `stop_reason`) | |
-| M3-13 Event bus | `events` | `events` after a `seq` |
+| M3-13 Event bus | `events`, for every other issue | `events` after a `seq`, the newest `seq`, the newest `round.opened` |
 | M3-14 Usage ingestion | `llm_calls` | |
 | M3-15 Read API | `tournaments` | every table |
 | M6-01 Runner | | `tournaments`, `rounds` to resume |
@@ -327,16 +342,19 @@ serve this table to Blue.
 ## Using the queries
 
 ```rust
-use referee::db::{attacks, events};
+use referee::db::{attacks, rounds};
 
 // One statement on the pool.
 attacks::insert(&state.db, round_id, &attack).await?;
 
 // Several statements that must succeed together.
 let mut tx = state.db.begin().await?;
-attacks::insert(&mut *tx, round_id, &attack).await?;
-let event = events::append(&mut *tx, round_id, at, EventPayload::RedAttack(attack)).await?;
+rounds::insert(&mut *tx, &round).await?;
+attacks::insert(&mut *tx, round.id, &attack).await?;
 tx.commit().await?;
+
+// Events go through the bus, once the rows they report are committed.
+let event = state.events.publish(round.id, at, EventPayload::RedAttack(attack)).await?;
 ```
 
 - A new query goes in the module of its table, as a function that takes the
