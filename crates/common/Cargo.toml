@@ -1,0 +1,10 @@
+[package]
+name = "common"
+description = "Core domain types shared by every Chaos Arena crate"
+version.workspace = true
+edition.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true

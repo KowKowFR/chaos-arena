@@ -1,0 +1,13 @@
+[package]
+name = "notifier"
+description = "Target app: receives task events and simulates notifications"
+version.workspace = true
+edition.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,13 @@
+[package]
+name = "eval"
+description = "Tournament runner that exports match results"
+version.workspace = true
+edition.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+
+[lints]
+workspace = true
