@@ -2,10 +2,49 @@
 //!
 //! Queries are checked at run time: no database exists when the crate is built.
 
+use async_trait::async_trait;
+use observability::{CheckError, ReadinessCheck};
 use sqlx::PgPool;
 use uuid::Uuid;
 
 use crate::{NewTask, Task};
+
+/// Readiness check of the database: one `SELECT 1` on a pooled connection.
+pub(crate) struct PostgresCheck {
+    pool: PgPool,
+}
+
+impl PostgresCheck {
+    pub(crate) fn new(pool: PgPool) -> Self {
+        Self { pool }
+    }
+}
+
+#[async_trait]
+impl ReadinessCheck for PostgresCheck {
+    fn dependency(&self) -> &'static str {
+        "postgres"
+    }
+
+    async fn check(&self) -> Result<(), CheckError> {
+        sqlx::query("SELECT 1")
+            .execute(&self.pool)
+            .await
+            .map(|_| ())
+            .map_err(|error| CheckError::new(check_failure(&error)))
+    }
+}
+
+/// Why the check failed, as a fixed text: a database error can quote parts
+/// of the connection settings, and this text is shown by `/readyz`.
+fn check_failure(error: &sqlx::Error) -> &'static str {
+    match error {
+        sqlx::Error::PoolTimedOut => "no connection available",
+        sqlx::Error::PoolClosed => "connection pool closed",
+        sqlx::Error::Io(_) | sqlx::Error::Tls(_) => "connection failed",
+        _ => "query failed",
+    }
+}
 
 /// Columns of a [`Task`]. PostgreSQL formats `created_at` as RFC 3339 text.
 macro_rules! task_columns {
@@ -60,4 +99,27 @@ pub(crate) async fn delete(pool: &PgPool, id: Uuid) -> Result<bool, sqlx::Error>
         .execute(pool)
         .await?;
     Ok(result.rows_affected() > 0)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io;
+
+    use super::*;
+
+    #[test]
+    fn check_failures_are_fixed_texts() {
+        let refused = sqlx::Error::Io(io::Error::from(io::ErrorKind::ConnectionRefused));
+
+        assert_eq!(check_failure(&refused), "connection failed");
+        assert_eq!(
+            check_failure(&sqlx::Error::PoolTimedOut),
+            "no connection available"
+        );
+        assert_eq!(
+            check_failure(&sqlx::Error::PoolClosed),
+            "connection pool closed"
+        );
+        assert_eq!(check_failure(&sqlx::Error::RowNotFound), "query failed");
+    }
 }

@@ -20,6 +20,7 @@ pub mod cluster;
 pub mod config;
 pub mod db;
 pub mod error;
+pub mod faults;
 pub mod round;
 mod routes;
 pub mod server;

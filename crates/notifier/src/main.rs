@@ -1,16 +1,38 @@
 //! Target app: receives task events and simulates notifications.
 
 use std::future::pending;
+use std::process::ExitCode;
 
 use anyhow::Context;
-use notifier::{app, Config};
+use notifier::{app, Config, ConfigError, SERVICE};
+use observability::logging;
 use tokio::net::TcpListener;
 
-#[tokio::main]
-async fn main() -> anyhow::Result<()> {
-    tracing_subscriber::fmt::init();
+fn main() -> ExitCode {
+    let config = Config::from_env();
+    // An invalid configuration must still be reported in the log format that
+    // was asked for; the default (JSON) applies when that part is invalid too.
+    let log = match &config {
+        Ok(config) => config.log,
+        Err(_) => Config::log_from_env().unwrap_or_default(),
+    };
+    if let Err(error) = logging::init(SERVICE, &log) {
+        eprintln!("{SERVICE}: {error}");
+        return ExitCode::FAILURE;
+    }
 
-    let config = Config::from_env().context("invalid configuration")?;
+    match run(config) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            tracing::error!(error = %format!("{error:#}"), "notifier failed");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+#[tokio::main]
+async fn run(config: Result<Config, ConfigError>) -> anyhow::Result<()> {
+    let config = config.context("invalid configuration")?;
     let listener = TcpListener::bind(config.listen_addr)
         .await
         .with_context(|| format!("cannot listen on {}", config.listen_addr))?;
@@ -18,7 +40,7 @@ async fn main() -> anyhow::Result<()> {
         .local_addr()
         .context("cannot read the listening address")?;
     tracing::info!(
-        %local_addr,
+        listen_addr = %local_addr,
         notify_delay_ms = config.notify_delay.as_millis(),
         "notifier listening"
     );

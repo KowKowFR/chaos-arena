@@ -39,6 +39,13 @@
 //! - Unknown fields are ignored on input, so fields can be added later
 //!   without breaking older readers.
 //!
+//! # Agent API
+//!
+//! [`agent_api`] is the contract of the endpoints the referee serves to the
+//! Red and Blue agents under `/agents`: requests, responses, paths, headers
+//! and error codes, built on the types above. It is not exported to
+//! TypeScript, because the web UI never calls it.
+//!
 //! # TypeScript bindings
 //!
 //! The web UI uses these types through bindings generated into
@@ -54,6 +61,7 @@
 //! game live with the referee: phase transitions and timeouts, fault bounds,
 //! tool budgets and guardrails, diagnosis grading and scoring.
 
+pub mod agent_api;
 mod diagnosis;
 mod event;
 mod fault;
