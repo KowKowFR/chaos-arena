@@ -329,6 +329,13 @@ struct Sse {
 impl Sse {
     /// The next message; `None` when the server ended the response.
     async fn next_message(&mut self) -> Option<Message> {
+        timeout(DEADLINE, self.read_message())
+            .await
+            .expect("the stream sent nothing")
+    }
+
+    /// Waits for a message as long as it takes.
+    async fn read_message(&mut self) -> Option<Message> {
         loop {
             while let Some(end) = self.buffer.windows(2).position(|pair| pair == b"\n\n") {
                 let block: Vec<u8> = self.buffer.drain(..end + 2).collect();
@@ -337,9 +344,10 @@ impl Sse {
                     return Some(message);
                 }
             }
-            let chunk = timeout(DEADLINE, self.response.chunk())
+            let chunk = self
+                .response
+                .chunk()
                 .await
-                .expect("the stream sent nothing")
                 .expect("the connection broke instead of ending");
             match chunk {
                 Some(bytes) => self.buffer.extend_from_slice(&bytes),
@@ -357,18 +365,25 @@ impl Sse {
     /// The next event with the exact text of its `data`, heartbeats skipped;
     /// `None` when the server ended the response.
     async fn next_raw(&mut self) -> Option<(Event, String)> {
-        loop {
-            let message = self.next_message().await?;
-            if message.event.as_deref() == Some("ping") {
+        // One deadline for the event: heartbeats must not keep a test that
+        // waits for an event that never comes alive.
+        let message = timeout(DEADLINE, async {
+            loop {
+                let message = self.read_message().await?;
+                if message.event.as_deref() != Some("ping") {
+                    return Some(message);
+                }
                 assert_eq!(message.id, None, "a heartbeat must not move the position");
-                continue;
             }
-            assert_eq!(message.event, None, "{message:?}");
-            let event: Event = serde_json::from_str(&message.data)
-                .unwrap_or_else(|error| panic!("not an event ({error}): {}", message.data));
-            assert_eq!(message.id, Some(event.seq.to_string()));
-            return Some((event, message.data));
-        }
+        })
+        .await
+        .expect("no event came")?;
+
+        assert_eq!(message.event, None, "{message:?}");
+        let event: Event = serde_json::from_str(&message.data)
+            .unwrap_or_else(|error| panic!("not an event ({error}): {}", message.data));
+        assert_eq!(message.id, Some(event.seq.to_string()));
+        Some((event, message.data))
     }
 
     async fn next_event(&mut self) -> Event {
