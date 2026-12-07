@@ -10,6 +10,7 @@ use axum::Router;
 use serde_json::Value;
 use tower::ServiceExt;
 
+use crate::bus::{EventBus, DEFAULT_TEXT_WINDOW};
 use crate::config::{Config, LogConfig, LogFormat, DEFAULT_LISTEN_ADDR};
 use crate::state::AppState;
 
@@ -24,6 +25,7 @@ pub(crate) fn config() -> Config {
         database_url: "postgres://arena:arena@127.0.0.1:5432/arena"
             .parse()
             .unwrap(),
+        text_batch_window: DEFAULT_TEXT_WINDOW,
     }
 }
 
@@ -33,10 +35,19 @@ pub(crate) fn config() -> Config {
 /// for handlers that do not touch the database. Code that queries is tested
 /// against a real PostgreSQL, in `tests/postgres.rs`. Needs a Tokio runtime:
 /// call it from a `#[tokio::test]`.
+///
+/// Its event bus keeps the events in memory ([`EventBus::in_memory`]). A test
+/// that looks at what was published builds its own with [`state_with`] and
+/// keeps the store.
 pub(crate) fn state() -> AppState {
+    state_with(EventBus::in_memory().0)
+}
+
+/// [`state`] with the given event bus.
+pub(crate) fn state_with(events: EventBus) -> AppState {
     let config = config();
     let db = crate::db::connect_lazy(&config.database_url).unwrap();
-    AppState::new(config, db)
+    AppState::new(config, db, events)
 }
 
 /// Sends a request without a body to `app` and returns the status and the
