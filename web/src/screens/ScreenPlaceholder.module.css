@@ -1,0 +1,19 @@
+/* Page padding (design/DESIGN.md §3): 24 px on mobile, 44-56 px on desktop. */
+.page {
+  padding: 24px;
+}
+
+@media (min-width: 768px) {
+  .page {
+    padding: 48px 56px 64px;
+  }
+}
+
+/* Page title: 34-36 px / 600 / -0.035em. */
+.title {
+  margin: 0;
+  font-size: 34px;
+  font-weight: 600;
+  letter-spacing: -0.035em;
+  line-height: 1.15;
+}

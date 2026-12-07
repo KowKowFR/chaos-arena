@@ -1,5 +1,10 @@
 // Every user-facing string of the product lives here, so another language
 // can be added later by providing the same shape.
+//
+// The shell owns the first sections. Each screen then owns one section,
+// named after its folder in src/screens/: add the strings of a screen inside
+// its own section only, and keep its `title` (the route table uses it as the
+// document title).
 export const en = {
   app: {
     name: "Chaos Arena",
@@ -34,8 +39,47 @@ export const en = {
     sample: "Sample data",
   },
 
-  // Placeholder screen that shows the design tokens until the real screens land.
-  tokens: {
+  // Shown when a screen fails to load or to render.
+  error: {
+    title: "Something went wrong",
+    text: "This screen could not be displayed. Reloading the page usually fixes it.",
+    reload: "Reload the page",
+    backHome: "Back to home",
+  },
+
+  // --- Home (src/screens/home) ---
+  home: {
+    title: "Home",
+  },
+
+  // --- New match (src/screens/new-match) ---
+  newMatch: {
+    title: "New match",
+  },
+
+  // --- Live (src/screens/live) ---
+  live: {
+    title: "Live",
+  },
+
+  // --- Results (src/screens/results) ---
+  results: {
+    title: "Results",
+  },
+
+  // --- Replay (src/screens/replay) ---
+  replay: {
+    title: "Replay",
+  },
+
+  // --- Usage (src/screens/usage) ---
+  usage: {
+    title: "Usage",
+  },
+
+  // --- Brand (src/screens/brand): internal page showing the design tokens ---
+  brand: {
+    title: "Brand",
     colorsTitle: "Colors",
     typographyTitle: "Typography",
     colors: {
@@ -66,6 +110,13 @@ export const en = {
     },
     numbersCaption: "Tabular numbers: counters keep their width",
     numbersSamples: ["07:41 of 10:00", "01:17 of 10:00"],
+  },
+
+  // --- Not found (src/screens/not-found) ---
+  notFound: {
+    title: "Page not found",
+    text: "This address does not match any screen.",
+    backHome: "Back to home",
   },
 };
 
