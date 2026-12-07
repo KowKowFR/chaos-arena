@@ -1,0 +1,575 @@
+//! Drives the gateway router in-process against a fake `tasks` service that
+//! listens on an ephemeral local port.
+
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
+use std::net::SocketAddr;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use axum::body::{to_bytes, Body, Bytes};
+use axum::extract::State;
+use axum::http::{HeaderMap, HeaderValue, Method, Request, StatusCode, Uri};
+use axum::response::Response;
+use axum::Router;
+use gateway::{app, Config, TasksClient, REQUEST_ID_HEADER, TASKS_URL_VAR, UPSTREAM_TIMEOUT_VAR};
+use serde_json::{json, Value};
+use tokio::net::TcpListener;
+use tower::ServiceExt;
+use uuid::Uuid;
+
+/// What the fake upstream answers to every request.
+#[derive(Clone)]
+struct Reply {
+    status: StatusCode,
+    headers: Vec<(&'static str, &'static str)>,
+    body: &'static str,
+    delay: Duration,
+}
+
+impl Reply {
+    fn new(status: StatusCode, body: &'static str) -> Self {
+        Self {
+            status,
+            headers: Vec::new(),
+            body,
+            delay: Duration::ZERO,
+        }
+    }
+
+    fn json(status: StatusCode, body: &'static str) -> Self {
+        Self::new(status, body).header("content-type", "application/json")
+    }
+
+    fn header(mut self, name: &'static str, value: &'static str) -> Self {
+        self.headers.push((name, value));
+        self
+    }
+
+    fn after(mut self, delay: Duration) -> Self {
+        self.delay = delay;
+        self
+    }
+}
+
+/// A request as the fake upstream received it.
+#[derive(Debug, Clone)]
+struct Received {
+    method: Method,
+    uri: Uri,
+    headers: HeaderMap,
+    body: Bytes,
+}
+
+#[derive(Clone)]
+struct Upstream {
+    addr: SocketAddr,
+    reply: Reply,
+    received: Arc<Mutex<Vec<Received>>>,
+}
+
+impl Upstream {
+    /// Starts a fake `tasks` service that answers `reply` to every request.
+    async fn start(reply: Reply) -> Self {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let upstream = Self {
+            addr: listener.local_addr().unwrap(),
+            reply,
+            received: Arc::default(),
+        };
+        let router = Router::new()
+            .fallback(Self::answer)
+            .with_state(upstream.clone());
+        tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+        upstream
+    }
+
+    async fn answer(
+        State(upstream): State<Self>,
+        method: Method,
+        uri: Uri,
+        headers: HeaderMap,
+        body: Bytes,
+    ) -> Response {
+        upstream.received.lock().unwrap().push(Received {
+            method,
+            uri,
+            headers,
+            body,
+        });
+        tokio::time::sleep(upstream.reply.delay).await;
+
+        let mut response = Response::new(Body::from(upstream.reply.body));
+        *response.status_mut() = upstream.reply.status;
+        for (name, value) in &upstream.reply.headers {
+            response
+                .headers_mut()
+                .append(*name, HeaderValue::from_static(value));
+        }
+        response
+    }
+
+    fn url(&self) -> String {
+        format!("http://{}", self.addr)
+    }
+
+    /// The only request received so far.
+    fn single_request(&self) -> Received {
+        let received = self.received.lock().unwrap();
+        assert_eq!(received.len(), 1, "requests received: {received:?}");
+        received[0].clone()
+    }
+
+    fn request_count(&self) -> usize {
+        self.received.lock().unwrap().len()
+    }
+}
+
+/// Builds the gateway the way `main` does, from environment-style variables.
+fn gateway(tasks_url: &str, timeout_ms: u64) -> Router {
+    let config = Config::from_vars(|name| match name {
+        TASKS_URL_VAR => Some(tasks_url.to_owned()),
+        UPSTREAM_TIMEOUT_VAR => Some(timeout_ms.to_string()),
+        _ => None,
+    })
+    .unwrap();
+    app(TasksClient::new(config.tasks_url, config.upstream_timeout).unwrap())
+}
+
+fn request(method: Method, uri: &str) -> Request<Body> {
+    Request::builder()
+        .method(method)
+        .uri(uri)
+        .body(Body::empty())
+        .unwrap()
+}
+
+async fn body_of(response: Response) -> Bytes {
+    to_bytes(response.into_body(), usize::MAX).await.unwrap()
+}
+
+/// Base URL of a local port that refuses connections: a listener took the
+/// port from the operating system and released it right away.
+async fn refusing_url() -> String {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    drop(listener);
+    format!("http://{addr}")
+}
+
+#[tokio::test]
+async fn a_successful_upstream_answer_is_returned_unchanged() {
+    let tasks = r#"[{"id":"7","title":"water the plants"}]"#;
+    let upstream = Upstream::start(Reply::json(StatusCode::OK, tasks)).await;
+
+    let response = gateway(&upstream.url(), 1_000)
+        .oneshot(request(Method::GET, "/api/tasks"))
+        .await
+        .unwrap();
+
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(
+        response.headers().get("content-type").unwrap(),
+        "application/json"
+    );
+    assert_eq!(body_of(response).await, tasks);
+    let received = upstream.single_request();
+    assert_eq!(received.method, Method::GET);
+    assert_eq!(received.uri, "/api/tasks");
+}
+
+#[tokio::test]
+async fn a_created_task_goes_through_with_its_method_headers_and_body() {
+    let created = r#"{"id":"8","title":"buy milk"}"#;
+    let upstream = Upstream::start(
+        Reply::json(StatusCode::CREATED, created).header("location", "/api/tasks/8"),
+    )
+    .await;
+    let payload = r#"{"title":"buy milk"}"#;
+
+    let response = gateway(&upstream.url(), 1_000)
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/tasks")
+                .header("content-type", "application/json")
+                .header("accept", "application/json")
+                .header("authorization", "Bearer secret")
+                .body(Body::from(payload))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(response.status(), StatusCode::CREATED);
+    assert_eq!(response.headers().get("location").unwrap(), "/api/tasks/8");
+    assert_eq!(body_of(response).await, created);
+    let received = upstream.single_request();
+    assert_eq!(received.method, Method::POST);
+    assert_eq!(received.body, payload);
+    assert_eq!(received.headers["content-type"], "application/json");
+    assert_eq!(received.headers["accept"], "application/json");
+    assert_eq!(received.headers["authorization"], "Bearer secret");
+    assert_eq!(
+        received.headers["content-length"],
+        payload.len().to_string()
+    );
+}
+
+#[tokio::test]
+async fn an_empty_upstream_answer_stays_empty() {
+    let upstream = Upstream::start(Reply::new(StatusCode::NO_CONTENT, "")).await;
+
+    let response = gateway(&upstream.url(), 1_000)
+        .oneshot(request(Method::DELETE, "/api/tasks/8"))
+        .await
+        .unwrap();
+
+    assert_eq!(response.status(), StatusCode::NO_CONTENT);
+    assert!(body_of(response).await.is_empty());
+    let received = upstream.single_request();
+    assert_eq!(received.method, Method::DELETE);
+    assert_eq!(received.uri, "/api/tasks/8");
+}
+
+#[tokio::test]
+async fn upstream_client_errors_are_returned_unchanged() {
+    for (status, body) in [
+        (StatusCode::NOT_FOUND, r#"{"error":"task not found"}"#),
+        (
+            StatusCode::UNPROCESSABLE_ENTITY,
+            r#"{"error":"title must not be empty"}"#,
+        ),
+        (StatusCode::METHOD_NOT_ALLOWED, ""),
+    ] {
+        let upstream = Upstream::start(Reply::json(status, body)).await;
+
+        let response = gateway(&upstream.url(), 1_000)
+            .oneshot(request(Method::GET, "/api/tasks/unknown"))
+            .await
+            .unwrap();
+
+        assert_eq!(response.status(), status);
+        assert_eq!(body_of(response).await, body);
+    }
+}
+
+#[tokio::test]
+async fn upstream_server_errors_are_returned_unchanged() {
+    for (status, body) in [
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            r#"{"error":"database unavailable"}"#,
+        ),
+        (StatusCode::BAD_GATEWAY, "notifier unreachable"),
+        (StatusCode::SERVICE_UNAVAILABLE, ""),
+        (StatusCode::GATEWAY_TIMEOUT, "notifier timed out"),
+    ] {
+        let upstream = Upstream::start(Reply::new(status, body)).await;
+
+        let response = gateway(&upstream.url(), 1_000)
+            .oneshot(request(Method::GET, "/api/tasks"))
+            .await
+            .unwrap();
+
+        assert_eq!(response.status(), status);
+        assert_eq!(body_of(response).await, body);
+    }
+}
+
+#[tokio::test]
+async fn an_upstream_redirect_is_returned_and_not_followed() {
+    let upstream = Upstream::start(
+        Reply::new(StatusCode::TEMPORARY_REDIRECT, "").header("location", "/api/tasks"),
+    )
+    .await;
+
+    let response = gateway(&upstream.url(), 1_000)
+        .oneshot(request(Method::GET, "/api/tasks/latest"))
+        .await
+        .unwrap();
+
+    assert_eq!(response.status(), StatusCode::TEMPORARY_REDIRECT);
+    assert_eq!(response.headers().get("location").unwrap(), "/api/tasks");
+    assert_eq!(upstream.request_count(), 1);
+}
+
+#[tokio::test]
+async fn the_path_and_the_query_string_are_preserved() {
+    let upstream = Upstream::start(Reply::json(StatusCode::OK, "[]")).await;
+    let gateway = gateway(&upstream.url(), 1_000);
+
+    for uri in [
+        "/api/tasks?done=false&limit=20&q=milk%20and%20bread&tag=a%2Fb",
+        "/api/tasks/6f1c2a9e-0b7d-4c55-9a53-2f1f0f3f8a10?fields=id,title",
+        "/api/tasks/a%20b",
+        "/api/tasks?",
+    ] {
+        let response = gateway
+            .clone()
+            .oneshot(request(Method::GET, uri))
+            .await
+            .unwrap();
+
+        assert_eq!(response.status(), StatusCode::OK);
+    }
+
+    let received = upstream.received.lock().unwrap();
+    let uris: Vec<String> = received.iter().map(|r| r.uri.to_string()).collect();
+    assert_eq!(
+        uris,
+        [
+            "/api/tasks?done=false&limit=20&q=milk%20and%20bread&tag=a%2Fb",
+            "/api/tasks/6f1c2a9e-0b7d-4c55-9a53-2f1f0f3f8a10?fields=id,title",
+            "/api/tasks/a%20b",
+            "/api/tasks?",
+        ]
+    );
+}
+
+#[tokio::test]
+async fn hop_by_hop_headers_stop_at_the_gateway_in_both_directions() {
+    let upstream = Upstream::start(
+        Reply::json(StatusCode::OK, "[]")
+            .header("keep-alive", "timeout=5")
+            .header("x-tasks-version", "1"),
+    )
+    .await;
+
+    let response = gateway(&upstream.url(), 1_000)
+        .oneshot(
+            Request::builder()
+                .uri("/api/tasks")
+                .header("host", "arena.example")
+                .header("connection", "x-debug")
+                .header("x-debug", "1")
+                .header("proxy-authorization", "Basic abc")
+                .header("x-client", "k6")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+
+    assert!(response.headers().get("keep-alive").is_none());
+    assert_eq!(response.headers().get("x-tasks-version").unwrap(), "1");
+    let received = upstream.single_request();
+    assert_eq!(received.headers["x-client"], "k6");
+    assert_eq!(received.headers["host"], upstream.addr.to_string());
+    assert!(received.headers.get("x-debug").is_none());
+    assert!(received.headers.get("proxy-authorization").is_none());
+}
+
+#[tokio::test]
+async fn a_slow_upstream_gives_a_gateway_timeout() {
+    let upstream =
+        Upstream::start(Reply::json(StatusCode::OK, "[]").after(Duration::from_secs(5))).await;
+    let started = Instant::now();
+
+    let response = gateway(&upstream.url(), 100)
+        .oneshot(
+            Request::builder()
+                .uri("/api/tasks")
+                .header(REQUEST_ID_HEADER, "slow-1")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+
+    assert!(started.elapsed() < Duration::from_secs(2));
+    assert_eq!(response.status(), StatusCode::GATEWAY_TIMEOUT);
+    assert_eq!(response.headers().get(REQUEST_ID_HEADER).unwrap(), "slow-1");
+    assert_eq!(
+        response.headers().get("content-type").unwrap(),
+        "application/json"
+    );
+    let body: Value = serde_json::from_slice(&body_of(response).await).unwrap();
+    assert_eq!(
+        body,
+        json!({
+            "error": "upstream_timeout",
+            "message": "the tasks service did not answer in time",
+        })
+    );
+    assert_eq!(upstream.request_count(), 1);
+}
+
+#[tokio::test]
+async fn an_upstream_faster_than_the_timeout_is_not_cut_off() {
+    let upstream =
+        Upstream::start(Reply::json(StatusCode::OK, "[]").after(Duration::from_millis(50))).await;
+
+    let response = gateway(&upstream.url(), 5_000)
+        .oneshot(request(Method::GET, "/api/tasks"))
+        .await
+        .unwrap();
+
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(body_of(response).await, "[]");
+}
+
+#[tokio::test]
+async fn an_unreachable_upstream_gives_a_bad_gateway() {
+    let response = gateway(&refusing_url().await, 5_000)
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/tasks")
+                .header(REQUEST_ID_HEADER, "down-1")
+                .body(Body::from(r#"{"title":"buy milk"}"#))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(response.status(), StatusCode::BAD_GATEWAY);
+    assert_eq!(response.headers().get(REQUEST_ID_HEADER).unwrap(), "down-1");
+    assert_eq!(
+        response.headers().get("content-type").unwrap(),
+        "application/json"
+    );
+    let body: Value = serde_json::from_slice(&body_of(response).await).unwrap();
+    assert_eq!(
+        body,
+        json!({
+            "error": "upstream_unavailable",
+            "message": "the tasks service could not be reached",
+        })
+    );
+}
+
+#[tokio::test]
+async fn an_upstream_that_hangs_up_without_answering_gives_a_bad_gateway() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move {
+        loop {
+            let (connection, _) = listener.accept().await.unwrap();
+            drop(connection);
+        }
+    });
+
+    let response = gateway(&url, 5_000)
+        .oneshot(request(Method::GET, "/api/tasks"))
+        .await
+        .unwrap();
+
+    assert_eq!(response.status(), StatusCode::BAD_GATEWAY);
+    let body: Value = serde_json::from_slice(&body_of(response).await).unwrap();
+    assert_eq!(body["error"], "upstream_unavailable");
+}
+
+#[tokio::test]
+async fn a_client_request_id_is_forwarded_and_echoed() {
+    let upstream = Upstream::start(Reply::json(StatusCode::OK, "[]")).await;
+
+    let response = gateway(&upstream.url(), 1_000)
+        .oneshot(
+            Request::builder()
+                .uri("/api/tasks")
+                .header(REQUEST_ID_HEADER, "client-chosen-id")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(
+        response.headers().get(REQUEST_ID_HEADER).unwrap(),
+        "client-chosen-id"
+    );
+    let received = upstream.single_request();
+    let forwarded: Vec<_> = received.headers.get_all(REQUEST_ID_HEADER).iter().collect();
+    assert_eq!(forwarded, ["client-chosen-id"]);
+}
+
+#[tokio::test]
+async fn a_request_id_is_generated_when_the_client_sends_none() {
+    let upstream = Upstream::start(Reply::json(StatusCode::OK, "[]")).await;
+    let gateway = gateway(&upstream.url(), 1_000);
+
+    let mut echoed = Vec::new();
+    for _ in 0..2 {
+        let response = gateway
+            .clone()
+            .oneshot(request(Method::GET, "/api/tasks"))
+            .await
+            .unwrap();
+        let id = response.headers().get(REQUEST_ID_HEADER).unwrap().clone();
+        Uuid::parse_str(id.to_str().unwrap()).unwrap();
+        echoed.push(id);
+    }
+
+    assert_ne!(echoed[0], echoed[1]);
+    let received = upstream.received.lock().unwrap();
+    let forwarded: Vec<_> = received
+        .iter()
+        .map(|request| request.headers[REQUEST_ID_HEADER].clone())
+        .collect();
+    assert_eq!(forwarded, echoed);
+}
+
+#[tokio::test]
+async fn an_unusable_client_request_id_is_replaced() {
+    let upstream = Upstream::start(Reply::json(StatusCode::OK, "[]")).await;
+
+    let response = gateway(&upstream.url(), 1_000)
+        .oneshot(
+            Request::builder()
+                .uri("/api/tasks")
+                .header(REQUEST_ID_HEADER, "")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+
+    let echoed = response.headers().get(REQUEST_ID_HEADER).unwrap().clone();
+    Uuid::parse_str(echoed.to_str().unwrap()).unwrap();
+    assert_eq!(upstream.single_request().headers[REQUEST_ID_HEADER], echoed);
+}
+
+#[tokio::test]
+async fn the_gateway_request_id_wins_over_one_set_by_the_upstream() {
+    let upstream = Upstream::start(
+        Reply::json(StatusCode::OK, "[]").header(REQUEST_ID_HEADER, "set-by-upstream"),
+    )
+    .await;
+
+    let response = gateway(&upstream.url(), 1_000)
+        .oneshot(
+            Request::builder()
+                .uri("/api/tasks")
+                .header(REQUEST_ID_HEADER, "client-chosen-id")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+
+    let echoed: Vec<_> = response
+        .headers()
+        .get_all(REQUEST_ID_HEADER)
+        .iter()
+        .collect();
+    assert_eq!(echoed, ["client-chosen-id"]);
+}
+
+#[tokio::test]
+async fn a_path_outside_the_proxied_routes_is_not_forwarded() {
+    let upstream = Upstream::start(Reply::json(StatusCode::OK, "[]")).await;
+    let gateway = gateway(&upstream.url(), 1_000);
+
+    for uri in ["/", "/api", "/api/users", "/api/tasks/8/comments"] {
+        let response = gateway
+            .clone()
+            .oneshot(request(Method::GET, uri))
+            .await
+            .unwrap();
+
+        assert_eq!(response.status(), StatusCode::NOT_FOUND, "{uri}");
+        assert!(response.headers().contains_key(REQUEST_ID_HEADER), "{uri}");
+    }
+    assert_eq!(upstream.request_count(), 0);
+}
