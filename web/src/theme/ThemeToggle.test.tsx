@@ -66,4 +66,20 @@ describe("ThemeToggle", () => {
 
     stopSync();
   });
+
+  it("labelled: names the theme the click leads to, without a pressed state", () => {
+    render(<ThemeToggle labelled />);
+
+    const toggle = screen.getByRole("button", { name: "Dark mode" });
+    expect(toggle).toHaveAttribute("type", "button");
+    expect(toggle).not.toHaveAttribute("aria-pressed");
+
+    fireEvent.click(toggle);
+
+    expect(root).toHaveClass("dark");
+    expect(window.localStorage.getItem(THEME_STORAGE_KEY)).toBe("dark");
+    expect(
+      screen.getByRole("button", { name: "Light mode" }),
+    ).toBeInTheDocument();
+  });
 });

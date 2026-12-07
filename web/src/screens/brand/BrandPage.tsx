@@ -1,8 +1,7 @@
-import styles from "./App.module.css";
-import { messages } from "./i18n/index.ts";
-import { ThemeToggle } from "./theme/ThemeToggle.tsx";
+import { messages } from "../../i18n/index.ts";
+import styles from "./BrandPage.module.css";
 
-const t = messages.tokens;
+const t = messages.brand;
 
 // Color tokens of design/tokens.css, in the order of the specification.
 const colorTokens = [
@@ -33,18 +32,16 @@ const monoSamples = [
 ];
 
 /**
- * Placeholder screen: shows the design tokens so both themes can be checked
- * until the app shell and the real screens replace it.
+ * Internal Brand page (design/DESIGN.md §6.1): shows the color tokens and the
+ * typography in the active theme. The lockups and the light/dark color pairs
+ * of the mockup are not ported yet.
  */
-export function App() {
+export function BrandPage() {
   return (
-    <main className={styles.page}>
+    <div className={`ca-up ${styles.page}`}>
       <header className={styles.header}>
-        <div>
-          <h1 className={styles.title}>{messages.app.name}</h1>
-          <p className={styles.tagline}>{messages.app.tagline}</p>
-        </div>
-        <ThemeToggle />
+        <h1 className={styles.title}>{t.title}</h1>
+        <p className={styles.tagline}>{messages.app.tagline}</p>
       </header>
 
       <section className={styles.card} aria-labelledby="tokens-colors">
@@ -100,6 +97,6 @@ export function App() {
           </div>
         </div>
       </section>
-    </main>
+    </div>
   );
 }

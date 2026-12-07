@@ -1,0 +1,11 @@
+/* min-width: 0 lets wide children (tables, terminals) scroll inside their
+   card instead of widening the page. */
+.main {
+  min-width: 0;
+}
+
+/* Focus lands here from code, never from Tab: a ring around the whole
+   content area would only be noise. */
+.main:focus {
+  outline: none;
+}
