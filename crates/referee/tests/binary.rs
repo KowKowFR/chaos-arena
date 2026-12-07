@@ -1,5 +1,5 @@
-//! Runs the real `referee` binary: startup, migrations, `/healthz`, shutdown
-//! on a signal and startup failures.
+//! Runs the real `referee` binary: startup, migrations, `/healthz`, the live
+//! stream, shutdown on a signal and startup failures.
 //!
 //! The referee does not start without its database, so the tests that need a
 //! running referee need PostgreSQL: each gets a schema of its own (see
@@ -195,6 +195,98 @@ fn serves_healthz_then_stops_cleanly_on_sigterm() {
 #[test]
 fn serves_healthz_then_stops_cleanly_on_sigint() {
     assert_serves_then_stops_on("-INT", "SIGINT");
+}
+
+/// Creates the schema, then stores a tournament, its first round and `count`
+/// events of it: what a referee that ran before would have left.
+fn seed_events(test_db: &TestDb, count: u32) {
+    use common::{EventPayload, Phase, PhaseChange, Round, RoundId, Score, TournamentId};
+    use referee::db::{events, rounds, tournaments};
+    use sqlx::types::Uuid;
+
+    block_on(async {
+        let pool = test_db.pool().await;
+        referee::db::migrate(&pool).await.unwrap();
+        let tournament = TournamentId(Uuid::from_u128(1));
+        let round = Round {
+            id: RoundId(Uuid::from_u128(2)),
+            tournament_id: tournament,
+            number: 1,
+            phase: Phase::Open,
+            score: Score::default(),
+            winner: None,
+            opened_at: "2026-12-07T14:45:00Z".parse().unwrap(),
+            finished_at: None,
+        };
+        tournaments::insert(&pool, tournament, &serde_json::json!({}))
+            .await
+            .unwrap();
+        rounds::insert(&pool, &round).await.unwrap();
+        let instant = "2026-12-07T14:45:08Z".parse().unwrap();
+        events::append(
+            &pool,
+            round.id,
+            instant,
+            EventPayload::RoundOpened(round.clone()),
+        )
+        .await
+        .unwrap();
+        for _ in 1..count {
+            let phase = EventPayload::RoundPhase(PhaseChange {
+                phase: Phase::Attack,
+            });
+            events::append(&pool, round.id, instant, phase)
+                .await
+                .unwrap();
+        }
+        pool.close().await;
+    });
+}
+
+/// The spectators of a referee that is asked to stop must not keep it up:
+/// the stream they hold open is a request that never finishes by itself.
+#[test]
+fn replays_the_stored_events_then_ends_the_open_streams_on_sigterm() {
+    let Some(test_db) = test_db() else {
+        return;
+    };
+    seed_events(&test_db, 3);
+    let (mut running, addr) = Running::start(&test_db);
+
+    let mut stream = TcpStream::connect_timeout(&addr, DEADLINE).unwrap();
+    stream.set_read_timeout(Some(DEADLINE)).unwrap();
+    write!(stream, "GET /api/live HTTP/1.1\r\nHost: {addr}\r\n\r\n").unwrap();
+    let mut response = String::new();
+    let mut buffer = [0; 4096];
+    while !response.contains("id: 3\n") {
+        let read = stream.read(&mut buffer).unwrap();
+        assert_ne!(read, 0, "the stream ended early: {response}");
+        response.push_str(std::str::from_utf8(&buffer[..read]).unwrap());
+    }
+    assert!(response.starts_with("HTTP/1.1 200 OK\r\n"), "{response}");
+    assert!(
+        response.contains("content-type: text/event-stream\r\n"),
+        "{response}"
+    );
+    for (seq, name) in [(1, "round.opened"), (2, "round.phase"), (3, "round.phase")] {
+        let message = format!("id: {seq}\ndata: {{\"seq\":{seq},");
+        assert!(response.contains(&message), "{response}");
+        assert!(
+            response.contains(&format!(r#""type":"{name}""#)),
+            "{response}"
+        );
+    }
+
+    running.send_signal("-TERM");
+
+    // The response is ended, not cut, and the process stops by itself.
+    stream.read_to_string(&mut response).unwrap();
+    assert!(response.ends_with("\r\n0\r\n\r\n"), "{response:?}");
+    running.wait_for_log("stopped");
+    let status = running.wait_for_exit();
+    assert!(status.success(), "{status}");
+
+    block_on(test_db.drop());
 }
 
 #[test]
