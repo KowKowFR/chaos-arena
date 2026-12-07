@@ -1,8 +1,46 @@
 //! Target app: public entry point that proxies requests to the tasks service.
+//!
+//! The gateway is where the service level objectives of the game are
+//! measured, so its answers are deliberately simple to reason about:
+//!
+//! - `/api/tasks` and `/api/tasks/{id}` are proxied to the `tasks` service
+//!   for every method. The upstream status, end-to-end headers and body are
+//!   returned unchanged, whether the upstream answered 2xx, 3xx, 4xx or 5xx.
+//! - When the upstream gives no complete answer, the gateway answers itself
+//!   with a JSON object `{"error": "<code>", "message": "<text>"}`:
+//!
+//!   | Situation                                           | Status | `error`                |
+//!   |-----------------------------------------------------|--------|------------------------|
+//!   | no complete answer within the upstream timeout      | 504    | `upstream_timeout`     |
+//!   | connection refused, reset, or any other failed call | 502    | `upstream_unavailable` |
+//!
+//! - Every request carries an `x-request-id` header to the upstream and every
+//!   response carries the same one back: the id sent by the client, or a
+//!   generated UUID when the client sent none.
+//! - Any other path is answered with `404 Not Found` by the gateway.
 
 mod config;
+mod proxy;
+mod request_id;
+
+use axum::middleware;
+use axum::routing::any;
+use axum::Router;
 
 pub use config::{
     Config, ConfigError, DEFAULT_LISTEN_ADDR, DEFAULT_UPSTREAM_TIMEOUT, LISTEN_ADDR_VAR,
     TASKS_URL_VAR, UPSTREAM_TIMEOUT_VAR,
 };
+pub use proxy::{ClientError, TasksClient};
+pub use request_id::REQUEST_ID_HEADER;
+
+/// Builds the gateway router: the proxied routes, with request id
+/// propagation applied to every request, including the ones that match no
+/// route.
+pub fn app(tasks: TasksClient) -> Router {
+    Router::new()
+        .route("/api/tasks", any(proxy::forward))
+        .route("/api/tasks/{id}", any(proxy::forward))
+        .layer(middleware::from_fn(request_id::propagate))
+        .with_state(tasks)
+}
