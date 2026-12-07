@@ -1,0 +1,17 @@
+/* Round clock (design/reference/03-live.dc.html): Geist Mono 32 px / 500,
+   with its caption under it, aligned to the right. */
+.clock {
+  text-align: right;
+}
+
+.time {
+  font-family: var(--font-mono);
+  font-size: 32px;
+  font-weight: 500;
+  letter-spacing: -0.02em;
+}
+
+.caption {
+  color: var(--mu);
+  font-size: 12.5px;
+}
