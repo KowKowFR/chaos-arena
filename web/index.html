@@ -1,9 +1,26 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" class="ca">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="light dark" />
     <title>Chaos Arena</title>
+    <script>
+      // Runs before first paint so the page never flashes the wrong theme:
+      // the stored choice wins, otherwise the system preference applies.
+      // Keep in sync with src/theme/theme.ts (a test runs this script).
+      (function () {
+        var stored = null;
+        try {
+          stored = localStorage.getItem("chaos-arena:theme");
+        } catch (error) {}
+        var dark =
+          stored === "dark" ||
+          (stored !== "light" &&
+            matchMedia("(prefers-color-scheme: dark)").matches);
+        document.documentElement.classList.toggle("dark", dark);
+      })();
+    </script>
   </head>
   <body>
     <div id="root"></div>

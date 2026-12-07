@@ -1,0 +1,18 @@
+/* Global stylesheet, imported once from main.tsx.
+   Order matters: font faces, then the design tokens, then the base styles
+   that consume them. */
+
+/* Geist and Geist Mono are bundled with the app: no third-party request.
+   Weights are the ones the design uses (see design/tokens.css). */
+@import "@fontsource/geist/400.css";
+@import "@fontsource/geist/500.css";
+@import "@fontsource/geist/600.css";
+@import "@fontsource/geist/700.css";
+@import "@fontsource/geist-mono/400.css";
+@import "@fontsource/geist-mono/500.css";
+
+/* The design tokens are the single source of truth and are imported as-is.
+   Never copy their values into web/: change design/tokens.css instead. */
+@import "../../../design/tokens.css";
+
+@import "./base.css";
