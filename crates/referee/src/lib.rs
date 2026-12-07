@@ -7,6 +7,7 @@
 //! - [`state`]: [`AppState`], what every handler can reach.
 //! - [`error`]: [`ApiError`], the one error type and JSON error body of the API.
 //! - `routes`: the HTTP routes, one module per group, assembled by [`app`].
+//! - [`server`]: serving with graceful shutdown.
 //!
 //! Domain logic (rounds, faults, scoring, ...) lives in its own top-level
 //! module next to these; route modules stay thin and call into it.
@@ -17,6 +18,7 @@ use tower_http::trace::TraceLayer;
 pub mod config;
 pub mod error;
 mod routes;
+pub mod server;
 pub mod state;
 pub mod telemetry;
 #[cfg(test)]
