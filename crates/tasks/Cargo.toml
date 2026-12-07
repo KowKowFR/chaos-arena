@@ -1,0 +1,13 @@
+[package]
+name = "tasks"
+description = "Target app: tasks REST API backed by PostgreSQL"
+version.workspace = true
+edition.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+
+[lints]
+workspace = true

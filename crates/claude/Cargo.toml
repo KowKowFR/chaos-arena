@@ -1,0 +1,10 @@
+[package]
+name = "claude"
+description = "Client for the Claude Messages API"
+version.workspace = true
+edition.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
