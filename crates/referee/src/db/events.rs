@@ -87,6 +87,33 @@ pub async fn list_after(
     rows.iter().map(from_row).collect()
 }
 
+/// Returns the `seq` of the newest event, or `None` when there is no event.
+///
+/// A client that asks for what follows a greater `seq` holds a position from
+/// another history: the database was emptied since.
+pub async fn newest_seq(db: impl PgExecutor<'_>) -> Result<Option<u64>, DbError> {
+    let seq: Option<i64> = sqlx::query_scalar("SELECT max(seq) FROM events")
+        .fetch_one(db)
+        .await?;
+    seq.map(|seq| from_stored("events.seq", seq)).transpose()
+}
+
+/// Returns the `seq` of the newest `round.opened` event, or `None` when no
+/// round was ever opened.
+///
+/// It is where the round being played begins, or the most recent round when
+/// none is being played. The scan goes back from the end of the stream and
+/// stops there, so it reads at most the events of that round: the ones the
+/// replay that follows reads anyway.
+pub async fn newest_round_opened_seq(db: impl PgExecutor<'_>) -> Result<Option<u64>, DbError> {
+    let seq: Option<i64> = sqlx::query_scalar(
+        "SELECT seq FROM events WHERE type = 'round.opened' ORDER BY seq DESC LIMIT 1",
+    )
+    .fetch_optional(db)
+    .await?;
+    seq.map(|seq| from_stored("events.seq", seq)).transpose()
+}
+
 /// The `data` of a payload on the wire: what is stored next to its name.
 fn payload_data(payload: &EventPayload) -> Result<Value, DbError> {
     let tagged = serde_json::to_value(payload).map_err(|source| DbError::Encode {
