@@ -50,6 +50,100 @@ export const en = {
   // --- Home (src/screens/home) ---
   home: {
     title: "Home",
+    // Amber badge on every block that shows sample values.
+    sampleData: "Sample data",
+    hero: {
+      logoLabel: "Chaos Arena logo",
+      live: "Live",
+      round: "Round",
+      blue: "Blue",
+      red: "Red",
+      titleLead: "A model breaks it.",
+      titleNext: "Another one",
+      // Typed one after the other; the first one is what a screen reader hears.
+      verbs: ["repairs.", "diagnoses.", "investigates.", "holds on."],
+      subtitle:
+        "Red injects faults into a real Kubernetes infrastructure. Blue, an on-call agent powered by Claude, has to detect and fix them. A referee written in Rust keeps score.",
+      setUpMatch: "Set up a match",
+      watchLive: "Watch the live match",
+    },
+    preview: {
+      label: "Live match preview",
+      round: "round",
+      red: "Red",
+      blue: "Blue",
+      // Prefix of each line of Blue's terminal.
+      terminalActor: "blue",
+      latency: "p95 latency",
+      latencyUnit: "ms",
+      chartLabel: "Latency rises during the attack, then comes back down",
+      // Lines of the sample terminal written in plain language.
+      watching: "watching p95 and errors…",
+      roundWon: "SLO green · round won",
+    },
+    stats: {
+      label: "Chaos Arena in numbers",
+      faultTypes: "fault types in the catalogue",
+      rounds: "rounds per tournament",
+      models: "models to choose from, 4 of them Claude",
+      clusterAccess: "direct cluster access for any AI",
+    },
+    steps: {
+      eyebrow: "How a round unfolds",
+      title: "Ten minutes. Six phases. One winner.",
+      replay: "Replay a round",
+      calm: { name: "Calm", text: "Steady k6 traffic, every SLO green." },
+      attack: { name: "Attack", text: "Red picks a fault and justifies it." },
+      detection: {
+        name: "Detection",
+        text: "Blue has to notice on its own that something is off.",
+      },
+      repair: {
+        name: "Repair",
+        text: "Investigation, minimal action, diagnosis.",
+      },
+      backToGreen: {
+        name: "Back to green",
+        text: "Correct diagnosis and green SLOs, or 10 minutes.",
+      },
+      reveal: { name: "Reveal", text: "Red's secret answer sheet is shown." },
+    },
+    security: {
+      eyebrow: "Security",
+      title: "No AI touches the cluster.",
+      text: "Red and Blue can only ask. The referee checks the tool, the bounds and the budget, then executes or refuses. Everything is logged.",
+      verdictsLabel: "Examples of referee verdicts",
+      allowed: "allowed",
+      refused: "refused",
+      readOnly: "read-only",
+      actionBudget: "1 action of 4",
+      forbiddenTool: "forbidden tool",
+      outOfBounds: "out of bounds (1 to 5)",
+    },
+    builtWith: {
+      title: "Built with",
+      items: [
+        "Claude",
+        "Rust",
+        "axum",
+        "kube-rs",
+        "Chaos Mesh",
+        "Prometheus",
+        "Argo CD",
+        "GitHub Actions",
+        "k3d",
+        "k6",
+      ],
+    },
+    cta: {
+      title: "Does your agent hold up against chaos?",
+      text: "Pick the Claude models and the rules, and let the arena decide.",
+      setUpMatch: "Set up a match",
+    },
+    footer: {
+      about: "Chaos Arena · a DevOps and AI learning project",
+      version: "v1",
+    },
   },
 
   // --- New match (src/screens/new-match) ---
@@ -163,6 +257,155 @@ export const en = {
   // --- Live (src/screens/live) ---
   live: {
     title: "Live",
+
+    // Header: the status badge and the sentence next to it, keyed by status
+    // (src/screens/live/header/liveStatus.ts).
+    status: {
+      connecting: {
+        badge: "Connecting…",
+        hint: "Opening the stream of the referee.",
+      },
+      reconnecting: {
+        badge: "Reconnecting…",
+        hint: "No connection to the referee. Retrying.",
+        // With a round on screen.
+        stale:
+          "No connection to the referee. Retrying; what you see is the last state received.",
+      },
+      waiting: {
+        badge: "Waiting",
+        hint: "Connected. No round has been opened yet.",
+      },
+      live: {
+        badge: "Live",
+        hint: "",
+      },
+      finished: {
+        badge: "Round over",
+        hint: "Waiting for the next round.",
+      },
+    },
+    // Shown with ?demo=1, when the screen plays its sample round.
+    sample: {
+      badge: "Sample data",
+      hint: "A sample round played in this browser, not by the referee.",
+    },
+    round: (number: string) => `Round ${number}`,
+    noRound: "No round yet",
+
+    // Header: the phase timeline. Segments and states are keyed as in
+    // src/screens/live/header/phaseTimeline.ts.
+    timeline: {
+      label: "Round phases",
+      segments: {
+        calm: "Calm",
+        attack: "Attack",
+        detection: "Detection",
+        repair: "Repair",
+        recovery: "Back to green",
+        reveal: "Reveal",
+      },
+      states: {
+        done: "done",
+        current: "current phase",
+        upcoming: "not reached yet",
+        skipped: "skipped",
+        unknown: "not received",
+      },
+      current: (name: string, position: number, count: number) =>
+        `Current phase: ${name}, ${position} of ${count}.`,
+      none: "No round in progress.",
+    },
+
+    // Header: the round clock.
+    clock: {
+      label: "Round clock",
+      empty: "--:--",
+      notStarted: "not started",
+      elapsed: "elapsed",
+      limit: (limit: string) => `of ${limit}`,
+    },
+
+    // The big score of a side (src/screens/live/scoreboard).
+    score: {
+      label: {
+        red: "Red, tournament score",
+        blue: "Blue, tournament score",
+      },
+      empty: "–",
+      none: "no score yet",
+    },
+
+    // The rounds strip. Cell states are keyed as in
+    // src/screens/live/rounds/roundsStrip.ts.
+    rounds: {
+      title: "Rounds",
+      tally: (blue: number, red: number) => `Blue ${blue}, Red ${red}`,
+      empty: "No round played yet.",
+      cell: (number: number, state: string) => `Round ${number}: ${state}`,
+      states: {
+        red: "won by Red",
+        blue: "won by Blue",
+        playing: "in progress",
+        no_winner: "no winner",
+        unknown: "result not loaded",
+        upcoming: "not played yet",
+      },
+    },
+    answerSheet: {
+      label: "Red's answer sheet",
+      hidden: "hidden",
+      reveal: "Reveal",
+      revealHint: "Revealed when the round is over.",
+      none: "no attack recorded",
+      attack: (fault: string, target: string) => `${fault} · ${target}`,
+    },
+    // Keyed by fault kind (FaultKind in src/types).
+    faults: {
+      pod_kill: "Pod killed",
+      network_latency: "Network latency",
+      packet_loss: "Packet loss",
+      http_error: "Error responses",
+      cpu_stress: "CPU saturated",
+      memory_stress: "Memory saturated",
+      bad_config: "Bad configuration",
+      scale_to_zero: "Service stopped",
+    },
+
+    // Body of a block that is not built yet. Goes away with the last one.
+    placeholder: "Not built yet.",
+
+    // One sub-section per block still to build, named after its folder in
+    // src/screens/live/. Add the strings of a block inside its own
+    // sub-section only.
+
+    // Agent cards (src/screens/live/agents).
+    agents: {
+      title: {
+        red: "Red · attack",
+        blue: "Blue · defence",
+      },
+    },
+
+    // Blue's searches terminal (src/screens/live/searches).
+    searches: {
+      title: "Blue's searches, live",
+    },
+
+    // Service traffic map (src/screens/live/traffic).
+    traffic: {
+      title: "Service traffic map",
+    },
+
+    // Latency chart (src/screens/live/latency).
+    latency: {
+      title: "p95 latency · gateway",
+    },
+
+    // Claude usage card (src/screens/live/usage).
+    usage: {
+      title: "Claude usage",
+    },
   },
 
   // --- Results (src/screens/results) ---

@@ -8,16 +8,16 @@
 use std::error::Error as StdError;
 use std::time::Duration;
 
+use async_trait::async_trait;
 use axum::body::{Body, Bytes};
 use axum::extract::State;
 use axum::http::header::{CONNECTION, CONTENT_LENGTH, HOST};
 use axum::http::{HeaderMap, HeaderName, Method, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
+use observability::{CheckError, ReadinessCheck, HEALTH_PATH};
 use reqwest::Url;
 use serde_json::json;
-
-use crate::request_id::REQUEST_ID_HEADER;
 
 /// Headers that describe one connection and never travel through a proxy
 /// (RFC 9110, section 7.6.1).
@@ -64,6 +64,9 @@ enum ForwardError {
 
 impl From<reqwest::Error> for ForwardError {
     fn from(err: reqwest::Error) -> Self {
+        // The error is logged: drop the URL it quotes, whose query string
+        // may hold a secret of the client.
+        let err = err.without_url();
         if err.is_timeout() {
             Self::Timeout(err)
         } else {
@@ -123,6 +126,35 @@ impl TasksClient {
     }
 }
 
+/// The gateway is ready when the `tasks` service is reachable: its liveness
+/// probe answers. The call goes through the connection pool of the proxied
+/// requests and is never retried.
+#[async_trait]
+impl ReadinessCheck for TasksClient {
+    fn dependency(&self) -> &'static str {
+        "tasks"
+    }
+
+    async fn check(&self) -> Result<(), CheckError> {
+        let url = target_url(&self.base_url, &Uri::from_static(HEALTH_PATH));
+        let response = self.http.get(url).send().await.map_err(|err| {
+            CheckError::new(if err.is_timeout() {
+                "no answer in time"
+            } else if err.is_connect() {
+                "connection failed"
+            } else {
+                "request failed"
+            })
+        })?;
+        let status = response.status();
+        if status.is_success() {
+            Ok(())
+        } else {
+            Err(CheckError::new(format!("answered {}", status.as_u16())))
+        }
+    }
+}
+
 /// Handler of every proxied route.
 pub(crate) async fn forward(
     State(tasks): State<TasksClient>,
@@ -131,7 +163,7 @@ pub(crate) async fn forward(
     headers: HeaderMap,
     body: Bytes,
 ) -> Response {
-    match tasks.forward(method.clone(), &uri, &headers, body).await {
+    match tasks.forward(method, &uri, &headers, body).await {
         Ok(upstream) => {
             let mut response = Response::new(Body::from(upstream.body));
             *response.status_mut() = upstream.status;
@@ -139,17 +171,12 @@ pub(crate) async fn forward(
             response
         }
         Err(err) => {
-            let request_id = headers
-                .get(REQUEST_ID_HEADER)
-                .and_then(|value| value.to_str().ok())
-                .unwrap_or_default();
+            // The request id, the method and the route come with the span of
+            // the request.
             let source: &(dyn StdError + 'static) = &err;
             tracing::warn!(
-                request_id,
-                %method,
-                path = uri.path(),
-                timeout_ms = tasks.timeout.as_millis(),
                 error = source,
+                timeout_ms = tasks.timeout.as_millis(),
                 "upstream call failed"
             );
             match err {

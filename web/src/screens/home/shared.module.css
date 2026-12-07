@@ -1,0 +1,72 @@
+/* Pieces shared by the blocks of the Home page
+   (design/reference/01-home.dc.html, design/DESIGN.md §3 and §4). */
+
+/* Section container: 1180 px wide at most, 24 px gutters, like the top
+   navigation above it. */
+.container {
+  max-width: 1180px;
+  margin: 0 auto;
+  padding-right: 24px;
+  padding-left: 24px;
+}
+
+.eyebrow {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 500;
+}
+
+/* Section title (marketing). */
+.sectionTitle {
+  margin: 10px 0 0;
+  font-size: 42px;
+  font-weight: 600;
+  line-height: 1.1;
+  letter-spacing: -0.035em;
+}
+
+/* Buttons. The transition repeats the theme color transitions of the
+   tokens, which a `transition` here would otherwise drop. */
+.button {
+  display: inline-block;
+  border-radius: var(--radius-md);
+  font-size: 15px;
+  font-weight: 500;
+  text-decoration: none;
+  transition:
+    transform 0.3s var(--ease-out),
+    opacity 0.2s,
+    background-color 0.45s ease,
+    border-color 0.45s ease,
+    color 0.45s ease;
+}
+
+.button:hover {
+  transform: translateY(-2px);
+  opacity: 0.9;
+}
+
+.primary {
+  padding: 14px 22px;
+  background: var(--tx);
+  color: var(--bg);
+}
+
+/* One pixel less padding than the primary button: the border fills it. */
+.secondary {
+  padding: 13px 22px;
+  border: 1px solid var(--bd);
+  background: var(--sf);
+}
+
+/* Primary button on the dark band: the colors swap. */
+.inverted {
+  padding: 14px 22px;
+  background: var(--bg);
+  color: var(--tx);
+}
+
+/* The sample-data badge keeps the interface font inside mono blocks. */
+.sample {
+  font-family: var(--font-sans);
+}

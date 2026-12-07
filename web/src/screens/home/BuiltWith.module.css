@@ -1,0 +1,80 @@
+/* "Built with" marquee of the Home page (design/DESIGN.md §5): an endless
+   horizontal scroll, 28 s per turn, fading at both edges. */
+
+.section {
+  padding-top: 120px;
+}
+
+.title {
+  margin: 0;
+  color: var(--mu);
+  font-size: 14px;
+  font-weight: 400;
+  text-align: center;
+}
+
+.viewport {
+  margin-top: 22px;
+  overflow: hidden;
+  -webkit-mask-image: linear-gradient(
+    90deg,
+    transparent,
+    #000 15%,
+    #000 85%,
+    transparent
+  );
+  mask-image: linear-gradient(
+    90deg,
+    transparent,
+    #000 15%,
+    #000 85%,
+    transparent
+  );
+}
+
+/* Two identical groups side by side; `.motion-marquee` slides the track
+   left by one group, then starts over unnoticed. */
+.track {
+  display: flex;
+  width: max-content;
+}
+
+/* The trailing padding is the gap before the next group, so one group is
+   exactly half of the track. */
+.group {
+  display: flex;
+  gap: 56px;
+  margin: 0;
+  padding: 0 56px 0 0;
+  color: var(--mu);
+  font-size: 20px;
+  font-weight: 500;
+  white-space: nowrap;
+  list-style: none;
+}
+
+/* Without motion the names would be cut by the edges: show them all, once,
+   wrapped and centered. */
+@media (prefers-reduced-motion: reduce) {
+  .viewport {
+    padding: 0 24px;
+    -webkit-mask-image: none;
+    mask-image: none;
+  }
+
+  .track {
+    width: auto;
+  }
+
+  .group {
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 12px 56px;
+    width: 100%;
+    padding: 0;
+  }
+
+  .group[aria-hidden="true"] {
+    display: none;
+  }
+}

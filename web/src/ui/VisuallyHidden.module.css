@@ -1,0 +1,13 @@
+/* Out of sight, still in the accessibility tree: assistive technologies read
+   it, nothing is painted and no space is taken. */
+.hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  border: 0;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}

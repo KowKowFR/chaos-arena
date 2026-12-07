@@ -1,0 +1,26 @@
+[package]
+name = "observability"
+description = "Target app: probes, metrics and logs shared by the gateway, tasks and notifier services"
+version.workspace = true
+edition.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+async-trait.workspace = true
+axum.workspace = true
+metrics.workspace = true
+metrics-exporter-prometheus.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["rt", "sync", "time"] }
+tracing.workspace = true
+tracing-subscriber = { workspace = true, features = ["json"] }
+uuid = { workspace = true, features = ["v4"] }
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["io-util", "macros", "net", "rt", "test-util"] }
+tower = { workspace = true, features = ["util"] }
+
+[lints]
+workspace = true

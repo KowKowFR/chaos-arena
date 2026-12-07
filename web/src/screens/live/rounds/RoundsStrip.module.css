@@ -1,0 +1,122 @@
+/* Rounds strip (design/reference/03-live.dc.html): title, one cell per
+   round, Red's answer sheet. The three wrap when the card is too narrow. */
+.strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 18px;
+  padding: 16px 20px;
+}
+
+.title {
+  flex: none;
+  margin: 0;
+  font-size: 14px;
+  font-weight: 500;
+}
+
+.tally {
+  color: var(--mu);
+  font-weight: 400;
+}
+
+/* Twenty columns as in the mockup, more when the tournament is longer. The
+   cells keep their size whatever the number of rounds played so far. */
+.cells {
+  display: grid;
+  flex: 1 1 400px;
+  grid-template-columns: repeat(var(--strip-columns, 20), minmax(0, 1fr));
+  gap: 4px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.empty {
+  flex: 1 1 400px;
+  min-width: 0;
+  margin: 0;
+  color: var(--mu);
+  font-size: 13px;
+}
+
+.cell {
+  height: 22px;
+  border-radius: 5px;
+}
+
+.red {
+  background: var(--re);
+}
+
+.blue {
+  background: var(--bl);
+}
+
+/* The round in flight; it pulses with `.ca-live`. */
+.playing {
+  background: var(--tx);
+}
+
+.upcoming {
+  background: var(--sf2);
+}
+
+.no_winner {
+  background: var(--bd);
+}
+
+/* Played, but its result was not received: an outline, not a color. */
+.unknown {
+  border: 1px dashed var(--mu);
+}
+
+.sheet {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.sheetLabel {
+  color: var(--mu);
+  font-size: 13px;
+}
+
+/* Blur reveal (design/DESIGN.md §5): blur(7px) and opacity .6 while the
+   sheet is secret, back to sharp over 0.6 s. What is blurred is a fixed
+   word, never the attack. */
+.chip {
+  padding: 5px 10px;
+  border-radius: var(--radius-sm);
+  background: var(--sf2);
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  transition:
+    filter 0.6s ease,
+    opacity 0.6s ease,
+    background-color 0.45s ease,
+    color 0.45s ease;
+}
+
+.masked {
+  filter: blur(7px);
+  opacity: 0.6;
+}
+
+/* Small primary button of the mockup. */
+.reveal {
+  padding: 7px 12px;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: var(--tx);
+  color: var(--bg);
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.reveal:disabled {
+  cursor: not-allowed;
+  opacity: 0.45;
+}
