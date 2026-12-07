@@ -10,6 +10,7 @@ publish.workspace = true
 anyhow.workspace = true
 async-trait.workspace = true
 axum.workspace = true
+chrono.workspace = true
 common.workspace = true
 # The Kubernetes version is the oldest one this release of `k8s-openapi`
 # supports: the client only uses long-stable APIs (`apps/v1`, core `v1`).
