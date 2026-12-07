@@ -16,7 +16,8 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use claude::{
-    Client, Error, Message, MessagesRequest, RetryPolicy, Sleeper, StopReason, API_VERSION,
+    Client, Error, Message, MessagesRequest, RetryPolicy, Sleeper, StopReason, ThinkingConfig,
+    ThinkingDisplay, API_VERSION,
 };
 use serde_json::Value;
 use wiremock::matchers::{method, path};
@@ -173,6 +174,45 @@ async fn request_carries_the_documented_headers_and_json() {
             r#""stop_sequences":["DONE"]}"#
         )
     );
+}
+
+#[tokio::test]
+async fn thinking_display_is_sent_with_the_beta_it_needs() {
+    let server = MockServer::start().await;
+    always(&server, json(200, MESSAGE_SUCCESS), 3).await;
+    let (client, _) = client(&server.uri(), exact_policy(1));
+
+    for (thinking, beta) in [
+        (None, None),
+        (
+            Some(ThinkingConfig::adaptive().display(ThinkingDisplay::Summarized)),
+            None,
+        ),
+        (
+            Some(ThinkingConfig::adaptive().display(ThinkingDisplay::Updates)),
+            Some("thinking-display-updates-2026-08-18"),
+        ),
+    ] {
+        let mut request = request();
+        request.thinking = thinking;
+        client.create_message(&request).await.unwrap();
+
+        let requests = server.received_requests().await.unwrap();
+        let last = requests.last().unwrap();
+        assert_eq!(
+            last.headers
+                .get("anthropic-beta")
+                .map(|value| value.to_str().unwrap()),
+            beta
+        );
+        let body: Value = serde_json::from_slice(&last.body).unwrap();
+        assert_eq!(
+            body.get("thinking"),
+            thinking
+                .map(|thinking| serde_json::to_value(thinking).unwrap())
+                .as_ref()
+        );
+    }
 }
 
 #[tokio::test]
