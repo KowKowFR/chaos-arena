@@ -29,6 +29,7 @@ tower-http = "0.7"
 tracing = "0.1"
 tracing-subscriber = "0.3"
 uuid = "1"
+wiremock = "0.6"
 
 [workspace.lints.clippy]
 # Project rule: no `unwrap()` or `expect()` outside tests.
