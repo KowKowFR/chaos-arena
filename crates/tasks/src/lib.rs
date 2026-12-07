@@ -19,6 +19,29 @@
 //! within the configured timeout, `502 Bad Gateway` for any other failure.
 //! The task stays stored and the notification is not retried: a notifier
 //! outage is visible in the status of every create request, nothing more.
+//!
+//! # Probes
+//!
+//! `GET /healthz` answers `200` as long as the service serves HTTP.
+//! `GET /readyz` answers `200` when PostgreSQL answers a `SELECT 1` within
+//! the readiness timeout and `503` otherwise. The notifier is not part of the
+//! readiness: without it the service still serves every read and delete, and
+//! taking the service out of rotation would turn failed creates into a full
+//! outage.
+//!
+//! # Metrics
+//!
+//! `GET /metrics` exposes the count and the duration of the requests in the
+//! Prometheus text format, by method, route template and status. Probes and
+//! scrapes are not counted.
+//!
+//! # Logs and request ids
+//!
+//! Logs are one JSON object per line, or readable text with
+//! `LOG_FORMAT=text`. A request keeps the `x-request-id` it arrives with (the
+//! gateway sets it) and gets a new one otherwise; the id is echoed on the
+//! response, written on every log line of the request and forwarded to the
+//! notifier. The connection string of the database is never logged.
 
 use std::fmt;
 use std::net::SocketAddr;
@@ -32,6 +55,10 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum::{Json, Router};
+use observability::{
+    parse_readiness_timeout, LogConfig, Readiness, LOG_FORMAT_VAR, LOG_LEVEL_VAR,
+    READINESS_TIMEOUT_VAR,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use sqlx::migrate::Migrator;
@@ -42,6 +69,11 @@ use crate::notifier::{Notifier, NotifyError};
 
 pub mod notifier;
 mod store;
+
+pub use observability::DEFAULT_READINESS_TIMEOUT;
+
+/// Name of the service in its probes and in its logs.
+pub const SERVICE: &str = "tasks";
 
 /// Migrations of the service, embedded at compile time from `migrations/`.
 pub static MIGRATOR: Migrator = sqlx::migrate!();
@@ -71,6 +103,11 @@ pub struct Config {
     pub notifier_url: String,
     /// `NOTIFIER_TIMEOUT_MS`: how long a create request waits for the notifier.
     pub notifier_timeout: Duration,
+    /// `READINESS_TIMEOUT_MS`: how long PostgreSQL may take to answer the
+    /// readiness check.
+    pub readiness_timeout: Duration,
+    /// `LOG_FORMAT` (`json` or `text`) and `LOG_LEVEL`: the log output.
+    pub log: LogConfig,
 }
 
 /// The connection string holds a password: keep it out of logs.
@@ -81,6 +118,8 @@ impl fmt::Debug for Config {
             .field("database_url", &"<redacted>")
             .field("notifier_url", &self.notifier_url)
             .field("notifier_timeout", &self.notifier_timeout)
+            .field("readiness_timeout", &self.readiness_timeout)
+            .field("log", &self.log)
             .finish()
     }
 }
@@ -134,12 +173,62 @@ impl Config {
             },
         };
 
+        let readiness_timeout = match get(READINESS_TIMEOUT_VAR) {
+            None => DEFAULT_READINESS_TIMEOUT,
+            Some(value) => {
+                parse_readiness_timeout(&value).map_err(|reason| ConfigError::Invalid {
+                    name: READINESS_TIMEOUT_VAR,
+                    reason,
+                })?
+            }
+        };
+
         Ok(Self {
             listen_addr,
             database_url: required("DATABASE_URL")?,
             notifier_url: required("NOTIFIER_URL")?,
             notifier_timeout,
+            readiness_timeout,
+            log: Self::log_from_lookup(&lookup)?,
         })
+    }
+
+    /// Reads `LOG_FORMAT` and `LOG_LEVEL` from `lookup`. An empty value
+    /// counts as not set.
+    ///
+    /// `main` calls it on its own when the rest of the configuration is
+    /// invalid, so the error is still logged in the format that was asked for.
+    pub fn log_from_lookup(
+        lookup: impl Fn(&str) -> Option<String>,
+    ) -> Result<LogConfig, ConfigError> {
+        let get = |name: &str| lookup(name).filter(|value| !value.trim().is_empty());
+        LogConfig::from_values(
+            get(LOG_FORMAT_VAR).as_deref(),
+            get(LOG_LEVEL_VAR).as_deref(),
+        )
+        .map_err(|error| ConfigError::Invalid {
+            name: error.name,
+            reason: error.reason,
+        })
+    }
+
+    /// Where the database is, without the credentials of the connection
+    /// string: `host:port/database`. This is what the logs may show.
+    ///
+    /// Anything that is not a `postgres://` URL with a host gives
+    /// `<unknown>`: no part of a string that cannot be understood is shown.
+    pub fn database_location(&self) -> String {
+        const UNKNOWN: &str = "<unknown>";
+
+        let Ok(url) = reqwest::Url::parse(&self.database_url) else {
+            return UNKNOWN.to_owned();
+        };
+        match (url.scheme(), url.host_str()) {
+            ("postgres" | "postgresql", Some(host)) => {
+                format!("{host}:{}{}", url.port().unwrap_or(5432), url.path())
+            }
+            _ => UNKNOWN.to_owned(),
+        }
     }
 }
 
@@ -311,15 +400,22 @@ struct AppState {
     notifier: Arc<dyn Notifier>,
 }
 
-/// Builds the router of the service.
+/// Builds the router of the service: the task routes, the probes and the
+/// metrics endpoint.
 ///
 /// `pool` must point at a database on which [`MIGRATOR`] has run. `notifier`
-/// is called once for every task created.
-pub fn app(pool: PgPool, notifier: Arc<dyn Notifier>) -> Router {
-    Router::new()
+/// is called once for every task created. `readiness_timeout` is how long
+/// PostgreSQL may take to answer the readiness check.
+pub fn app(pool: PgPool, notifier: Arc<dyn Notifier>, readiness_timeout: Duration) -> Router {
+    let readiness = Readiness::new(
+        vec![Arc::new(store::PostgresCheck::new(pool.clone()))],
+        readiness_timeout,
+    );
+    let router = Router::new()
         .route("/api/tasks", get(list_tasks).post(create_task))
         .route("/api/tasks/{id}", get(get_task).delete(delete_task))
-        .with_state(AppState { pool, notifier })
+        .with_state(AppState { pool, notifier });
+    observability::instrument(SERVICE, router, readiness)
 }
 
 async fn list_tasks(
@@ -375,6 +471,7 @@ mod tests {
     use axum::body::{to_bytes, Body};
     use axum::http::header::CONTENT_TYPE;
     use axum::http::{Method, Request};
+    use observability::LogFormat;
     use serde_json::Value;
     use sqlx::postgres::PgPoolOptions;
     use tower::ServiceExt;
@@ -406,6 +503,9 @@ mod tests {
         assert_eq!(config.database_url, "postgres://user:secret@db:5432/tasks");
         assert_eq!(config.notifier_url, "http://notifier:8080");
         assert_eq!(config.notifier_timeout, Duration::from_millis(2000));
+        assert_eq!(config.readiness_timeout, Duration::from_millis(1000));
+        assert_eq!(config.log, LogConfig::default());
+        assert_eq!(config.log.format, LogFormat::Json);
     }
 
     #[test]
@@ -413,11 +513,17 @@ mod tests {
         let config = config(&with_required(&[
             ("LISTEN_ADDR", "127.0.0.1:9000"),
             ("NOTIFIER_TIMEOUT_MS", "250"),
+            ("READINESS_TIMEOUT_MS", "400"),
+            ("LOG_FORMAT", "text"),
+            ("LOG_LEVEL", "warn"),
         ]))
         .unwrap();
 
         assert_eq!(config.listen_addr, "127.0.0.1:9000".parse().unwrap());
         assert_eq!(config.notifier_timeout, Duration::from_millis(250));
+        assert_eq!(config.readiness_timeout, Duration::from_millis(400));
+        assert_eq!(config.log.format, LogFormat::Text);
+        assert_eq!(config.log.level, tracing::Level::WARN);
     }
 
     #[test]
@@ -437,11 +543,16 @@ mod tests {
         let config = config(&with_required(&[
             ("LISTEN_ADDR", ""),
             ("NOTIFIER_TIMEOUT_MS", " "),
+            ("READINESS_TIMEOUT_MS", ""),
+            ("LOG_FORMAT", ""),
+            ("LOG_LEVEL", " "),
         ]))
         .unwrap();
 
         assert_eq!(config.listen_addr, DEFAULT_LISTEN_ADDR.parse().unwrap());
         assert_eq!(config.notifier_timeout, DEFAULT_NOTIFIER_TIMEOUT);
+        assert_eq!(config.readiness_timeout, DEFAULT_READINESS_TIMEOUT);
+        assert_eq!(config.log, LogConfig::default());
     }
 
     #[test]
@@ -451,6 +562,10 @@ mod tests {
             ("NOTIFIER_TIMEOUT_MS", "0"),
             ("NOTIFIER_TIMEOUT_MS", "-5"),
             ("NOTIFIER_TIMEOUT_MS", "2s"),
+            ("READINESS_TIMEOUT_MS", "0"),
+            ("READINESS_TIMEOUT_MS", "soon"),
+            ("LOG_FORMAT", "xml"),
+            ("LOG_LEVEL", "loud"),
         ] {
             let error = config(&with_required(&[(name, value)])).unwrap_err();
             assert!(
@@ -466,6 +581,44 @@ mod tests {
 
         assert!(!debug.contains("secret"), "{debug}");
         assert!(debug.contains("http://notifier:8080"), "{debug}");
+    }
+
+    #[test]
+    fn the_log_settings_can_be_read_without_the_rest_of_the_configuration() {
+        let log = Config::log_from_lookup(|name| (name == "LOG_FORMAT").then(|| "text".to_owned()))
+            .unwrap();
+
+        assert_eq!(log.format, LogFormat::Text);
+        assert_eq!(log.level, tracing::Level::INFO);
+    }
+
+    #[test]
+    fn the_database_location_has_no_credentials() {
+        let location = |url: &str| {
+            config(&[
+                ("DATABASE_URL", url),
+                ("NOTIFIER_URL", "http://notifier:8080"),
+            ])
+            .unwrap()
+            .database_location()
+        };
+
+        assert_eq!(
+            location("postgres://user:secret@db.arena.svc:6432/tasks?sslmode=disable"),
+            "db.arena.svc:6432/tasks"
+        );
+        assert_eq!(
+            location("postgresql://user:secret@db/tasks"),
+            "db:5432/tasks"
+        );
+        for unusable in [
+            "user:secret@db/tasks",
+            "secret",
+            "postgres:secret",
+            "mysql://user:secret@db/tasks",
+        ] {
+            assert_eq!(location(unusable), "<unknown>", "{unusable}");
+        }
     }
 
     fn create(title: &str, description: Option<&str>) -> CreateTask {
@@ -560,7 +713,8 @@ mod tests {
             .connect_lazy("postgres://arena:arena@127.0.0.1:1/arena")
             .unwrap();
         let notifier = Arc::new(CountingNotifier::default());
-        (app(pool, notifier.clone()), notifier)
+        let app = app(pool, notifier.clone(), Duration::from_millis(500));
+        (app, notifier)
     }
 
     async fn send(
@@ -694,6 +848,76 @@ mod tests {
             assert_eq!(error_message(&response), "database error");
             assert_eq!(notifier.calls.load(Ordering::SeqCst), 0);
         }
+    }
+
+    #[tokio::test]
+    async fn the_service_is_alive_without_its_database() {
+        let (app, _) = app_without_database();
+
+        let (status, body) = send(app, Method::GET, "/healthz", None).await;
+
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body, json!({ "status": "ok", "service": "tasks" }));
+    }
+
+    #[tokio::test]
+    async fn the_service_is_not_ready_without_its_database() {
+        let (app, _) = app_without_database();
+
+        let (status, body) = send(app, Method::GET, "/readyz", None).await;
+
+        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(body["status"], "not_ready");
+        let reason = body["checks"]["postgres"].as_str().unwrap();
+        assert!(
+            ["connection failed", "no connection available"].contains(&reason),
+            "{body}"
+        );
+        assert_eq!(body["error"], format!("postgres: {reason}"));
+    }
+
+    #[tokio::test]
+    async fn requests_are_counted_by_route_template_and_status() {
+        let (app, _) = app_without_database();
+        let id = "7b0e7f0e-9a4f-4c58-8f0e-2f6f0c6f1a11";
+
+        let requests = [
+            (Method::GET, format!("/api/tasks/{id}"), None),
+            (Method::DELETE, format!("/api/tasks/{id}"), None),
+            (
+                Method::POST,
+                "/api/tasks".to_owned(),
+                Some(r#"{"title":" "}"#),
+            ),
+            (Method::GET, "/api/unknown".to_owned(), None),
+            (Method::GET, "/healthz".to_owned(), None),
+        ];
+        for (method, uri, body) in requests {
+            send(app.clone(), method, &uri, body).await;
+        }
+
+        let request = Request::builder()
+            .uri("/metrics")
+            .body(Body::empty())
+            .unwrap();
+        let response = app.oneshot(request).await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let bytes = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+        let text = String::from_utf8(bytes.to_vec()).unwrap();
+
+        for labels in [
+            r#"method="GET",route="/api/tasks/{id}",status="500""#,
+            r#"method="DELETE",route="/api/tasks/{id}",status="500""#,
+            r#"method="POST",route="/api/tasks",status="422""#,
+            r#"method="GET",route="unmatched",status="404""#,
+        ] {
+            assert!(
+                text.contains(&format!("http_server_requests_total{{{labels}}} 1\n")),
+                "{labels}: {text}"
+            );
+        }
+        assert!(!text.contains(id), "{text}");
+        assert!(!text.contains("healthz"), "{text}");
     }
 
     #[test]
