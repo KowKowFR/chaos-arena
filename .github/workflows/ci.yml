@@ -46,9 +46,13 @@ jobs:
               - '.cargo/**'
               - '.github/workflows/ci.yml'
               - '.github/actions/**'
+              # Rewritten by the tests of `common`; this job checks that it is up to date.
+              - 'web/src/types/generated/**'
             web:
               - 'web/**'
               - 'design/tokens.css'
+              # The web app compiles against the types generated from `common`.
+              - 'crates/common/**'
               - '.github/workflows/ci.yml'
 
   rust:
@@ -70,6 +74,17 @@ jobs:
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - name: Tests
         run: cargo nextest run --workspace --locked
+      # The tests of `common` rewrite the TypeScript bindings: any difference
+      # with the committed files means they were not regenerated.
+      - name: TypeScript bindings are up to date
+        run: |
+          stale="$(git status --porcelain -- web/src/types/generated)"
+          if [ -n "$stale" ]; then
+            echo "$stale"
+            git diff -- web/src/types/generated
+            echo "::error::web/src/types/generated is out of date: run 'cargo test -p common' and commit the result"
+            exit 1
+          fi
       - name: Audit
         run: cargo audit
 
