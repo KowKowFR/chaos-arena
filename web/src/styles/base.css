@@ -1,0 +1,68 @@
+/* Base styles shared by every screen. Components bring their own styles
+   (CSS modules) and read colors, radii, easing and fonts from the tokens. */
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+/* `.ca` sits on <html> (see index.html); the theme module toggles `.dark`.
+   color-scheme keeps native controls and scrollbars in the active theme. */
+.ca {
+  color-scheme: light;
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+}
+
+.ca.dark {
+  color-scheme: dark;
+}
+
+body {
+  margin: 0;
+  min-height: 100vh;
+  background: var(--bg);
+  color: var(--tx);
+  font-family: var(--font-sans);
+  font-size: 16px;
+  font-weight: 400;
+  line-height: 1.6;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+a {
+  color: inherit;
+}
+
+button,
+input,
+select,
+textarea {
+  font: inherit;
+  color: inherit;
+}
+
+button {
+  cursor: pointer;
+}
+
+code,
+kbd,
+samp,
+pre {
+  font-family: var(--font-mono);
+}
+
+/* Keyboard focus ring. Neutral on purpose: red and blue are reserved for
+   the two sides. */
+:focus-visible {
+  outline: 2px solid var(--tx);
+  outline-offset: 2px;
+}
+
+/* Counters, clocks and table numbers: digits keep the same width. */
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
