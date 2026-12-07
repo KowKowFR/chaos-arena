@@ -1,0 +1,30 @@
+{
+  "id": "msg_01Cq9w938a90dw8s",
+  "type": "message",
+  "role": "assistant",
+  "model": "claude-opus-5-5",
+  "content": [
+    {
+      "type": "text",
+      "text": "Let me check the weather."
+    },
+    {
+      "type": "tool_use",
+      "id": "toolu_01D7FLrfh4GYq7yT1ULFeyMV",
+      "caller": {
+        "type": "direct"
+      },
+      "name": "get_weather",
+      "input": {}
+    }
+  ],
+  "stop_details": null,
+  "stop_reason": "max_tokens",
+  "stop_sequence": null,
+  "usage": {
+    "cache_creation_input_tokens": 0,
+    "cache_read_input_tokens": 0,
+    "input_tokens": 412,
+    "output_tokens": 24
+  }
+}

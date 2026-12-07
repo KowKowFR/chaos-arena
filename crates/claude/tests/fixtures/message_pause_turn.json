@@ -1,0 +1,29 @@
+{
+  "id": "msg_01Dq9w938a90dw8t",
+  "type": "message",
+  "role": "assistant",
+  "model": "claude-opus-5-5",
+  "content": [
+    {
+      "type": "text",
+      "text": "I'll search for the latest release notes."
+    },
+    {
+      "type": "server_tool_use",
+      "id": "srvtoolu_01HxbWnMRmbWyMfUtJKC45rA",
+      "name": "web_search",
+      "input": {
+        "query": "example article"
+      }
+    }
+  ],
+  "stop_details": null,
+  "stop_reason": "pause_turn",
+  "stop_sequence": null,
+  "usage": {
+    "cache_creation_input_tokens": 0,
+    "cache_read_input_tokens": 0,
+    "input_tokens": 2679,
+    "output_tokens": 198
+  }
+}
