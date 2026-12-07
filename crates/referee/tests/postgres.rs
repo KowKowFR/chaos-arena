@@ -1,0 +1,1546 @@
+//! The schema and the typed queries of `referee::db`, against a real
+//! PostgreSQL.
+//!
+//! Every test works in a schema of its own (see `support`), so the tests do
+//! not depend on their order, on each other or on what else uses the server.
+//! Without `DATABASE_URL` they are skipped with a message, except in CI where
+//! that is a failure.
+
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
+mod support;
+
+use std::collections::BTreeMap;
+use std::time::Duration;
+
+use common::{
+    AgentText, Attack, Diagnosis, DiagnosisOutcome, Event, EventPayload, FaultKind,
+    GradedDiagnosis, LlmUsage, Phase, PhaseChange, RefusalReason, Round, RoundId, Score,
+    ScoreUpdate, Service, Side, SloSample, Timestamp, ToolCall, ToolCallId, ToolKind, ToolName,
+    ToolResult, ToolVerdict, TournamentId,
+};
+use referee::db::{
+    self, attacks, diagnoses, events, llm_calls, rounds, tool_calls, tournaments, DbError,
+};
+use serde_json::{json, Value};
+use sqlx::types::Uuid;
+use sqlx::PgPool;
+use support::TestDb;
+use tokio::time::timeout;
+
+const DEADLINE: Duration = Duration::from_secs(20);
+
+const TOURNAMENT: TournamentId =
+    TournamentId(Uuid::from_u128(0x0193_a0c2_7d1e_7b3a_9c4f_0000_0000_0000));
+
+fn round_id(n: u32) -> RoundId {
+    RoundId(Uuid::from_u128(
+        0x0193_a0c2_7d1e_7b3a_9c4f_0001_0000_0000 + u128::from(n),
+    ))
+}
+
+fn call_id(n: u32) -> ToolCallId {
+    ToolCallId(Uuid::from_u128(
+        0x0193_a0c2_7d1e_7b3a_9c4f_0002_0000_0000 + u128::from(n),
+    ))
+}
+
+fn at(rfc_3339: &str) -> Timestamp {
+    rfc_3339.parse().unwrap()
+}
+
+/// Round `number` of the test tournament, in the given phase.
+fn round(number: u32, phase: Phase) -> Round {
+    let finished = phase == Phase::Finished;
+    Round {
+        id: round_id(number),
+        tournament_id: TOURNAMENT,
+        number,
+        phase,
+        score: Score { red: 15, blue: -10 },
+        winner: finished.then_some(Side::Red),
+        opened_at: at("2026-12-07T14:45:00.250Z"),
+        finished_at: finished.then(|| at("2026-12-07T14:55:00.123456Z")),
+    }
+}
+
+async fn seed_tournament(pool: &PgPool) {
+    tournaments::insert(pool, TOURNAMENT, &json!({ "rounds": 3 }))
+        .await
+        .unwrap();
+}
+
+/// Stores the test tournament and its rounds 1 to `count`, all in progress.
+async fn seed_rounds(pool: &PgPool, count: u32) {
+    seed_tournament(pool).await;
+    for number in 1..=count {
+        rounds::insert(pool, &round(number, Phase::InProgress))
+            .await
+            .unwrap();
+    }
+}
+
+fn attack(kind: FaultKind, target: Service) -> Attack {
+    Attack {
+        kind,
+        target,
+        intensity: Some(600),
+        justification: "Blue missed two network faults out of six.".to_owned(),
+    }
+}
+
+fn args(value: Value) -> serde_json::Map<String, Value> {
+    value.as_object().cloned().unwrap()
+}
+
+fn allowed_call(n: u32, tool: ToolName) -> ToolCall {
+    ToolCall {
+        id: call_id(n),
+        side: Side::Blue,
+        tool,
+        args: args(json!({ "service": "tasks", "lines": 50 })),
+        verdict: ToolVerdict::Allowed,
+    }
+}
+
+fn refused_call(n: u32, reason: RefusalReason) -> ToolCall {
+    ToolCall {
+        id: call_id(n),
+        side: Side::Blue,
+        tool: ToolName::Scale,
+        args: args(json!({ "service": "tasks", "replicas": 40 })),
+        verdict: ToolVerdict::Refused {
+            reason,
+            message: "replicas must be between 1 and 5".to_owned(),
+        },
+    }
+}
+
+fn graded(attempt: u8, outcome: DiagnosisOutcome) -> GradedDiagnosis {
+    GradedDiagnosis {
+        diagnosis: Diagnosis {
+            service: Service::Tasks,
+            kind: FaultKind::PacketLoss,
+        },
+        outcome,
+        attempt,
+        attempts_left: 3 - attempt,
+    }
+}
+
+/// Stores an allowed `declare` call in round 1 and its graded diagnosis.
+async fn declare(pool: &PgPool, call: u32, diagnosis: GradedDiagnosis) -> Result<bool, DbError> {
+    tool_calls::insert(pool, round_id(1), &allowed_call(call, ToolName::Declare))
+        .await
+        .unwrap();
+    tool_calls::record_result(
+        pool,
+        &ToolResult {
+            call_id: call_id(call),
+            output: "graded".to_owned(),
+            is_error: false,
+            diagnosis: Some(diagnosis),
+        },
+    )
+    .await
+}
+
+fn usage(round: u32, side: Side, cost_micro_usd: u64) -> LlmUsage {
+    LlmUsage {
+        round_id: round_id(round),
+        side,
+        model: "claude-opus-5-5".to_owned(),
+        input_tokens: 3120,
+        output_tokens: 240,
+        cache_creation_input_tokens: 0,
+        cache_read_input_tokens: 1800,
+        duration_ms: 2150,
+        cost_micro_usd,
+    }
+}
+
+fn text(text: &str) -> EventPayload {
+    EventPayload::AgentText(AgentText {
+        side: Side::Blue,
+        text: text.to_owned(),
+    })
+}
+
+/// The name of the constraint the query violated.
+///
+/// # Panics
+///
+/// Panics when the query succeeded or failed for another reason.
+fn violated<T: std::fmt::Debug>(result: Result<T, DbError>) -> String {
+    let error = result.expect_err("the query must violate a constraint");
+    error
+        .constraint()
+        .unwrap_or_else(|| panic!("not a constraint violation: {error:?}"))
+        .to_owned()
+}
+
+/// Runs a statement that takes the id of round 1 as `$1` and returns the name
+/// of the constraint it violates.
+async fn violated_by(pool: &PgPool, sql: &'static str) -> String {
+    let result = sqlx::query(sql).bind(round_id(1).0).execute(pool).await;
+    violated(result.map_err(DbError::from))
+}
+
+async fn count(pool: &PgPool, sql: &'static str) -> i64 {
+    sqlx::query_scalar(sql).fetch_one(pool).await.unwrap()
+}
+
+// --- Migrations and connection -------------------------------------------
+
+#[tokio::test]
+async fn migrations_create_every_table_and_can_run_again() {
+    let Some((test_db, pool)) = TestDb::migrated().await else {
+        return;
+    };
+
+    let tables: Vec<String> = sqlx::query_scalar(
+        "SELECT table_name::text FROM information_schema.tables \
+         WHERE table_schema = current_schema() ORDER BY table_name",
+    )
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        tables,
+        [
+            "_sqlx_migrations",
+            "attacks",
+            "diagnoses",
+            "event_seq",
+            "events",
+            "llm_calls",
+            "rounds",
+            "tool_calls",
+            "tournaments",
+        ]
+    );
+
+    // What the referee does at every start after the first one.
+    db::migrate(&pool).await.unwrap();
+    let applied = count(&pool, "SELECT count(*) FROM _sqlx_migrations WHERE success").await;
+    assert_eq!(applied, i64::try_from(db::MIGRATOR.iter().count()).unwrap());
+
+    pool.close().await;
+    test_db.drop().await;
+}
+
+#[tokio::test]
+async fn migrations_leave_the_schemas_of_other_tests_alone() {
+    let Some((first_db, first)) = TestDb::migrated().await else {
+        return;
+    };
+    let Some((second_db, second)) = TestDb::migrated().await else {
+        return;
+    };
+
+    seed_rounds(&first, 1).await;
+
+    assert_eq!(count(&first, "SELECT count(*) FROM rounds").await, 1);
+    assert_eq!(count(&second, "SELECT count(*) FROM rounds").await, 0);
+
+    first.close().await;
+    second.close().await;
+    first_db.drop().await;
+    second_db.drop().await;
+}
+
+#[tokio::test]
+async fn connections_use_the_utc_time_zone() {
+    let Some((test_db, pool)) = TestDb::migrated().await else {
+        return;
+    };
+
+    let time_zone: String = sqlx::query_scalar("SELECT current_setting('TimeZone')")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(time_zone, "UTC");
+
+    pool.close().await;
+    test_db.drop().await;
+}
+
+// --- tournaments ----------------------------------------------------------
+
+#[tokio::test]
+async fn a_tournament_configuration_round_trips_whatever_its_shape() {
+    let Some((test_db, pool)) = TestDb::migrated().await else {
+        return;
+    };
+    let other = TournamentId(Uuid::from_u128(7));
+    let config = json!({
+        "name": "Red AI vs Blue runbook",
+        "rounds": 24,
+        "red": { "model": "claude-opus-5-5", "temperature": 0.7 },
+        "blue": { "runbook": true, "tools": ["pods", "logs"] },
+        "seed": null
+    });
+
+    tournaments::insert(&pool, TOURNAMENT, &config)
+        .await
+        .unwrap();
+    tournaments::insert(&pool, other, &json!("not even an object"))
+        .await
+        .unwrap();
+
+    assert_eq!(
+        tournaments::find_config(&pool, TOURNAMENT).await.unwrap(),
+        Some(config)
+    );
+    assert_eq!(
+        tournaments::find_config(&pool, other).await.unwrap(),
+        Some(json!("not even an object"))
+    );
+    assert_eq!(
+        tournaments::find_config(&pool, TournamentId(Uuid::from_u128(8)))
+            .await
+            .unwrap(),
+        None
+    );
+
+    pool.close().await;
+    test_db.drop().await;
+}
+
+#[tokio::test]
+async fn a_tournament_is_running_until_it_ends_and_only_an_ended_one_has_a_stop_reason() {
+    let Some((test_db, pool)) = TestDb::migrated().await else {
+        return;
+    };
+    seed_tournament(&pool).await;
+
+    let running = count(
+        &pool,
+        "SELECT count(*) FROM tournaments WHERE ended_at IS NULL AND created_at <= now()",
+    )
+    .await;
+    assert_eq!(running, 1);
+
+    let constraint = violated_by(
+        &pool,
+        "UPDATE tournaments SET stop_reason = 'SLOs never came back to green' \
+         WHERE $1::uuid IS NOT NULL",
+    )
+    .await;
+    assert_eq!(constraint, "tournaments_stop_reason_check");
+
+    sqlx::query("UPDATE tournaments SET ended_at = now(), stop_reason = 'no green SLOs'")
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    pool.close().await;
+    test_db.drop().await;
+}
+
+// --- rounds ---------------------------------------------------------------
+
+#[tokio::test]
+async fn rounds_round_trip() {
+    let Some((test_db, pool)) = TestDb::migrated().await else {
+        return;
+    };
+    seed_tournament(&pool).await;
+    let open = Round {
+        number: u32::MAX,
+        score: Score {
+            red: i32::MAX,
+            blue: i32::MIN,
+        },
+        ..round(1, Phase::Open)
+    };
+    let finished = round(2, Phase::Finished);
+
+    rounds::insert(&pool, &open).await.unwrap();
+    rounds::insert(&pool, &finished).await.unwrap();
+
+    assert_eq!(rounds::find(&pool, open.id).await.unwrap(), Some(open));
+    assert_eq!(
+        rounds::find(&pool, finished.id).await.unwrap(),
+        Some(finished)
+    );
+    assert_eq!(rounds::find(&pool, round_id(99)).await.unwrap(), None);
+
+    pool.close().await;
+    test_db.drop().await;
+}
+
+#[tokio::test]
+async fn every_phase_and_every_winner_is_accepted() {
+    let Some((test_db, pool)) = TestDb::migrated().await else {
+        return;
+    };
+    seed_tournament(&pool).await;
+
+    for (number, phase) in (1..).zip(Phase::ALL) {
+        let stored = round(number, phase);
+        rounds::insert(&pool, &stored).await.unwrap();
+        assert_eq!(rounds::find(&pool, stored.id).await.unwrap(), Some(stored));
+    }
+    for (number, side) in (10..).zip(Side::ALL) {
+        let stored = Round {
+            winner: Some(side),
+            ..round(number, Phase::Finished)
+        };
+        rounds::insert(&pool, &stored).await.unwrap();
+        assert_eq!(rounds::find(&pool, stored.id).await.unwrap(), Some(stored));
+    }
+    // A finished round without a winner: a draw is not ruled out.
+    let draw = Round {
+        winner: None,
+        ..round(20, Phase::Finished)
+    };
+    rounds::insert(&pool, &draw).await.unwrap();
+
+    pool.close().await;
+    test_db.drop().await;
+}
+
+#[tokio::test]
+async fn rounds_reject_invalid_states() {
+    let Some((test_db, pool)) = TestDb::migrated().await else {
+        return;
+    };
+    seed_rounds(&pool, 1).await;
+
+    let finished_without_end = Round {
+        finished_at: None,
+        ..round(2, Phase::Finished)
+    };
+    let running_with_end = Round {
+        finished_at: Some(at("2026-12-07T14:55:00Z")),
+        ..round(2, Phase::Recovering)
+    };
+    let running_with_winner = Round {
+        winner: Some(Side::Blue),
+        ..round(2, Phase::InProgress)
+    };
+    let number_zero = Round {
+        id: round_id(2),
+        ..round(0, Phase::Open)
+    };
+    let same_number = Round {
+        id: round_id(2),
+        ..round(1, Phase::Open)
+    };
+    let unknown_tournament = Round {
+        tournament_id: TournamentId(Uuid::from_u128(9)),
+        ..round(2, Phase::Open)
+    };
+
+    for (invalid, constraint) in [
+        (finished_without_end, "rounds_finished_at_check"),
+        (running_with_end, "rounds_finished_at_check"),
+        (running_with_winner, "rounds_winner_finished_check"),
+        (number_zero, "rounds_number_check"),
+        (same_number, "rounds_tournament_number_key"),
+        (round(1, Phase::Open), "rounds_pkey"),
+        (unknown_tournament, "rounds_tournament_id_fkey"),
+    ] {
+        assert_eq!(
+            violated(rounds::insert(&pool, &invalid).await),
+            constraint,
+            "{invalid:?}"
+        );
+    }
+
+    assert_eq!(
+        violated_by(&pool, "UPDATE rounds SET phase = 'paused' WHERE id = $1").await,
+        "rounds_phase_check"
+    );
+    assert_eq!(
+        violated_by(
+            &pool,
+            "UPDATE rounds SET phase = 'finished', finished_at = now(), winner = 'green' \
+             WHERE id = $1"
+        )
+        .await,
+        "rounds_winner_check"
+    );
+    assert_eq!(count(&pool, "SELECT count(*) FROM rounds").await, 1);
+
+    pool.close().await;
+    test_db.drop().await;
+}
+
+// --- attacks --------------------------------------------------------------
+
+#[tokio::test]
+async fn attacks_round_trip() {
+    let Some((test_db, pool)) = TestDb::migrated().await else {
+        return;
+    };
+    seed_rounds(&pool, 3).await;
+    let with_intensity = attack(FaultKind::NetworkLatency, Service::Notifier);
+    let without_intensity = Attack {
+        intensity: None,
+        justification: "No replica, no service.".to_owned(),
+        ..attack(FaultKind::ScaleToZero, Service::Tasks)
+    };
+
+    attacks::insert(&pool, round_id(1), &with_intensity)
+        .await
+        .unwrap();
+    attacks::insert(&pool, round_id(2), &without_intensity)
+        .await
+        .unwrap();
+
+    assert_eq!(
+        attacks::find(&pool, round_id(1)).await.unwrap(),
+        Some(with_intensity)
+    );
+    assert_eq!(
+        attacks::find(&pool, round_id(2)).await.unwrap(),
+        Some(without_intensity)
+    );
+    assert_eq!(attacks::find(&pool, round_id(3)).await.unwrap(), None);
+
+    pool.close().await;
+    test_db.drop().await;
+}
+
+#[tokio::test]
+async fn every_fault_kind_and_every_service_is_accepted_as_an_attack() {
+    let Some((test_db, pool)) = TestDb::migrated().await else {
+        return;
+    };
+    seed_rounds(&pool, 8).await;
+
+    for (number, kind) in (1..).zip(FaultKind::ALL) {
+        let target = Service::ALL[number as usize % Service::ALL.len()];
+        let stored = Attack {
+            intensity: Some(u32::MAX),
+            ..attack(kind, target)
+        };
+        attacks::insert(&pool, round_id(number), &stored)
+            .await
+            .unwrap();
+        assert_eq!(
+            attacks::find(&pool, round_id(number)).await.unwrap(),
+            Some(stored)
+        );
+    }
+    let targets = count(&pool, "SELECT count(DISTINCT target) FROM attacks").await;
+    assert_eq!(targets, 3);
+
+    pool.close().await;
+    test_db.drop().await;
+}
+
+#[tokio::test]
+async fn a_round_has_one_attack() {
+    let Some((test_db, pool)) = TestDb::migrated().await else {
+        return;
+    };
+    seed_rounds(&pool, 1).await;
+    let first = attack(FaultKind::PodKill, Service::Gateway);
+    attacks::insert(&pool, round_id(1), &first).await.unwrap();
+
+    let second = attacks::insert(
+        &pool,
+        round_id(1),
+        &attack(FaultKind::CpuStress, Service::Tasks),
+    )
+    .await;
+
+    assert_eq!(violated(second), "attacks_pkey");
+    assert_eq!(
+        attacks::find(&pool, round_id(1)).await.unwrap(),
+        Some(first)
+    );
+
+    pool.close().await;
+    test_db.drop().await;
+}
+
+#[tokio::test]
+async fn attacks_reject_values_outside_the_vocabularies() {
+    let Some((test_db, pool)) = TestDb::migrated().await else {
+        return;
+    };
+    seed_rounds(&pool, 1).await;
+
+    for (sql, constraint) in [
+        (
+            "INSERT INTO attacks (round_id, kind, target, justification) \
+             VALUES ($1, 'disk_full', 'tasks', '')",
+            "attacks_kind_check",
+        ),
+        (
+            "INSERT INTO attacks (round_id, kind, target, justification) \
+             VALUES ($1, 'pod_kill', 'postgres', '')",
+            "attacks_target_check",
+        ),
+        (
+            "INSERT INTO attacks (round_id, kind, target, intensity, justification) \
+             VALUES ($1, 'pod_kill', 'tasks', 4294967296, '')",
+            "attacks_intensity_check",
+        ),
+        (
+            "INSERT INTO attacks (round_id, kind, target, intensity, justification) \
+             VALUES ($1, 'pod_kill', 'tasks', -1, '')",
+            "attacks_intensity_check",
+        ),
+    ] {
+        assert_eq!(violated_by(&pool, sql).await, constraint, "{sql}");
+    }
+    let unknown_round = attacks::insert(
+        &pool,
+        round_id(99),
+        &attack(FaultKind::PodKill, Service::Tasks),
+    )
+    .await;
+    assert_eq!(violated(unknown_round), "attacks_round_id_fkey");
+
+    pool.close().await;
+    test_db.drop().await;
+}
+
+// --- tool_calls -----------------------------------------------------------
+
+#[tokio::test]
+async fn tool_calls_round_trip_with_their_verdict() {
+    let Some((test_db, pool)) = TestDb::migrated().await else {
+        return;
+    };
+    seed_rounds(&pool, 1).await;
+    let allowed = allowed_call(1, ToolName::Logs);
+    let refused = refused_call(2, RefusalReason::OutOfBounds);
+    let unknown_tool = ToolCall {
+        id: call_id(3),
+        side: Side::Red,
+        tool: ToolName::from("exec"),
+        args: serde_json::Map::new(),
+        verdict: ToolVerdict::Refused {
+            reason: RefusalReason::ToolNotAllowed,
+            message: "exec is not a Red tool".to_owned(),
+        },
+    };
+    let nested_args = ToolCall {
+        args: args(json!({
+            "query": "histogram_quantile(0.95, sum by (le) (rate(x[30s])))",
+            "step": 0.5,
+            "big": u64::MAX,
+            // Floats PostgreSQL prints differently from serde: they must come
+            // back as the same `f64`.
+            "tiny": 9.860_071_001_441_206e-14,
+            "huge": 1e100,
+            "largest": f64::MAX,
+            "negative": -42,
+            "labels": { "service": ["tasks", "notifier"], "empty": null },
+            "ok": true
+        })),
+        ..allowed_call(4, ToolName::Promql)
+    };
+
+    for call in [&allowed, &refused, &unknown_tool, &nested_args] {
+        tool_calls::insert(&pool, round_id(1), call).await.unwrap();
+    }
+
+    for call in [allowed, refused, unknown_tool, nested_args] {
+        assert_eq!(tool_calls::find(&pool, call.id).await.unwrap(), Some(call));
+    }
+    assert_eq!(tool_calls::find(&pool, call_id(99)).await.unwrap(), None);
+
+    pool.close().await;
+    test_db.drop().await;
+}
+
+#[tokio::test]
+async fn every_tool_is_stored_with_its_category_and_every_refusal_reason_is_accepted() {
+    let Some((test_db, pool)) = TestDb::migrated().await else {
+        return;
+    };
+    seed_rounds(&pool, 1).await;
+
+    for (n, tool) in (1..).zip(ToolName::KNOWN) {
+        let call = allowed_call(n, tool.clone());
+        tool_calls::insert(&pool, round_id(1), &call).await.unwrap();
+
+        let kind: Option<String> = sqlx::query_scalar("SELECT kind FROM tool_calls WHERE id = $1")
+            .bind(call.id.0)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(kind.as_deref(), tool.kind().map(ToolKind::as_str), "{tool}");
+        assert_eq!(tool_calls::find(&pool, call.id).await.unwrap(), Some(call));
+    }
+    for (n, reason) in (100..).zip(RefusalReason::ALL) {
+        let call = refused_call(n, reason);
+        tool_calls::insert(&pool, round_id(1), &call).await.unwrap();
+        assert_eq!(tool_calls::find(&pool, call.id).await.unwrap(), Some(call));
+    }
+
+    // What the budgets of a round count: the allowed actions of one side.
+    let actions = count(
+        &pool,
+        "SELECT count(*) FROM tool_calls \
+         WHERE side = 'blue' AND kind = 'action' AND verdict = 'allowed'",
+    )
+    .await;
+    assert_eq!(actions, 4);
+    let categories = count(&pool, "SELECT count(DISTINCT kind) FROM tool_calls").await;
+    assert_eq!(categories, i64::try_from(ToolKind::ALL.len()).unwrap());
+
+    pool.close().await;
+    test_db.drop().await;
+}
+
+#[tokio::test]
+async fn tool_calls_reject_inconsistent_verdicts_and_values_outside_the_vocabularies() {
+    let Some((test_db, pool)) = TestDb::migrated().await else {
+        return;
+    };
+    seed_rounds(&pool, 1).await;
+
+    for (sql, constraint) in [
+        (
+            "INSERT INTO tool_calls (id, round_id, side, tool, args, verdict) \
+             VALUES (gen_random_uuid(), $1, 'blue', 'scale', '{}', 'refused')",
+            "tool_calls_refusal_check",
+        ),
+        (
+            "INSERT INTO tool_calls \
+                 (id, round_id, side, tool, args, verdict, refusal_reason) \
+             VALUES (gen_random_uuid(), $1, 'blue', 'scale', '{}', 'refused', 'out_of_bounds')",
+            "tool_calls_refusal_check",
+        ),
+        (
+            "INSERT INTO tool_calls \
+                 (id, round_id, side, tool, args, verdict, refusal_reason, refusal_message) \
+             VALUES (gen_random_uuid(), $1, 'blue', 'scale', '{}', 'allowed', \
+                     'out_of_bounds', 'too many')",
+            "tool_calls_refusal_check",
+        ),
+        (
+            "INSERT INTO tool_calls \
+                 (id, round_id, side, tool, args, verdict, refusal_reason, refusal_message) \
+             VALUES (gen_random_uuid(), $1, 'blue', 'scale', '{}', 'refused', 'tired', 'no')",
+            "tool_calls_refusal_reason_check",
+        ),
+        (
+            "INSERT INTO tool_calls (id, round_id, side, tool, args, verdict) \
+             VALUES (gen_random_uuid(), $1, 'blue', 'scale', '{}', 'maybe')",
+            "tool_calls_verdict_check",
+        ),
+        (
+            "INSERT INTO tool_calls (id, round_id, side, tool, args, verdict) \
+             VALUES (gen_random_uuid(), $1, 'green', 'scale', '{}', 'allowed')",
+            "tool_calls_side_check",
+        ),
+        (
+            "INSERT INTO tool_calls (id, round_id, side, tool, kind, args, verdict) \
+             VALUES (gen_random_uuid(), $1, 'blue', 'scale', 'magic', '{}', 'allowed')",
+            "tool_calls_kind_check",
+        ),
+        (
+            "INSERT INTO tool_calls (id, round_id, side, tool, args, verdict) \
+             VALUES (gen_random_uuid(), $1, 'blue', 'scale', '[1, 2]', 'allowed')",
+            "tool_calls_args_check",
+        ),
+        (
+            "INSERT INTO tool_calls (id, round_id, side, tool, args, verdict, output) \
+             VALUES (gen_random_uuid(), $1, 'blue', 'pods', '{}', 'allowed', 'half a result')",
+            "tool_calls_result_check",
+        ),
+    ] {
+        assert_eq!(violated_by(&pool, sql).await, constraint, "{sql}");
+    }
+    let unknown_round =
+        tool_calls::insert(&pool, round_id(99), &allowed_call(1, ToolName::Pods)).await;
+    assert_eq!(violated(unknown_round), "tool_calls_round_id_fkey");
+    assert_eq!(count(&pool, "SELECT count(*) FROM tool_calls").await, 0);
+
+    pool.close().await;
+    test_db.drop().await;
+}
+
+#[tokio::test]
+async fn a_tool_result_round_trips_and_a_call_gets_exactly_one() {
+    let Some((test_db, pool)) = TestDb::migrated().await else {
+        return;
+    };
+    seed_rounds(&pool, 1).await;
+    tool_calls::insert(&pool, round_id(1), &allowed_call(1, ToolName::Logs))
+        .await
+        .unwrap();
+    tool_calls::insert(&pool, round_id(1), &allowed_call(2, ToolName::Promql))
+        .await
+        .unwrap();
+    let result = ToolResult {
+        call_id: call_id(1),
+        output: "WARN timeout 2000 ms calling notifier (x14)\n\u{2026}".to_owned(),
+        is_error: false,
+        diagnosis: None,
+    };
+    let failure = ToolResult {
+        call_id: call_id(2),
+        output: "Prometheus is unreachable".to_owned(),
+        is_error: true,
+        diagnosis: None,
+    };
+
+    assert_eq!(
+        tool_calls::find_result(&pool, call_id(1)).await.unwrap(),
+        None
+    );
+    assert!(tool_calls::record_result(&pool, &result).await.unwrap());
+    assert!(tool_calls::record_result(&pool, &failure).await.unwrap());
+
+    // A second result, and a result for a call that does not exist, are not
+    // recorded.
+    let second = ToolResult {
+        output: "something else".to_owned(),
+        ..result.clone()
+    };
+    let orphan = ToolResult {
+        call_id: call_id(99),
+        ..result.clone()
+    };
+    assert!(!tool_calls::record_result(&pool, &second).await.unwrap());
+    assert!(!tool_calls::record_result(&pool, &orphan).await.unwrap());
+
+    assert_eq!(
+        tool_calls::find_result(&pool, call_id(1)).await.unwrap(),
+        Some(result)
+    );
+    assert_eq!(
+        tool_calls::find_result(&pool, call_id(2)).await.unwrap(),
+        Some(failure)
+    );
+    assert_eq!(
+        tool_calls::find_result(&pool, call_id(99)).await.unwrap(),
+        None
+    );
+    let completed = count(
+        &pool,
+        "SELECT count(*) FROM tool_calls WHERE completed_at >= called_at",
+    )
+    .await;
+    assert_eq!(completed, 2);
+
+    pool.close().await;
+    test_db.drop().await;
+}
+
+#[tokio::test]
+async fn a_refused_call_cannot_get_a_result() {
+    let Some((test_db, pool)) = TestDb::migrated().await else {
+        return;
+    };
+    seed_rounds(&pool, 1).await;
+    tool_calls::insert(
+        &pool,
+        round_id(1),
+        &refused_call(1, RefusalReason::ActionLimitReached),
+    )
+    .await
+    .unwrap();
+
+    let recorded = tool_calls::record_result(
+        &pool,
+        &ToolResult {
+            call_id: call_id(1),
+            output: "scaled".to_owned(),
+            is_error: false,
+            diagnosis: None,
+        },
+    )
+    .await;
+
+    assert_eq!(violated(recorded), "tool_calls_result_check");
+    assert_eq!(
+        tool_calls::find_result(&pool, call_id(1)).await.unwrap(),
+        None
+    );
+
+    pool.close().await;
+    test_db.drop().await;
+}
+
+// --- diagnoses ------------------------------------------------------------
+
+#[tokio::test]
+async fn graded_diagnoses_round_trip_through_their_declare_call() {
+    let Some((test_db, pool)) = TestDb::migrated().await else {
+        return;
+    };
+    seed_rounds(&pool, 2).await;
+    // One attempt per outcome, stored out of order.
+    let wrong = GradedDiagnosis {
+        diagnosis: Diagnosis {
+            service: Service::Gateway,
+            kind: FaultKind::HttpError,
+        },
+        ..graded(1, DiagnosisOutcome::Wrong)
+    };
+    let partial = GradedDiagnosis {
+        diagnosis: Diagnosis {
+            service: Service::Notifier,
+            kind: FaultKind::NetworkLatency,
+        },
+        ..graded(2, DiagnosisOutcome::Partial)
+    };
+    let correct = graded(3, DiagnosisOutcome::Correct);
+
+    assert!(declare(&pool, 2, partial).await.unwrap());
+    assert!(declare(&pool, 1, wrong).await.unwrap());
+    assert!(declare(&pool, 3, correct).await.unwrap());
+
+    assert_eq!(
+        diagnoses::list_for_round(&pool, round_id(1)).await.unwrap(),
+        [wrong, partial, correct]
+    );
+    assert!(diagnoses::list_for_round(&pool, round_id(2))
+        .await
+        .unwrap()
+        .is_empty());
+    let result = tool_calls::find_result(&pool, call_id(2)).await.unwrap();
+    assert_eq!(
+        result,
+        Some(ToolResult {
+            call_id: call_id(2),
+            output: "graded".to_owned(),
+            is_error: false,
+            diagnosis: Some(partial),
+        })
+    );
+
+    pool.close().await;
+    test_db.drop().await;
+}
+
+#[tokio::test]
+async fn every_diagnosed_service_and_fault_kind_is_accepted() {
+    let Some((test_db, pool)) = TestDb::migrated().await else {
+        return;
+    };
+    seed_rounds(&pool, 8).await;
+
+    for (number, kind) in (1..).zip(FaultKind::ALL) {
+        let diagnosis = GradedDiagnosis {
+            diagnosis: Diagnosis {
+                service: Service::ALL[number as usize % Service::ALL.len()],
+                kind,
+            },
+            ..graded(1, DiagnosisOutcome::Partial)
+        };
+        tool_calls::insert(
+            &pool,
+            round_id(number),
+            &allowed_call(number, ToolName::Declare),
+        )
+        .await
+        .unwrap();
+        let result = ToolResult {
+            call_id: call_id(number),
+            output: String::new(),
+            is_error: false,
+            diagnosis: Some(diagnosis),
+        };
+        assert!(tool_calls::record_result(&pool, &result).await.unwrap());
+
+        assert_eq!(
+            diagnoses::list_for_round(&pool, round_id(number))
+                .await
+                .unwrap(),
+            [diagnosis]
+        );
+    }
+    let services = count(&pool, "SELECT count(DISTINCT service) FROM diagnoses").await;
+    assert_eq!(services, 3);
+
+    pool.close().await;
+    test_db.drop().await;
+}
+
+#[tokio::test]
+async fn a_round_has_attempts_one_to_three_each_recorded_once() {
+    let Some((test_db, pool)) = TestDb::migrated().await else {
+        return;
+    };
+    seed_rounds(&pool, 1).await;
+    assert!(declare(&pool, 1, graded(1, DiagnosisOutcome::Wrong))
+        .await
+        .unwrap());
+
+    let attempt_zero = GradedDiagnosis {
+        attempt: 0,
+        attempts_left: 2,
+        ..graded(1, DiagnosisOutcome::Wrong)
+    };
+    let attempt_four = GradedDiagnosis {
+        attempt: 4,
+        attempts_left: 0,
+        ..graded(1, DiagnosisOutcome::Wrong)
+    };
+    let too_many_left = GradedDiagnosis {
+        attempts_left: 2,
+        ..graded(2, DiagnosisOutcome::Wrong)
+    };
+    for (call, invalid, constraint) in [
+        (2, attempt_zero, "diagnoses_attempt_check"),
+        (3, attempt_four, "diagnoses_attempt_check"),
+        (4, too_many_left, "diagnoses_attempts_left_check"),
+        (5, graded(1, DiagnosisOutcome::Partial), "diagnoses_pkey"),
+    ] {
+        assert_eq!(
+            violated(declare(&pool, call, invalid).await),
+            constraint,
+            "{invalid:?}"
+        );
+        // The statement is atomic: the call keeps waiting for its result.
+        assert_eq!(
+            tool_calls::find_result(&pool, call_id(call)).await.unwrap(),
+            None
+        );
+    }
+
+    assert_eq!(
+        diagnoses::list_for_round(&pool, round_id(1)).await.unwrap(),
+        [graded(1, DiagnosisOutcome::Wrong)]
+    );
+
+    pool.close().await;
+    test_db.drop().await;
+}
+
+#[tokio::test]
+async fn a_round_has_at_most_one_correct_diagnosis() {
+    let Some((test_db, pool)) = TestDb::migrated().await else {
+        return;
+    };
+    seed_rounds(&pool, 1).await;
+    assert!(declare(&pool, 1, graded(1, DiagnosisOutcome::Correct))
+        .await
+        .unwrap());
+
+    let second = declare(&pool, 2, graded(2, DiagnosisOutcome::Correct)).await;
+
+    assert_eq!(violated(second), "diagnoses_one_correct_per_round_key");
+
+    pool.close().await;
+    test_db.drop().await;
+}
+
+#[tokio::test]
+async fn diagnoses_reject_values_outside_the_vocabularies_and_calls_of_another_round() {
+    let Some((test_db, pool)) = TestDb::migrated().await else {
+        return;
+    };
+    seed_rounds(&pool, 2).await;
+    // A `declare` call of round 2: a diagnosis of round 1 cannot point at it.
+    tool_calls::insert(&pool, round_id(2), &allowed_call(1, ToolName::Declare))
+        .await
+        .unwrap();
+
+    for (sql, constraint) in [
+        (
+            "INSERT INTO diagnoses \
+                 (round_id, attempt, tool_call_id, service, kind, outcome, attempts_left) \
+             SELECT $1, 1, id, 'tasks', 'pod_kill', 'wrong', 2 FROM tool_calls",
+            "diagnoses_tool_call_fkey",
+        ),
+        (
+            "INSERT INTO diagnoses \
+                 (round_id, attempt, tool_call_id, service, kind, outcome, attempts_left) \
+             SELECT round_id, 1, id, 'postgres', 'pod_kill', 'wrong', 2 FROM tool_calls \
+             WHERE $1::uuid IS NOT NULL",
+            "diagnoses_service_check",
+        ),
+        (
+            "INSERT INTO diagnoses \
+                 (round_id, attempt, tool_call_id, service, kind, outcome, attempts_left) \
+             SELECT round_id, 1, id, 'tasks', 'disk_full', 'wrong', 2 FROM tool_calls \
+             WHERE $1::uuid IS NOT NULL",
+            "diagnoses_kind_check",
+        ),
+        (
+            "INSERT INTO diagnoses \
+                 (round_id, attempt, tool_call_id, service, kind, outcome, attempts_left) \
+             SELECT round_id, 1, id, 'tasks', 'pod_kill', 'almost', 2 FROM tool_calls \
+             WHERE $1::uuid IS NOT NULL",
+            "diagnoses_outcome_check",
+        ),
+    ] {
+        assert_eq!(violated_by(&pool, sql).await, constraint, "{sql}");
+    }
+
+    pool.close().await;
+    test_db.drop().await;
+}
+
+// --- llm_calls ------------------------------------------------------------
+
+#[tokio::test]
+async fn llm_usage_round_trips_and_totals_are_the_sum_of_the_calls() {
+    let Some((test_db, pool)) = TestDb::migrated().await else {
+        return;
+    };
+    seed_rounds(&pool, 2).await;
+    let largest = i64::MAX as u64;
+    let calls = [
+        usage(1, Side::Blue, 17_640),
+        LlmUsage {
+            model: "qwen3:8b".to_owned(),
+            input_tokens: 0,
+            output_tokens: 0,
+            cache_creation_input_tokens: 0,
+            cache_read_input_tokens: 0,
+            duration_ms: 0,
+            ..usage(1, Side::Red, 0)
+        },
+        usage(1, Side::Blue, 6_220),
+    ];
+    let huge = LlmUsage {
+        input_tokens: largest,
+        output_tokens: largest,
+        cache_creation_input_tokens: largest,
+        cache_read_input_tokens: largest,
+        duration_ms: largest,
+        ..usage(2, Side::Red, largest)
+    };
+
+    for call in &calls {
+        llm_calls::insert(&pool, call).await.unwrap();
+    }
+    llm_calls::insert(&pool, &huge).await.unwrap();
+
+    assert_eq!(
+        llm_calls::list_for_round(&pool, round_id(1)).await.unwrap(),
+        calls
+    );
+    assert_eq!(
+        llm_calls::list_for_round(&pool, round_id(2)).await.unwrap(),
+        [huge]
+    );
+    let (cost, tokens): (i64, i64) = sqlx::query_as(
+        "SELECT sum(cost_micro_usd)::bigint, \
+                sum(input_tokens + output_tokens + cache_creation_input_tokens \
+                    + cache_read_input_tokens)::bigint \
+         FROM llm_calls WHERE round_id = $1 AND side = 'blue'",
+    )
+    .bind(round_id(1).0)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(cost, 17_640 + 6_220);
+    let blue_tokens: u64 = calls
+        .iter()
+        .filter(|call| call.side == Side::Blue)
+        .map(LlmUsage::total_tokens)
+        .sum();
+    assert_eq!(u64::try_from(tokens).unwrap(), blue_tokens);
+
+    pool.close().await;
+    test_db.drop().await;
+}
+
+#[tokio::test]
+async fn llm_usage_that_cannot_be_stored_is_rejected_and_nothing_is_written() {
+    let Some((test_db, pool)) = TestDb::migrated().await else {
+        return;
+    };
+    seed_rounds(&pool, 1).await;
+
+    let too_large = llm_calls::insert(&pool, &usage(1, Side::Blue, u64::MAX)).await;
+    assert!(
+        matches!(
+            too_large,
+            Err(DbError::OutOfRange {
+                field: "cost_micro_usd",
+                value: u64::MAX
+            })
+        ),
+        "{too_large:?}"
+    );
+    let unknown_round = llm_calls::insert(&pool, &usage(99, Side::Blue, 1)).await;
+    assert_eq!(violated(unknown_round), "llm_calls_round_id_fkey");
+    for (sql, constraint) in [
+        (
+            "INSERT INTO llm_calls \
+                 (round_id, side, model, input_tokens, output_tokens, \
+                  cache_creation_input_tokens, cache_read_input_tokens, duration_ms, \
+                  cost_micro_usd) \
+             VALUES ($1, 'blue', 'm', 1, 1, 0, 0, 1, -1)",
+            "llm_calls_cost_micro_usd_check",
+        ),
+        (
+            "INSERT INTO llm_calls \
+                 (round_id, side, model, input_tokens, output_tokens, \
+                  cache_creation_input_tokens, cache_read_input_tokens, duration_ms, \
+                  cost_micro_usd) \
+             VALUES ($1, 'blue', 'm', -1, 1, 0, 0, 1, 1)",
+            "llm_calls_input_tokens_check",
+        ),
+        (
+            "INSERT INTO llm_calls \
+                 (round_id, side, model, input_tokens, output_tokens, \
+                  cache_creation_input_tokens, cache_read_input_tokens, duration_ms, \
+                  cost_micro_usd) \
+             VALUES ($1, 'referee', 'm', 1, 1, 0, 0, 1, 1)",
+            "llm_calls_side_check",
+        ),
+    ] {
+        assert_eq!(violated_by(&pool, sql).await, constraint, "{sql}");
+    }
+
+    assert_eq!(count(&pool, "SELECT count(*) FROM llm_calls").await, 0);
+
+    pool.close().await;
+    test_db.drop().await;
+}
+
+// --- events ---------------------------------------------------------------
+
+/// One payload per variant of [`EventPayload`].
+fn payloads() -> Vec<EventPayload> {
+    vec![
+        EventPayload::RoundOpened(round(1, Phase::Open)),
+        EventPayload::RoundPhase(PhaseChange {
+            phase: Phase::Recovering,
+        }),
+        EventPayload::RoundFinished(round(1, Phase::Finished)),
+        EventPayload::RedAttack(attack(FaultKind::PacketLoss, Service::Notifier)),
+        text("The p95 is above 300 ms. Which service is slow?"),
+        EventPayload::ToolCall(refused_call(1, RefusalReason::OutOfBounds)),
+        EventPayload::ToolResult(ToolResult {
+            call_id: call_id(2),
+            output: "graded".to_owned(),
+            is_error: false,
+            diagnosis: Some(graded(1, DiagnosisOutcome::Partial)),
+        }),
+        EventPayload::LlmUsage(usage(1, Side::Red, 6_220)),
+        EventPayload::SloSample(SloSample {
+            gateway_error_rate: Some(0.041),
+            gateway_latency_p95_ms: Some(660.25),
+            // Seventeen significant digits, and a value PostgreSQL prints
+            // without the exponent serde writes.
+            service_latency_p95_ms: BTreeMap::from([
+                (Service::Gateway, 12_092_098_669_875.273),
+                (Service::Tasks, 9.860_071_001_441_206e-14),
+                (Service::Notifier, 31.0),
+            ]),
+        }),
+        EventPayload::SloSample(SloSample::default()),
+        EventPayload::ScoreUpdated(ScoreUpdate {
+            round: Score { red: 5, blue: -20 },
+            tournament: Score {
+                red: 417,
+                blue: 558,
+            },
+        }),
+    ]
+}
+
+#[tokio::test]
+async fn every_event_round_trips_and_is_numbered_from_one_without_gaps() {
+    let Some((test_db, pool)) = TestDb::migrated().await else {
+        return;
+    };
+    seed_rounds(&pool, 1).await;
+    let instant = at("2026-12-07T14:45:08.250Z");
+
+    let mut appended = Vec::new();
+    for payload in payloads() {
+        let event = events::append(&pool, round_id(1), instant, payload.clone())
+            .await
+            .unwrap();
+        assert_eq!(event.at, instant);
+        assert_eq!(event.round_id, round_id(1));
+        assert_eq!(event.payload, payload);
+        appended.push(event);
+    }
+
+    let seqs: Vec<u64> = appended.iter().map(|event| event.seq).collect();
+    assert_eq!(seqs, (1..=11).collect::<Vec<u64>>());
+    let names: Vec<String> = sqlx::query_scalar("SELECT DISTINCT type FROM events")
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+    assert_eq!(names.len(), 10, "one stored name per kind of event");
+
+    let stored = events::list_after(&pool, 0, 100).await.unwrap();
+    assert_eq!(stored, appended);
+    // What is replayed is, byte for byte, what was sent live.
+    for (replayed, live) in stored.iter().zip(&appended) {
+        assert_eq!(
+            serde_json::to_string(replayed).unwrap(),
+            serde_json::to_string(live).unwrap()
+        );
+    }
+
+    pool.close().await;
+    test_db.drop().await;
+}
+
+#[tokio::test]
+async fn events_after_a_seq_come_in_order_and_in_pages() {
+    let Some((test_db, pool)) = TestDb::migrated().await else {
+        return;
+    };
+    seed_rounds(&pool, 2).await;
+    for n in 1..=7_u32 {
+        let round = round_id(1 + n % 2);
+        events::append(
+            &pool,
+            round,
+            at("2026-12-07T14:45:08Z"),
+            text(&n.to_string()),
+        )
+        .await
+        .unwrap();
+    }
+
+    let seqs = |events: Vec<Event>| events.iter().map(|event| event.seq).collect::<Vec<_>>();
+    assert_eq!(
+        seqs(events::list_after(&pool, 0, 3).await.unwrap()),
+        [1, 2, 3]
+    );
+    assert_eq!(
+        seqs(events::list_after(&pool, 3, 3).await.unwrap()),
+        [4, 5, 6]
+    );
+    assert_eq!(seqs(events::list_after(&pool, 6, 3).await.unwrap()), [7]);
+    assert!(events::list_after(&pool, 7, 3).await.unwrap().is_empty());
+    assert!(events::list_after(&pool, 0, 0).await.unwrap().is_empty());
+
+    // The log of one round, in stream order.
+    let of_round: Vec<i64> =
+        sqlx::query_scalar("SELECT seq FROM events WHERE round_id = $1 ORDER BY seq")
+            .bind(round_id(1).0)
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+    assert_eq!(of_round, [2, 4, 6]);
+
+    pool.close().await;
+    test_db.drop().await;
+}
+
+#[tokio::test]
+async fn an_event_keeps_microseconds_and_append_returns_the_stored_instant() {
+    let Some((test_db, pool)) = TestDb::migrated().await else {
+        return;
+    };
+    seed_rounds(&pool, 1).await;
+
+    let event = events::append(
+        &pool,
+        round_id(1),
+        at("2026-12-07T15:45:08.123456789+01:00"),
+        text("x"),
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(event.at, at("2026-12-07T14:45:08.123456Z"));
+    assert_eq!(events::list_after(&pool, 0, 10).await.unwrap(), [event]);
+
+    pool.close().await;
+    test_db.drop().await;
+}
+
+#[tokio::test]
+async fn a_writer_cannot_choose_a_seq_and_a_rolled_back_event_leaves_no_gap() {
+    let Some((test_db, pool)) = TestDb::migrated().await else {
+        return;
+    };
+    seed_rounds(&pool, 1).await;
+    let instant = at("2026-12-07T14:45:08Z");
+
+    let chosen: i64 = sqlx::query_scalar(
+        "INSERT INTO events (seq, at, round_id, type, data) \
+         VALUES (1000, now(), $1, 'agent.text', '{\"side\": \"red\", \"text\": \"\"}') \
+         RETURNING seq",
+    )
+    .bind(round_id(1).0)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(chosen, 1);
+
+    let mut transaction = pool.begin().await.unwrap();
+    let lost = events::append(&mut *transaction, round_id(1), instant, text("lost"))
+        .await
+        .unwrap();
+    assert_eq!(lost.seq, 2);
+    transaction.rollback().await.unwrap();
+
+    // A refused insert does not consume a number either.
+    let refused = events::append(&pool, round_id(99), instant, text("no round")).await;
+    assert_eq!(violated(refused), "events_round_id_fkey");
+    assert_eq!(
+        violated_by(
+            &pool,
+            "INSERT INTO events (seq, at, round_id, type, data) \
+             VALUES (0, now(), $1, 'round.paused', '{}')"
+        )
+        .await,
+        "events_type_check"
+    );
+
+    let next = events::append(&pool, round_id(1), instant, text("kept"))
+        .await
+        .unwrap();
+    assert_eq!(next.seq, 2);
+    let seqs: Vec<u64> = events::list_after(&pool, 0, 10)
+        .await
+        .unwrap()
+        .iter()
+        .map(|event| event.seq)
+        .collect();
+    assert_eq!(seqs, [1, 2]);
+
+    pool.close().await;
+    test_db.drop().await;
+}
+
+#[tokio::test]
+async fn seq_follows_commit_order_when_two_writers_overlap() {
+    let Some((test_db, pool)) = TestDb::migrated().await else {
+        return;
+    };
+    seed_rounds(&pool, 1).await;
+    let instant = at("2026-12-07T14:45:08Z");
+
+    // The first writer has its number but has not committed yet.
+    let mut first = pool.begin().await.unwrap();
+    let early = events::append(&mut *first, round_id(1), instant, text("first"))
+        .await
+        .unwrap();
+    assert_eq!(early.seq, 1);
+
+    // The second writer cannot get the next number, so it cannot commit
+    // before the first one: it waits.
+    let mut second = tokio::spawn({
+        let pool = pool.clone();
+        async move { events::append(&pool, round_id(1), instant, text("second")).await }
+    });
+    let waiting = timeout(Duration::from_millis(500), &mut second).await;
+    assert!(waiting.is_err(), "the second writer did not wait");
+    // Meanwhile a reader sees neither event: no `seq` 2 without `seq` 1.
+    assert!(events::list_after(&pool, 0, 10).await.unwrap().is_empty());
+
+    first.commit().await.unwrap();
+    let late = timeout(DEADLINE, second).await.unwrap().unwrap().unwrap();
+
+    assert_eq!(late.seq, 2);
+    assert_eq!(
+        events::list_after(&pool, 0, 10).await.unwrap(),
+        [early, late]
+    );
+
+    pool.close().await;
+    test_db.drop().await;
+}
+
+#[tokio::test]
+async fn concurrent_writers_get_distinct_consecutive_seqs() {
+    const WRITERS: u32 = 8;
+    const EVENTS_PER_WRITER: u32 = 25;
+
+    let Some((test_db, pool)) = TestDb::migrated().await else {
+        return;
+    };
+    seed_rounds(&pool, 1).await;
+
+    let writers: Vec<_> = (0..WRITERS)
+        .map(|writer| {
+            let pool = pool.clone();
+            tokio::spawn(async move {
+                let mut seqs = Vec::new();
+                for n in 0..EVENTS_PER_WRITER {
+                    let event = events::append(
+                        &pool,
+                        round_id(1),
+                        at("2026-12-07T14:45:08Z"),
+                        text(&format!("{writer}/{n}")),
+                    )
+                    .await
+                    .unwrap();
+                    seqs.push(event.seq);
+                }
+                seqs
+            })
+        })
+        .collect();
+
+    for writer in writers {
+        let seqs = timeout(DEADLINE, writer).await.unwrap().unwrap();
+        // Each writer sees its own events in the order it appended them.
+        assert!(seqs.windows(2).all(|pair| pair[0] < pair[1]), "{seqs:?}");
+    }
+    let total = u64::from(WRITERS * EVENTS_PER_WRITER);
+    let stored: Vec<u64> = events::list_after(&pool, 0, 1000)
+        .await
+        .unwrap()
+        .iter()
+        .map(|event| event.seq)
+        .collect();
+    assert_eq!(stored, (1..=total).collect::<Vec<u64>>());
+
+    pool.close().await;
+    test_db.drop().await;
+}
+
+// --- deletion -------------------------------------------------------------
+
+#[tokio::test]
+async fn deleting_a_tournament_deletes_everything_recorded_for_it() {
+    let Some((test_db, pool)) = TestDb::migrated().await else {
+        return;
+    };
+    seed_rounds(&pool, 1).await;
+    attacks::insert(
+        &pool,
+        round_id(1),
+        &attack(FaultKind::PodKill, Service::Tasks),
+    )
+    .await
+    .unwrap();
+    tool_calls::insert(&pool, round_id(1), &allowed_call(10, ToolName::Pods))
+        .await
+        .unwrap();
+    assert!(declare(&pool, 1, graded(1, DiagnosisOutcome::Wrong))
+        .await
+        .unwrap());
+    llm_calls::insert(&pool, &usage(1, Side::Blue, 17_640))
+        .await
+        .unwrap();
+    events::append(&pool, round_id(1), at("2026-12-07T14:45:08Z"), text("x"))
+        .await
+        .unwrap();
+
+    // Nothing else is deleted by hand: the foreign keys cascade.
+    sqlx::query("DELETE FROM tournaments WHERE id = $1")
+        .bind(TOURNAMENT.0)
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    for table_count in [
+        "SELECT count(*) FROM rounds",
+        "SELECT count(*) FROM attacks",
+        "SELECT count(*) FROM tool_calls",
+        "SELECT count(*) FROM diagnoses",
+        "SELECT count(*) FROM llm_calls",
+        "SELECT count(*) FROM events",
+    ] {
+        assert_eq!(count(&pool, table_count).await, 0, "{table_count}");
+    }
+    // The stream never goes back: the next event still gets a new number.
+    seed_rounds(&pool, 1).await;
+    let next = events::append(&pool, round_id(1), at("2026-12-07T14:45:08Z"), text("y"))
+        .await
+        .unwrap();
+    assert_eq!(next.seq, 2);
+
+    pool.close().await;
+    test_db.drop().await;
+}

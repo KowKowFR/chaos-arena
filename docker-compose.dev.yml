@@ -5,6 +5,11 @@
 name: chaos-arena-dev
 
 services:
+  # One server, two databases. `arena` (POSTGRES_DB) is created with the
+  # container and belongs to the `tasks` service. `referee` belongs to the
+  # referee and is created by `just db-up`, so it also appears on a data volume
+  # that already exists. They are separate because each service records its
+  # migrations in a `_sqlx_migrations` table of its database.
   postgres:
     image: postgres:17-alpine
     environment:
