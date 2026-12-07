@@ -16,6 +16,7 @@ use crate::{FaultKind, Service};
 /// { "service": "tasks", "kind": "packet_loss" }
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct Diagnosis {
     /// The service Blue believes is under attack.
     pub service: Service,
@@ -27,6 +28,7 @@ pub struct Diagnosis {
 ///
 /// In JSON: `"correct"`, `"partial"` or `"wrong"`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum DiagnosisOutcome {
     /// Right service and right kind of fault. The referee lifts the fault.
@@ -57,6 +59,7 @@ wire_names!(DiagnosisOutcome as "diagnosis outcome" {
 /// }
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct GradedDiagnosis {
     /// What Blue declared.
     pub diagnosis: Diagnosis,

@@ -35,6 +35,15 @@
 //! - Unknown fields are ignored on input, so fields can be added later
 //!   without breaking older readers.
 //!
+//! # TypeScript bindings
+//!
+//! The web UI uses these types through bindings generated into
+//! `web/src/types/generated/`. Running the tests of this crate
+//! (`cargo test -p common`) rewrites that directory, and CI fails when the
+//! committed files are out of date. The `typescript` module, compiled for
+//! tests only, explains how the bindings are checked against the real JSON and
+//! how to export a new type.
+//!
 //! # What is not here
 //!
 //! Only types and helpers that follow directly from them. The rules of the
@@ -52,6 +61,8 @@ mod side;
 mod slo;
 mod time;
 mod tool;
+#[cfg(test)]
+mod typescript;
 mod usage;
 mod wire;
 
