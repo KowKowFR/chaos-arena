@@ -19,9 +19,12 @@ k8s-openapi = { workspace = true, features = ["v1_33"] }
 # builds a single TLS stack and a single crypto provider.
 kube = { workspace = true, features = ["client", "rustls-tls", "aws-lc-rs", "jsonpatch"] }
 serde.workspace = true
-serde_json.workspace = true
+# `float_roundtrip`: a number read back from a JSON column is parsed to exactly
+# the `f64` that was written, whatever way PostgreSQL prints its digits.
+serde_json = { workspace = true, features = ["float_roundtrip"] }
+sqlx = { workspace = true, features = ["chrono", "json", "macros", "migrate", "postgres", "runtime-tokio", "uuid"] }
 thiserror.workspace = true
-tokio = { workspace = true, features = ["macros", "net", "rt-multi-thread", "signal"] }
+tokio = { workspace = true, features = ["macros", "net", "rt-multi-thread", "signal", "time"] }
 tower-http = { workspace = true, features = ["trace"] }
 tracing.workspace = true
 tracing-subscriber = { workspace = true, features = ["json"] }
@@ -29,7 +32,7 @@ url.workspace = true
 
 [dev-dependencies]
 http.workspace = true
-tokio = { workspace = true, features = ["io-util", "sync", "time"] }
+tokio = { workspace = true, features = ["io-util", "sync"] }
 tower = { workspace = true, features = ["util"] }
 
 [lints]

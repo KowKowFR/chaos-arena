@@ -1,20 +1,64 @@
-//! Runs the real `referee` binary: startup, `/healthz`, shutdown on a signal
-//! and startup failures.
+//! Runs the real `referee` binary: startup, migrations, `/healthz`, shutdown
+//! on a signal and startup failures.
+//!
+//! The referee does not start without its database, so the tests that need a
+//! running referee need PostgreSQL: each gets a schema of its own (see
+//! `support`) and is skipped with a message when `DATABASE_URL` is not set,
+//! except in CI where that is a failure. The tests of the failures that
+//! happen before the database is used run everywhere.
 
 #![cfg(unix)]
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+mod support;
+
+use std::future::Future;
 use std::io::{BufRead, BufReader, Read, Write};
-use std::net::{SocketAddr, TcpStream};
+use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::process::{Child, Command, ExitStatus, Output, Stdio};
 use std::sync::mpsc::{self, Receiver};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use serde_json::Value;
+use support::TestDb;
 
 const DEADLINE: Duration = Duration::from_secs(20);
+/// A well-formed connection string for the tests that fail before the
+/// database is used.
 const DATABASE_URL: &str = "postgres://arena:s3cret@127.0.0.1:5432/arena";
+
+/// Runs a future to completion: these tests are synchronous, the database
+/// helpers are not.
+fn block_on<F: Future>(future: F) -> F::Output {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap()
+        .block_on(future)
+}
+
+/// Creates the schema of the test, or returns `None` when the test must be
+/// skipped.
+fn test_db() -> Option<TestDb> {
+    block_on(TestDb::create())
+}
+
+/// The names of the tables of the test schema.
+fn tables(test_db: &TestDb) -> Vec<String> {
+    block_on(async {
+        let pool = test_db.pool().await;
+        let tables = sqlx::query_scalar(
+            "SELECT table_name::text FROM information_schema.tables \
+             WHERE table_schema = current_schema() ORDER BY table_name",
+        )
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+        pool.close().await;
+        tables
+    })
+}
 
 /// A `referee` command that sees only the given environment variables.
 fn referee(vars: &[(&str, &str)]) -> Command {
@@ -31,10 +75,11 @@ struct Running {
 }
 
 impl Running {
-    /// Starts the referee on a free local port and waits until it listens.
-    fn start() -> (Self, SocketAddr) {
+    /// Starts the referee on a free local port, against the schema of the
+    /// test, and waits until it listens.
+    fn start(test_db: &TestDb) -> (Self, SocketAddr) {
         let mut child = referee(&[
-            ("DATABASE_URL", DATABASE_URL),
+            ("DATABASE_URL", test_db.url()),
             ("LISTEN_ADDR", "127.0.0.1:0"),
             ("LOG_FORMAT", "json"),
         ])
@@ -54,6 +99,7 @@ impl Running {
         });
 
         let running = Self { child, logs };
+        running.wait_for_log("database migrations applied");
         let listening = running.wait_for_log("listening");
         let addr = listening["fields"]["addr"].as_str().unwrap();
         (running, addr.parse().unwrap())
@@ -117,7 +163,10 @@ fn http_get(addr: SocketAddr, path: &str) -> String {
 }
 
 fn assert_serves_then_stops_on(signal: &str, logged_signal: &str) {
-    let (mut running, addr) = Running::start();
+    let Some(test_db) = test_db() else {
+        return;
+    };
+    let (mut running, addr) = Running::start(&test_db);
 
     let response = http_get(addr, "/healthz");
     assert!(response.starts_with("HTTP/1.1 200 OK\r\n"), "{response}");
@@ -134,6 +183,8 @@ fn assert_serves_then_stops_on(signal: &str, logged_signal: &str) {
     running.wait_for_log("stopped");
     let status = running.wait_for_exit();
     assert!(status.success(), "{status}");
+
+    block_on(test_db.drop());
 }
 
 #[test]
@@ -148,7 +199,10 @@ fn serves_healthz_then_stops_cleanly_on_sigint() {
 
 #[test]
 fn unknown_route_returns_a_json_404() {
-    let (_running, addr) = Running::start();
+    let Some(test_db) = test_db() else {
+        return;
+    };
+    let (running, addr) = Running::start(&test_db);
 
     let response = http_get(addr, "/nope");
 
@@ -160,6 +214,74 @@ fn unknown_route_returns_a_json_404() {
         response.ends_with(r#"{"error":{"code":"not_found","message":"resource not found"}}"#),
         "{response}"
     );
+
+    drop(running);
+    block_on(test_db.drop());
+}
+
+#[test]
+fn applies_the_migrations_at_startup_and_starts_again_on_a_migrated_database() {
+    let Some(test_db) = test_db() else {
+        return;
+    };
+    assert!(tables(&test_db).is_empty());
+
+    let (first, _) = Running::start(&test_db);
+    let created = tables(&test_db);
+    for table in [
+        "tournaments",
+        "rounds",
+        "attacks",
+        "tool_calls",
+        "diagnoses",
+        "llm_calls",
+        "events",
+    ] {
+        assert!(created.iter().any(|name| name == table), "{table}");
+    }
+    drop(first);
+
+    // A restart finds every migration applied and changes nothing.
+    let (second, addr) = Running::start(&test_db);
+    let response = http_get(addr, "/healthz");
+    assert!(response.starts_with("HTTP/1.1 200 OK\r\n"), "{response}");
+    assert_eq!(tables(&test_db), created);
+
+    drop(second);
+    block_on(test_db.drop());
+}
+
+#[test]
+fn refuses_to_start_when_a_migration_fails() {
+    let Some(test_db) = test_db() else {
+        return;
+    };
+    // A table the first migration wants to create is already there.
+    block_on(async {
+        let pool = test_db.pool().await;
+        sqlx::query("CREATE TABLE rounds (id integer)")
+            .execute(&pool)
+            .await
+            .unwrap();
+        pool.close().await;
+    });
+
+    let (output, stderr) = run_to_failure(&[
+        ("DATABASE_URL", test_db.url()),
+        ("LISTEN_ADDR", "127.0.0.1:0"),
+    ]);
+
+    assert!(!output.status.success());
+    assert!(
+        stderr.contains("cannot apply the database migrations"),
+        "{stderr}"
+    );
+    assert!(stderr.contains("rounds"), "{stderr}");
+    // A migration is applied entirely or not at all.
+    let left = tables(&test_db);
+    assert!(!left.iter().any(|name| name == "tournaments"), "{left:?}");
+
+    block_on(test_db.drop());
 }
 
 /// Runs the referee to completion; it is expected to fail at startup.
@@ -199,8 +321,30 @@ fn refuses_to_start_with_an_invalid_setting() {
 }
 
 #[test]
+fn refuses_to_start_when_the_database_is_unreachable() {
+    // A port that was free a moment ago: the connection is refused.
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    drop(listener);
+    let database_url = format!("postgres://arena:s3cret@127.0.0.1:{port}/arena");
+
+    let started = Instant::now();
+    let (output, stderr) = run_to_failure(&[
+        ("DATABASE_URL", &database_url),
+        ("LISTEN_ADDR", "127.0.0.1:0"),
+    ]);
+
+    assert!(!output.status.success());
+    assert!(stderr.contains("cannot connect to PostgreSQL"), "{stderr}");
+    assert!(!stderr.contains("s3cret"), "{stderr}");
+    assert!(started.elapsed() < DEADLINE, "{:?}", started.elapsed());
+}
+
+#[test]
 fn refuses_to_start_when_the_address_is_taken() {
-    let (_running, addr) = Running::start();
+    // The address is checked before the database, so none is needed here.
+    let taken = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = taken.local_addr().unwrap();
 
     let (output, stderr) = run_to_failure(&[
         ("DATABASE_URL", DATABASE_URL),

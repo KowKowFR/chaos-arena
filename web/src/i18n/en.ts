@@ -50,11 +50,208 @@ export const en = {
   // --- Home (src/screens/home) ---
   home: {
     title: "Home",
+    // Amber badge on every block that shows sample values.
+    sampleData: "Sample data",
+    hero: {
+      logoLabel: "Chaos Arena logo",
+      live: "Live",
+      round: "Round",
+      blue: "Blue",
+      red: "Red",
+      titleLead: "A model breaks it.",
+      titleNext: "Another one",
+      // Typed one after the other; the first one is what a screen reader hears.
+      verbs: ["repairs.", "diagnoses.", "investigates.", "holds on."],
+      subtitle:
+        "Red injects faults into a real Kubernetes infrastructure. Blue, an on-call agent powered by Claude, has to detect and fix them. A referee written in Rust keeps score.",
+      setUpMatch: "Set up a match",
+      watchLive: "Watch the live match",
+    },
+    preview: {
+      label: "Live match preview",
+      round: "round",
+      red: "Red",
+      blue: "Blue",
+      // Prefix of each line of Blue's terminal.
+      terminalActor: "blue",
+      latency: "p95 latency",
+      latencyUnit: "ms",
+      chartLabel: "Latency rises during the attack, then comes back down",
+      // Lines of the sample terminal written in plain language.
+      watching: "watching p95 and errors…",
+      roundWon: "SLO green · round won",
+    },
+    stats: {
+      label: "Chaos Arena in numbers",
+      faultTypes: "fault types in the catalogue",
+      rounds: "rounds per tournament",
+      models: "models to choose from, 4 of them Claude",
+      clusterAccess: "direct cluster access for any AI",
+    },
+    steps: {
+      eyebrow: "How a round unfolds",
+      title: "Ten minutes. Six phases. One winner.",
+      replay: "Replay a round",
+      calm: { name: "Calm", text: "Steady k6 traffic, every SLO green." },
+      attack: { name: "Attack", text: "Red picks a fault and justifies it." },
+      detection: {
+        name: "Detection",
+        text: "Blue has to notice on its own that something is off.",
+      },
+      repair: {
+        name: "Repair",
+        text: "Investigation, minimal action, diagnosis.",
+      },
+      backToGreen: {
+        name: "Back to green",
+        text: "Correct diagnosis and green SLOs, or 10 minutes.",
+      },
+      reveal: { name: "Reveal", text: "Red's secret answer sheet is shown." },
+    },
+    security: {
+      eyebrow: "Security",
+      title: "No AI touches the cluster.",
+      text: "Red and Blue can only ask. The referee checks the tool, the bounds and the budget, then executes or refuses. Everything is logged.",
+      verdictsLabel: "Examples of referee verdicts",
+      allowed: "allowed",
+      refused: "refused",
+      readOnly: "read-only",
+      actionBudget: "1 action of 4",
+      forbiddenTool: "forbidden tool",
+      outOfBounds: "out of bounds (1 to 5)",
+    },
+    builtWith: {
+      title: "Built with",
+      items: [
+        "Claude",
+        "Rust",
+        "axum",
+        "kube-rs",
+        "Chaos Mesh",
+        "Prometheus",
+        "Argo CD",
+        "GitHub Actions",
+        "k3d",
+        "k6",
+      ],
+    },
+    cta: {
+      title: "Does your agent hold up against chaos?",
+      text: "Pick the Claude models and the rules, and let the arena decide.",
+      setUpMatch: "Set up a match",
+    },
+    footer: {
+      about: "Chaos Arena · a DevOps and AI learning project",
+      version: "v1",
+    },
   },
 
   // --- New match (src/screens/new-match) ---
   newMatch: {
     title: "New match",
+    heading: "Set up the matchup",
+    intro: "Pick the brain of each side, the Claude connection and the rules.",
+
+    // The two side cards.
+    sides: {
+      red: {
+        title: "Red · attack",
+        // Accessible name of the AI / Baseline control.
+        kindLabel: "Red player",
+        ai: "An AI picks the fault that will hurt the most and justifies its choice.",
+        baseline: "Baseline opponent to measure the value of Red AI.",
+      },
+      blue: {
+        title: "Blue · defence",
+        kindLabel: "Blue player",
+        ai: "The on-call agent under evaluation: it investigates through tool calls and files a diagnosis.",
+        baseline: "Baseline opponent to measure the value of Blue AI.",
+      },
+    },
+    kinds: {
+      ai: "AI",
+      baseline: "Baseline",
+    },
+    // Title above the list of a side, for each kind of player.
+    listTitles: {
+      ai: "Model",
+      baseline: "Baseline opponent",
+    },
+    // Keyed by model id (src/screens/new-match/models.ts).
+    models: {
+      "claude-opus-5-5": {
+        name: "Claude Opus 5.5",
+        badge: "Recommended for Blue",
+        description: "The most reliable for multi-step investigations",
+      },
+      "claude-sonnet-5-5": {
+        name: "Claude Sonnet 5.5",
+        badge: "Balanced",
+        description: "Fast and solid, ideal for Red",
+      },
+      "claude-haiku-5-5": {
+        name: "Claude Haiku 5.5",
+        badge: "Fastest",
+        description: "Answers in a few seconds, shorter reasoning",
+      },
+      "claude-fable-5-2": {
+        name: "Claude Fable 5.2",
+        badge: "Max · Ultra",
+        description: "The most powerful, for the trickiest faults",
+      },
+      ollama: {
+        name: "Local model (Ollama)",
+        badge: "Offline",
+        description: "Free, but less reliable tool calls",
+      },
+    },
+    // Accessible text of the 3-bar speed indicator of a model.
+    speed: {
+      1: "Speed 1 of 3",
+      2: "Speed 2 of 3",
+      3: "Speed 3 of 3",
+    },
+    // Keyed by baseline id.
+    baselines: {
+      random: {
+        name: "Random Red",
+        description: "Draws a fault at random",
+      },
+      runbook: {
+        name: "Blue runbook",
+        description: "Fixed-rule script, no AI",
+      },
+    },
+    baselineBadge: "Baseline",
+
+    // The connection card. Modes are keyed by connection mode
+    // (src/screens/new-match/matchForm.ts); `note` is the explanation shown
+    // under the options while the mode is selected.
+    connection: {
+      title: "Claude connection",
+      status: "Account connected",
+      sample: "Sample data",
+      modes: {
+        api_credits: {
+          name: "Plan API credits",
+          description:
+            "Max and Ultra include monthly API credits ($100 on Max). Console API key linked to the plan.",
+          note: "Recommended for the arena: the agents run with an API key, without eating into your Claude and Claude Code usage limits. Credits do not roll over from one month to the next.",
+        },
+        claude_code_session: {
+          name: "Claude Code session (claude -p)",
+          description:
+            "Signed in with your account: every call counts against the plan limits (5-hour session and weekly).",
+          note: "Easy to set up, but a 20-round tournament can exhaust a 5-hour session: keep it for short tests.",
+        },
+        local_ollama: {
+          name: "Local Ollama",
+          description:
+            "No account needed. Handy for developing without spending anything.",
+          note: "Useful in development. The tournament results will not be comparable to those obtained with Claude.",
+        },
+      },
+    },
   },
 
   // --- Live (src/screens/live) ---

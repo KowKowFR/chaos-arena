@@ -1,0 +1,84 @@
+/* Security block of the Home page (design/reference/01-home.dc.html): the
+   statement next to a list of referee verdicts. One column below 1280 px
+   (design/DESIGN.md §7). */
+
+.section {
+  display: flex;
+  flex-direction: column;
+  gap: 56px;
+  padding-top: 120px;
+}
+
+.statement,
+.verdicts {
+  min-width: 0;
+}
+
+.eyebrow {
+  color: var(--gr);
+}
+
+.text {
+  margin: 20px 0 0;
+  color: var(--mu);
+  font-size: 17px;
+  line-height: 1.65;
+}
+
+.verdicts {
+  margin: 0;
+  padding: 8px;
+  border: 1px solid var(--bd);
+  border-radius: var(--radius-lg);
+  background: var(--sf);
+  list-style: none;
+}
+
+.row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 14px;
+  padding: 14px 16px;
+  border-radius: var(--radius-md);
+  transition:
+    background-color 0.4s ease,
+    color 0.45s ease;
+}
+
+.row[data-active="true"] {
+  background: var(--sf2);
+}
+
+/* Verdict badges share one width, so the calls line up. */
+.badge {
+  justify-content: center;
+  min-width: 58px;
+}
+
+.call {
+  flex: 1;
+  min-width: 0;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+.reason {
+  color: var(--mu);
+  font-size: 12.5px;
+}
+
+@media (min-width: 1280px) {
+  .section {
+    flex-direction: row;
+    align-items: center;
+  }
+
+  .statement {
+    flex: 1 1 360px;
+  }
+
+  .verdicts {
+    flex: 1.3 1 480px;
+  }
+}
