@@ -5,6 +5,8 @@
 //! the observation and action tools of Blue, the faults of Red, and the
 //! cleanup of a round.
 //!
+//! [`KubeCluster`] is the real implementation, on `kube`.
+//!
 //! # Scope
 //!
 //! A client is bound to one namespace when it is built ([`ARENA_NAMESPACE`]
@@ -75,7 +77,10 @@
 //! Scaling patches `spec.replicas` on the deployment, not the `scale`
 //! subresource, so `deployments/scale` is not needed.
 
+mod convert;
 mod error;
+mod real;
+mod request;
 mod types;
 
 use std::collections::BTreeMap;
@@ -84,6 +89,7 @@ use async_trait::async_trait;
 use common::Service;
 
 pub use self::error::ClusterError;
+pub use self::real::KubeCluster;
 pub use self::types::{
     Condition, Container, ContainerSpec, ContainerState, CustomKind, CustomObject, Deployment,
     Description, EnvVar, Event, EventKind, LogQuery, MemoryLimit, ObjectRef, Pod, PodPhase,
