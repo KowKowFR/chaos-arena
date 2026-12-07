@@ -5,7 +5,9 @@
 //! the observation and action tools of Blue, the faults of Red, and the
 //! cleanup of a round.
 //!
-//! [`KubeCluster`] is the real implementation, on `kube`.
+//! - [`KubeCluster`] is the real implementation, on `kube`.
+//! - [`FakeCluster`] is an in-memory implementation for tests: it is
+//!   scripted by the test, records every call and can be told to fail.
 //!
 //! # Scope
 //!
@@ -79,6 +81,7 @@
 
 mod convert;
 mod error;
+mod fake;
 mod real;
 mod request;
 mod types;
@@ -89,6 +92,7 @@ use async_trait::async_trait;
 use common::Service;
 
 pub use self::error::ClusterError;
+pub use self::fake::{Call, FakeCluster, Operation};
 pub use self::real::KubeCluster;
 pub use self::types::{
     Condition, Container, ContainerSpec, ContainerState, CustomKind, CustomObject, Deployment,
