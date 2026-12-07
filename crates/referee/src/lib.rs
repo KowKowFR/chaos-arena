@@ -15,6 +15,7 @@
 use axum::Router;
 use tower_http::trace::TraceLayer;
 
+pub mod cluster;
 pub mod config;
 pub mod error;
 pub mod round;
