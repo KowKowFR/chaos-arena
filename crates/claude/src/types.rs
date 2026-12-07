@@ -30,6 +30,11 @@ pub struct MessagesRequest {
     /// Custom strings that stop the generation when the model produces them.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub stop_sequences: Vec<String>,
+    /// How the model thinks and what of its thinking is returned. Left out
+    /// of the request when `None`: the model then follows its defaults, which
+    /// on current models means that thinking blocks come back empty.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub thinking: Option<ThinkingConfig>,
     /// Tools the model may call. Keep the same tools, in the same order, on
     /// every request of a conversation.
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -49,6 +54,7 @@ impl MessagesRequest {
             system: None,
             messages,
             stop_sequences: Vec::new(),
+            thinking: None,
             tools: Vec::new(),
             tool_choice: None,
         }
@@ -72,6 +78,13 @@ impl MessagesRequest {
         self
     }
 
+    /// Sets the thinking configuration.
+    #[must_use]
+    pub fn thinking(mut self, thinking: ThinkingConfig) -> Self {
+        self.thinking = Some(thinking);
+        self
+    }
+
     /// Sets the tools the model may call.
     #[must_use]
     pub fn tools<I>(mut self, tools: I) -> Self
@@ -88,6 +101,94 @@ impl MessagesRequest {
         self.tool_choice = Some(tool_choice);
         self
     }
+
+    /// Values of the `anthropic-beta` header that the request needs.
+    pub(crate) fn beta_features(&self) -> Vec<&'static str> {
+        let mut features = Vec::new();
+        let display = self.thinking.and_then(|thinking| thinking.display);
+        if display == Some(ThinkingDisplay::Updates) {
+            features.push(THINKING_DISPLAY_UPDATES_BETA);
+        }
+        features
+    }
+}
+
+/// Beta that [`ThinkingDisplay::Updates`] needs; the client sends it in the
+/// `anthropic-beta` header of the requests that use that display.
+pub const THINKING_DISPLAY_UPDATES_BETA: &str = "thinking-display-updates-2026-08-18";
+
+/// The `thinking` field of a request: adaptive thinking, where the model
+/// decides when and how much to think, with what is returned of it.
+///
+/// ```
+/// use claude::{ThinkingConfig, ThinkingDisplay};
+///
+/// let thinking = ThinkingConfig::adaptive().display(ThinkingDisplay::Summarized);
+/// assert_eq!(
+///     serde_json::to_string(&thinking).unwrap(),
+///     r#"{"type":"adaptive","display":"summarized"}"#
+/// );
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[non_exhaustive]
+pub struct ThinkingConfig {
+    #[serde(rename = "type")]
+    mode: &'static str,
+    /// What the `thinking` blocks of the response hold. Left out of the
+    /// request when `None`: the default of current models is
+    /// [`ThinkingDisplay::Omitted`].
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub display: Option<ThinkingDisplay>,
+}
+
+impl ThinkingConfig {
+    /// Adaptive thinking, with the model's default display.
+    pub fn adaptive() -> Self {
+        Self {
+            mode: "adaptive",
+            display: None,
+        }
+    }
+
+    /// Sets what the `thinking` blocks of the response hold.
+    #[must_use]
+    pub fn display(mut self, display: ThinkingDisplay) -> Self {
+        self.display = Some(display);
+        self
+    }
+}
+
+/// What the `thinking` blocks of a response hold (`thinking.display`).
+///
+/// The setting changes what is returned, not what the model does or what is
+/// billed: thinking is produced and counted in `output_tokens` the same way
+/// under every value, the `signature` of a block is the same too, and the
+/// raw reasoning is never returned. Whatever the display, send `thinking`
+/// blocks back unchanged in the assistant turn.
+///
+/// It decides what a spectator can read while a model works. On current
+/// models, what the model writes between two tool calls (what it found, what
+/// it does next) is no longer a `text` block when it is longer than a
+/// sentence or two: it is a progress update, returned as a `thinking` block,
+/// and empty unless the request asks to display it. With streaming, the text
+/// of the displayed blocks arrives as
+/// [`StreamUpdate::Thinking`](crate::StreamUpdate::Thinking).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum ThinkingDisplay {
+    /// Every `thinking` block comes back with an empty text: a client that
+    /// shows thinking has nothing to show. The default of current models.
+    Omitted,
+    /// `thinking` blocks hold a readable summary: the summary of the model's
+    /// reasoning, and its progress updates, which cannot be told apart from
+    /// the reasoning.
+    Summarized,
+    /// Reasoning stays empty and progress updates come back as text, so any
+    /// `thinking` block with text is a progress update. A beta: the client
+    /// adds [`THINKING_DISPLAY_UPDATES_BETA`] to the request. Only some
+    /// models write progress updates; the API reference lists them.
+    Updates,
 }
 
 /// System prompt: a plain string, or text blocks.
@@ -539,6 +640,70 @@ mod tests {
                 r#""tools":[{"name":"pods","description":"Lists the pods.","input_schema":{"type":"object"}}],"#,
                 r#""tool_choice":{"type":"none"}}"#
             )
+        );
+    }
+
+    #[test]
+    fn thinking_is_sent_before_the_tools_and_only_when_set() {
+        let request = MessagesRequest::new("claude-opus-5-5", 16, vec![Message::user("Hi")])
+            .thinking(ThinkingConfig::adaptive().display(ThinkingDisplay::Updates))
+            .tools([ToolDefinition::new(
+                "pods",
+                "Lists the pods.",
+                json!({"type": "object"}),
+            )]);
+
+        assert_eq!(
+            serde_json::to_string(&request).unwrap(),
+            concat!(
+                r#"{"model":"claude-opus-5-5","max_tokens":16,"#,
+                r#""messages":[{"role":"user","content":[{"type":"text","text":"Hi"}]}],"#,
+                r#""thinking":{"type":"adaptive","display":"updates"},"#,
+                r#""tools":[{"name":"pods","description":"Lists the pods.","input_schema":{"type":"object"}}]}"#
+            )
+        );
+    }
+
+    #[test]
+    fn thinking_config_serializes_its_display_when_there_is_one() {
+        assert_eq!(
+            serde_json::to_value(ThinkingConfig::adaptive()).unwrap(),
+            json!({"type": "adaptive"})
+        );
+        for (display, spelling) in [
+            (ThinkingDisplay::Omitted, "omitted"),
+            (ThinkingDisplay::Summarized, "summarized"),
+            (ThinkingDisplay::Updates, "updates"),
+        ] {
+            let thinking = ThinkingConfig::adaptive().display(display);
+            assert_eq!(thinking.display, Some(display));
+            assert_eq!(
+                serde_json::to_value(thinking).unwrap(),
+                json!({"type": "adaptive", "display": spelling})
+            );
+        }
+    }
+
+    #[test]
+    fn only_the_updates_display_needs_a_beta() {
+        let request = |thinking: Option<ThinkingConfig>| {
+            let mut request =
+                MessagesRequest::new("claude-opus-5-5", 16, vec![Message::user("Hi")]);
+            request.thinking = thinking;
+            request.beta_features()
+        };
+
+        assert!(request(None).is_empty());
+        assert!(request(Some(ThinkingConfig::adaptive())).is_empty());
+        assert!(request(Some(
+            ThinkingConfig::adaptive().display(ThinkingDisplay::Summarized)
+        ))
+        .is_empty());
+        assert_eq!(
+            request(Some(
+                ThinkingConfig::adaptive().display(ThinkingDisplay::Updates)
+            )),
+            ["thinking-display-updates-2026-08-18"]
         );
     }
 

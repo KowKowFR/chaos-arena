@@ -93,5 +93,5 @@ pub use retry::{RetryPolicy, Sleeper, TokioSleeper};
 pub use tools::{ToolChoice, ToolDefinition, ToolResultBlock, ToolResultContent, ToolUseBlock};
 pub use types::{
     ContentBlock, Message, MessagesRequest, MessagesResponse, Role, StopDetails, StopReason,
-    SystemPrompt, TextBlock, Usage,
+    SystemPrompt, TextBlock, ThinkingConfig, ThinkingDisplay, Usage, THINKING_DISPLAY_UPDATES_BETA,
 };

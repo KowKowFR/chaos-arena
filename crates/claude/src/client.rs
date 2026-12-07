@@ -27,6 +27,7 @@ pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(600);
 const MESSAGES_PATH: &str = "/v1/messages";
 const API_KEY_HEADER: &str = "x-api-key";
 const API_VERSION_HEADER: &str = "anthropic-version";
+const BETA_HEADER: &str = "anthropic-beta";
 const RETRY_AFTER_HEADER: &str = "retry-after";
 const SHOULD_RETRY_HEADER: &str = "x-should-retry";
 const REQUEST_ID_HEADER: &str = "request-id";
@@ -183,11 +184,12 @@ impl Client {
         request: &MessagesRequest,
     ) -> Result<MessagesResponse, Error> {
         let body = serde_json::to_vec(request).map_err(Error::Encode)?;
+        let betas = request.beta_features();
         let max_attempts = self.retry.max_attempts.max(1);
         let mut attempt = 1;
 
         loop {
-            let failure = match self.attempt(body.clone()).await {
+            let failure = match self.attempt(body.clone(), &betas).await {
                 Ok(message) => return Ok(message),
                 Err(failure) => failure,
             };
@@ -215,14 +217,16 @@ impl Client {
     }
 
     /// One HTTP attempt.
-    async fn attempt(&self, body: Vec<u8>) -> Result<MessagesResponse, Box<Failure>> {
-        let response = self
-            .http
-            .post(self.endpoint.clone())
-            .body(body)
-            .send()
-            .await
-            .map_err(Failure::transport)?;
+    async fn attempt(
+        &self,
+        body: Vec<u8>,
+        betas: &[&'static str],
+    ) -> Result<MessagesResponse, Box<Failure>> {
+        let mut request = self.http.post(self.endpoint.clone()).body(body);
+        if !betas.is_empty() {
+            request = request.header(BETA_HEADER, betas.join(","));
+        }
+        let response = request.send().await.map_err(Failure::transport)?;
 
         let status = response.status().as_u16();
         let headers = response.headers();
