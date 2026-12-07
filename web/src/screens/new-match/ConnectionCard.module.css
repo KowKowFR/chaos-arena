@@ -1,0 +1,48 @@
+.card {
+  padding: 22px 24px;
+}
+
+.header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.title {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+}
+
+/* The dot carries the green; the label stays in the secondary text color,
+   which keeps the 4.5:1 contrast in both themes. */
+.status {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 7px;
+  margin: 0;
+  color: var(--mu);
+  font-size: 12.5px;
+}
+
+.statusDot {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--gr);
+}
+
+.options {
+  margin-top: 14px;
+}
+
+.note {
+  margin: 14px 0 0;
+  color: var(--mu);
+  font-size: 13px;
+  line-height: 1.55;
+}
