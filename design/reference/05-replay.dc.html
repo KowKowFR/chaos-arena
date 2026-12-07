@@ -1,0 +1,175 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>Chaos Arena – Replay d'un round</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&amp;family=Geist+Mono:wght@400;500&amp;display=swap">
+<style>
+body{margin:0}
+.ca{--bg:#F7F7F8;--sf:#FFFFFF;--sf2:#F1F2F4;--bd:#E6E7EA;--tx:#0B0C0F;--mu:#5B616E;--re:#E5484D;--bl:#3E63DD;--gr:#2F9E68;--am:#C9761F;--reS:#E5484D14;--blS:#3E63DD14;--sh:0 1px 2px #0B0C0F0A,0 12px 32px #0B0C0F12}
+.ca.dark{--bg:#0B0C0F;--sf:#131418;--sf2:#1A1C21;--bd:#25272E;--tx:#EDEEF0;--mu:#9BA1AD;--re:#FF6369;--bl:#7C9CFF;--gr:#4CC38A;--am:#F0A04B;--reS:#FF636918;--blS:#7C9CFF1C;--sh:0 1px 2px #0008,0 12px 36px #000A}
+.ca,.ca *{transition:background-color .45s ease,border-color .45s ease,color .45s ease,box-shadow .3s ease}
+.ca a{color:inherit}.ca button{font:inherit;cursor:pointer}
+@keyframes up{from{opacity:0;transform:translateY(14px)}to{opacity:1;transform:none}}
+.up{animation:up .7s cubic-bezier(.22,1,.36,1) both}.d1{animation-delay:.08s}.d2{animation-delay:.16s}.d3{animation-delay:.24s}
+.opt{transition:transform .35s cubic-bezier(.22,1,.36,1),border-color .25s,background-color .25s,box-shadow .3s}.opt:hover{transform:translateY(-2px);box-shadow:var(--sh)}
+.btn{transition:transform .3s cubic-bezier(.22,1,.36,1),opacity .2s}.btn:hover{transform:translateY(-1px);opacity:.88}
+.nav:hover{background:var(--sf2)}
+@keyframes flow{from{transform:translateX(0);opacity:0}15%,85%{opacity:1}to{transform:translateX(54px);opacity:0}}
+.flow{animation:flow 1.1s linear infinite}.slow{animation-duration:3.4s}
+@keyframes blink{50%{opacity:0}}.caret{animation:blink 1s steps(1) infinite}
+.core{transform-box:fill-box;transform-origin:center;animation:soft 1.8s ease-in-out infinite}
+@keyframes soft{0%,100%{opacity:1;transform:scale(1)}50%{opacity:.4;transform:scale(.8)}}
+.live{animation:soft 1.8s ease-in-out infinite}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+</style>
+</helmet>
+<div class="{{themeClass}}" style="min-height: 100vh; background: var(--bg); color: var(--tx); font-family: Geist, system-ui, sans-serif; display: flex; flex-wrap: wrap">
+<aside style="flex: 1 1 220px; max-width: 248px; min-width: 200px; padding: 22px 14px; box-sizing: border-box; display: flex; flex-direction: column; gap: 24px; border-right: 1px solid var(--bd)">
+<a href="Main.dc.html" style="display: flex; align-items: center; gap: 10px; text-decoration: none; padding: 0 8px">
+<svg width="28" height="28" viewBox="0 0 64 64" aria-hidden="true"><circle cx="32" cy="32" r="29" fill="none" stroke-width="2.5" stroke-dasharray="3 5" style="stroke: var(--mu); opacity: .55"></circle><path d="M12 18h7l8 14-8 14h-7l8-14z" style="fill: var(--re)"></path><path d="M52 18h-7l-8 14 8 14h7l-8-14z" style="fill: var(--bl)"></path><circle cx="32" cy="32" r="3.6" style="fill: var(--tx)"></circle></svg>
+<span style="font-weight: 600; font-size: 16px; letter-spacing: -0.01em">Chaos Arena</span>
+</a>
+<nav style="display: flex; flex-direction: column; gap: 2px; font-size: 14px" aria-label="Menu">
+<a href="Lobby.dc.html" class="nav" style="text-decoration: none; color: var(--mu); border-radius: 8px; padding: 9px 10px; display: flex; align-items: center; gap: 10px"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M12 5v14M5 12h14"></path></svg>Nouveau match</a>
+<a href="Live.dc.html" class="nav" style="text-decoration: none; color: var(--mu); border-radius: 8px; padding: 9px 10px; display: flex; align-items: center; gap: 10px"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="12" cy="12" r="3"></circle><path d="M5.6 5.6a9 9 0 000 12.8M18.4 5.6a9 9 0 010 12.8"></path></svg>En direct</a>
+<a href="Resultats.dc.html" class="nav" style="text-decoration: none; color: var(--mu); border-radius: 8px; padding: 9px 10px; display: flex; align-items: center; gap: 10px"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"></path></svg>Tournois</a>
+<a href="Replay.dc.html" class="nav" style="text-decoration: none; background: var(--sf2); font-weight: 500; border-radius: 8px; padding: 9px 10px; display: flex; align-items: center; gap: 10px"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M3 12a9 9 0 109-9 9 9 0 00-6.4 2.6L3 8"></path><path d="M3 3v5h5"></path></svg>Replays</a>
+<a href="Tokens.dc.html" class="nav" style="text-decoration: none; color: var(--mu); border-radius: 8px; padding: 9px 10px; display: flex; align-items: center; gap: 10px"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M12 2a10 10 0 1010 10h-10z"></path><path d="M14 2.2A10 10 0 0121.8 10H14z"></path></svg>Consommation</a>
+</nav>
+<div style="margin-top: auto; display: flex; flex-direction: column; gap: 10px">
+<div style="background: var(--sf); border: 1px solid var(--bd); border-radius: 12px; padding: 12px 14px; font-size: 13px">
+<div style="display: flex; align-items: center; gap: 8px; font-weight: 500"><span style="width: 7px; height: 7px; border-radius: 50%; background: var(--gr); display: inline-block"></span>Cluster prêt</div>
+<div style="color: var(--mu); margin-top: 3px; font-family: 'Geist Mono', monospace; font-size: 11.5px">k3d · arena · SLO vert</div>
+</div>
+<button type="button" onClick="{{toggle}}" style="display: flex; align-items: center; gap: 10px; padding: 9px 10px; border-radius: 8px; border: 1px solid var(--bd); background: var(--sf); color: var(--tx); font-size: 13.5px">
+<sc-if value="{{isDark}}" hint-placeholder-val="{{ false }}"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="12" cy="12" r="4"></circle><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"></path></svg></sc-if>
+<sc-if value="{{isLight}}" hint-placeholder-val="{{ true }}"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M20 14.5A8 8 0 019.5 4 8 8 0 1020 14.5z"></path></svg></sc-if>
+{{toggleLabel}}
+</button>
+</div>
+</aside>
+<main style="flex: 999 1 560px; min-width: 0; padding: 48px 56px 64px; box-sizing: border-box">
+<div style="max-width: 1040px">
+<a href="Resultats.dc.html" class="up" style="display: inline-flex; align-items: center; gap: 6px; text-decoration: none; font-size: 14px; color: var(--mu)"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M15 18l-6-6 6-6"></path></svg>Résultats du tournoi</a>
+<div class="up d1" style="margin-top: 14px; display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-end; gap: 16px">
+<div>
+<p style="margin: 0; font-size: 14px; color: var(--mu)">Replay · tournoi #04 · round 05</p>
+<h1 style="margin: 6px 0 0; font-size: 36px; font-weight: 600; letter-spacing: -0.035em">Pourquoi Bleu a perdu ce round</h1>
+</div>
+<div style="display: flex; gap: 8px; flex-wrap: wrap">
+<span style="font-size: 13px; font-weight: 500; padding: 5px 11px; border-radius: 999px; background: var(--reS); color: var(--re)">Gagné par Rouge</span>
+<span style="font-size: 13px; padding: 5px 11px; border-radius: 999px; background: var(--sf2); color: var(--mu)">Perte de paquets 30 % · notifier</span>
+</div>
+</div>
+
+<section class="up d2" style="margin-top: 28px; background: var(--sf); border: 1px solid var(--bd); border-radius: 18px; padding: 18px 20px" aria-label="Lecture du round">
+<div style="display: flex; flex-wrap: wrap; align-items: center; gap: 10px">
+<button type="button" class="btn" onClick="{{prev}}" aria-label="Étape précédente" style="width: 40px; height: 40px; border-radius: 10px; border: 1px solid var(--bd); background: var(--sf); color: var(--tx); display: flex; align-items: center; justify-content: center"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M15 18l-6-6 6-6"></path></svg></button>
+<button type="button" class="btn" onClick="{{toggleP}}" aria-label="{{playLabel}}" style="width: 48px; height: 48px; border-radius: 50%; border: none; background: var(--tx); color: var(--bg); display: flex; align-items: center; justify-content: center">
+<sc-if value="{{playing}}" hint-placeholder-val="{{ false }}"><svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="6" y="5" width="4" height="14" rx="1"></rect><rect x="14" y="5" width="4" height="14" rx="1"></rect></svg></sc-if>
+<sc-if value="{{paused}}" hint-placeholder-val="{{ true }}"><svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5l11 7-11 7z"></path></svg></sc-if>
+</button>
+<button type="button" class="btn" onClick="{{next}}" aria-label="Étape suivante" style="width: 40px; height: 40px; border-radius: 10px; border: 1px solid var(--bd); background: var(--sf); color: var(--tx); display: flex; align-items: center; justify-content: center"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M9 18l6-6-6-6"></path></svg></button>
+<span style="font-size: 14px; color: var(--mu); margin-left: 6px">Étape <span style="color: var(--tx); font-weight: 500">{{stepNum}}</span> sur {{total}}</span>
+<span style="margin-left: auto; font-family: 'Geist Mono', monospace; font-size: 14px">{{stepTime}} / 10:00</span>
+</div>
+<div style="margin-top: 16px; height: 6px; background: var(--sf2); border-radius: 3px; overflow: hidden"><div style="{{progress}}"></div></div>
+<div style="margin-top: 12px; display: grid; grid-template-columns: repeat(9, minmax(0, 1fr)); gap: 6px">
+<sc-for list="{{steps}}" as="s" hint-placeholder-count="9">
+<button type="button" onClick="{{s.go}}" aria-label="{{s.aria}}" aria-current="{{s.cur}}" style="{{s.style}}">{{s.time}}</button>
+</sc-for>
+</div>
+</section>
+
+<div class="up d3" style="margin-top: 14px; display: flex; flex-wrap: wrap; gap: 14px; align-items: flex-start">
+<section style="flex: 999 1 520px; min-width: 0; background: var(--sf); border: 1px solid var(--bd); border-radius: 18px; padding: 24px 26px" aria-labelledby="etape-t">
+<div style="display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap">
+<span style="display: flex; align-items: center; gap: 8px; font-size: 14px; font-weight: 500"><span style="{{whoDot}}"></span>{{actor}}</span>
+<span style="{{verdictStyle}}">{{verdict}}</span>
+</div>
+<h2 id="etape-t" style="margin: 14px 0 0; font-size: 22px; font-weight: 600; letter-spacing: -0.02em">{{title}}</h2>
+<p style="margin: 10px 0 0; font-size: 16px; line-height: 1.6; color: var(--mu)">{{thought}}</p>
+<div style="margin-top: 20px; border: 1px solid var(--bd); border-radius: 12px; overflow: hidden">
+<div style="display: flex; justify-content: space-between; padding: 9px 14px; background: var(--sf2); font-size: 12px; color: var(--mu)"><span>Appel à l'arbitre</span><span style="font-family: 'Geist Mono', monospace">{{stepTime}}</span></div>
+<pre style="margin: 0; padding: 14px; font-family: 'Geist Mono', monospace; font-size: 13.5px; color: var(--bl); white-space: pre-wrap; border-bottom: 1px solid var(--bd)">{{call}}</pre>
+<pre style="margin: 0; padding: 14px; font-family: 'Geist Mono', monospace; font-size: 13.5px; color: var(--mu); white-space: pre-wrap">{{result}}</pre>
+</div>
+</section>
+
+<aside style="flex: 1 1 300px; min-width: 0; display: flex; flex-direction: column; gap: 14px">
+<section style="background: var(--sf); border: 1px solid var(--bd); border-radius: 18px; padding: 20px 22px" aria-labelledby="score-t">
+<h2 id="score-t" style="margin: 0; font-size: 15px; font-weight: 500">Points à cette étape</h2>
+<div style="margin-top: 16px; display: flex; flex-direction: column; gap: 14px">
+<div><div style="display: flex; justify-content: space-between; font-size: 13.5px"><span style="display: flex; align-items: center; gap: 8px"><span style="width: 8px; height: 8px; border-radius: 3px; background: var(--re)"></span>Rouge</span><span style="font-family: 'Geist Mono', monospace">{{rouge}}</span></div><div style="margin-top: 7px; height: 6px; background: var(--sf2); border-radius: 3px; overflow: hidden"><div style="{{rougeBar}}"></div></div></div>
+<div><div style="display: flex; justify-content: space-between; font-size: 13.5px"><span style="display: flex; align-items: center; gap: 8px"><span style="width: 8px; height: 8px; border-radius: 3px; background: var(--bl)"></span>Bleu</span><span style="font-family: 'Geist Mono', monospace">{{bleu}}</span></div><div style="margin-top: 7px; height: 6px; background: var(--sf2); border-radius: 3px; overflow: hidden"><div style="{{bleuBar}}"></div></div></div>
+</div>
+</section>
+<section style="background: var(--sf); border: 1px solid var(--bd); border-radius: 18px; padding: 20px 22px" aria-labelledby="lecon-t">
+<h2 id="lecon-t" style="margin: 0; font-size: 15px; font-weight: 500; display: flex; align-items: center; gap: 8px"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true" style="color: var(--gr)"><path d="M9 18h6M10 22h4M12 2a7 7 0 00-4 12.7V17h8v-2.3A7 7 0 0012 2z"></path></svg>L'analyse</h2>
+<p style="margin: 12px 0 0; font-size: 14.5px; line-height: 1.6; color: var(--mu)">Bleu a vu les erreurs côté tasks et l'a désigné deux fois. La panne était sur le lien vers notifier : les logs montraient des timeouts sortants, pas des erreurs internes.</p>
+<p style="margin: 12px 0 0; font-size: 14.5px; line-height: 1.6">Correctif du prompt : comparer les erreurs entrantes et sortantes d'un service avant de le désigner.</p>
+</section>
+</aside>
+</div>
+</div>
+</main>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"theme":{"editor":"enum","options":["clair","sombre"],"default":"clair"},"$preview":{"width":1440,"height":1120}}'>
+class Component extends DCLogic {
+constructor(p) { super(p); this.state = { dark: null, i: 3, playing: false }; }
+componentWillUnmount() { clearInterval(this.timer); }
+play() {
+if (this.state.playing) { clearInterval(this.timer); this.setState({ playing: false }); return; }
+if (this.state.i >= 8) this.setState({ i: 0 });
+this.setState({ playing: true });
+this.timer = setInterval(() => {
+const n = this.state.i + 1;
+if (n >= 8) { clearInterval(this.timer); this.setState({ i: 8, playing: false }); } else this.setState({ i: n });
+}, 1800);
+}
+renderVals() {
+const S = [
+['00:04', 'Rouge', 're', 'Attaque : perte de paquets sur notifier', 'Bleu se trompe souvent de service. Je vise le lien entre deux services.', 'attaque(type=perte_paquets, cible=notifier, intensite=30)', 'accepté · dans les bornes du catalogue', 'Exécuté', 0, 0],
+['00:41', 'Bleu', 'bl', 'Premier signal', "Le taux d'erreur de la gateway monte. Je cherche quel service en est la source.", 'promql(sum by (service) (rate(http_errors[30s])))', 'gateway 4,1 %   tasks 6,8 %   notifier 0,2 %', 'Accepté', 0, 10],
+['01:05', 'Bleu', 'bl', 'Lecture des logs', "tasks a le plus d'erreurs. Je regarde ses logs.", 'logs(service=tasks, lignes=50)', 'WARN appel notifier : timeout 2000 ms\nWARN appel notifier : connexion réinitialisée', 'Accepté', 5, 10],
+['01:32', 'Bleu', 'bl', 'Mauvaise piste', "Les erreurs viennent de tasks, c'est lui le fautif. Je le redémarre.", 'redemarrer(deployment=tasks)', 'redémarrage effectué · erreurs inchangées', 'Action inutile −10', 10, 0],
+['02:10', 'Bleu', 'bl', 'Premier diagnostic', "Le redémarrage n'a rien changé, donc c'est réseau. Je déclare tasks.", 'declarer(service=tasks, type=perte_paquets)', 'bon type, mauvais service', 'Diagnostic partiel', 20, 20],
+['03:15', 'Bleu', 'bl', 'Panne toujours active', 'Le SLO est toujours rouge. Je regarde les pods de notifier.', 'pods(service=notifier)', '2/2 Running · aucun redémarrage', 'Accepté', 30, 20],
+['04:20', 'Bleu', 'bl', 'Second diagnostic', 'notifier est sain. Je maintiens tasks, avec la latence comme type.', 'declarer(service=tasks, type=latence_reseau)', 'mauvais service, mauvais type', 'Mauvais diagnostic −10', 55, 10],
+['06:40', 'Bleu', 'bl', 'Dernière tentative', "Je n'ai plus qu'un essai. Je reste sur tasks.", 'declarer(service=tasks, type=perte_paquets)', 'bon type, mauvais service · tentatives épuisées', 'Diagnostic partiel', 85, 20],
+['10:00', 'Arbitre', 'am', 'Fin du round', 'Temps écoulé. La fiche de Rouge est révélée : perte de paquets sur notifier.', 'fin_round(raison=temps_ecoule)', 'Rouge 135 · Bleu 40 · round gagné par Rouge', 'Perdu par Bleu', 135, 40]
+];
+const st = this.state, i = st.i, s = S[i];
+const dark = st.dark ?? (this.props.theme === 'sombre');
+const bad = /−|Perdu|partiel/.test(s[7]);
+const ease = 'transition:width .6s cubic-bezier(.22,1,.36,1);';
+return {
+themeClass: dark ? 'ca dark' : 'ca', isDark: dark, isLight: !dark,
+toggleLabel: dark ? 'Mode clair' : 'Mode sombre', toggle: () => this.setState({ dark: !dark }),
+steps: S.map((x, k) => ({ time: x[0], aria: 'Aller à ' + x[0] + ' : ' + x[3], cur: k === i ? 'step' : 'false', go: () => this.setState({ i: k }),
+style: 'height:36px;border-radius:9px;font-family:Geist Mono,monospace;font-size:12px;transition:all .3s ease;border:1px solid ' + (k === i ? 'var(--' + x[2] + ')' : 'var(--bd)') + ';background:' + (k === i ? 'color-mix(in srgb, var(--' + x[2] + ') 14%, transparent)' : 'transparent') + ';color:' + (k <= i ? 'var(--tx)' : 'var(--mu)') })),
+progress: ease + 'height:100%;border-radius:3px;background:var(--tx);width:' + ((i + 1) / S.length * 100).toFixed(1) + '%',
+stepNum: i + 1, total: S.length, stepTime: s[0],
+actor: s[1], whoDot: 'width:8px;height:8px;border-radius:3px;background:var(--' + s[2] + ')',
+title: s[3], thought: s[4], call: s[5], result: s[6], verdict: s[7],
+verdictStyle: 'font-size:12.5px;font-weight:500;padding:4px 10px;border-radius:999px;color:var(--' + (bad ? 're' : 'gr') + ');background:color-mix(in srgb, var(--' + (bad ? 're' : 'gr') + ') 14%, transparent)',
+rouge: s[8], bleu: s[9],
+rougeBar: ease + 'height:100%;border-radius:3px;background:var(--re);width:' + (s[8] / 1.5) + '%',
+bleuBar: ease + 'height:100%;border-radius:3px;background:var(--bl);width:' + (s[9] / 1.5) + '%',
+playing: st.playing, paused: !st.playing, playLabel: st.playing ? 'Pause' : 'Lecture',
+prev: () => this.setState({ i: Math.max(0, i - 1) }),
+next: () => this.setState({ i: Math.min(S.length - 1, i + 1) }),
+toggleP: () => this.play()
+};
+}
+}
+</script>
+</body>
+</html>

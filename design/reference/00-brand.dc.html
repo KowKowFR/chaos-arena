@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>Chaos Arena – Identité</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&amp;family=Geist+Mono:wght@400;500&amp;display=swap">
+<style>
+body{margin:0}
+@keyframes l1{0%,100%{transform:translateX(0)}45%,55%{transform:translateX(3px)}}
+@keyframes r1{0%,100%{transform:translateX(0)}45%,55%{transform:translateX(-3px)}}
+@keyframes spin{to{transform:rotate(360deg)}}
+@keyframes core{0%,100%{transform:scale(1)}50%{transform:scale(1.35)}}
+@keyframes halo{0%{transform:scale(.6);opacity:.55}100%{transform:scale(2.6);opacity:0}}
+@keyframes up{from{opacity:0;transform:translateY(14px)}to{opacity:1;transform:none}}
+.l1{animation:l1 2.4s cubic-bezier(.65,0,.35,1) infinite}.r1{animation:r1 2.4s cubic-bezier(.65,0,.35,1) infinite}
+.spin{transform-origin:32px 32px;animation:spin 24s linear infinite}
+.core{transform-box:fill-box;transform-origin:center;animation:core 2.4s cubic-bezier(.65,0,.35,1) infinite}
+.halo{transform-box:fill-box;transform-origin:center;animation:halo 2.4s cubic-bezier(.22,1,.36,1) infinite}
+.up{animation:up .8s cubic-bezier(.22,1,.36,1) both}.d1{animation-delay:.12s}.d2{animation-delay:.24s}
+@media (prefers-reduced-motion:reduce){*{animation:none!important}}
+</style>
+</helmet>
+<div style="width: 1440px; height: 1040px; box-sizing: border-box; background: #F7F7F8; color: #0B0C0F; font-family: Geist, system-ui, sans-serif; padding: 56px 64px; display: flex; flex-direction: column; gap: 24px">
+
+<div style="display: flex; justify-content: space-between; align-items: flex-end">
+<div>
+<p style="margin: 0; font-size: 14px; color: #3E63DD; font-weight: 500">Identité visuelle</p>
+<h1 style="margin: 8px 0 0; font-size: 40px; letter-spacing: -0.035em; font-weight: 600">Deux forces face à face, un service au centre.</h1>
+</div>
+<a href="Main.dc.html" style="font-size: 14px; color: #5B616E">Retour à l'accueil</a>
+</div>
+
+<div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px">
+<div class="up" style="background: #FFFFFF; border: 1px solid #E6E7EA; border-radius: 22px; padding: 36px; display: flex; flex-direction: column; justify-content: space-between; height: 360px; box-sizing: border-box">
+<div style="display: flex; justify-content: space-between; font-family: 'Geist Mono', monospace; font-size: 12px; color: #5B616E"><span>Mode clair</span><span>animé</span></div>
+<div style="display: flex; align-items: center; gap: 24px">
+<svg width="132" height="132" viewBox="0 0 64 64" role="img" aria-label="Logo Chaos Arena, mode clair"><circle class="spin" cx="32" cy="32" r="29" fill="none" stroke="#B8BCC4" stroke-width="2.2" stroke-dasharray="3 5"></circle><circle cx="32" cy="32" r="22" fill="none" stroke="#B8BCC4" stroke-width="0.8" opacity=".5"></circle><path class="l1" d="M12 18h7l8 14-8 14h-7l8-14z" fill="#E5484D"></path><path class="r1" d="M52 18h-7l-8 14 8 14h7l-8-14z" fill="#3E63DD"></path><circle class="halo" cx="32" cy="32" r="3.6" fill="#0B0C0F"></circle><circle class="core" cx="32" cy="32" r="3.6" fill="#0B0C0F"></circle></svg>
+<div><div style="font-size: 52px; font-weight: 600; letter-spacing: -0.045em; line-height: 1">Chaos Arena</div><div style="font-family: 'Geist Mono', monospace; font-size: 12px; letter-spacing: 0.22em; margin-top: 10px; opacity: .6">ATTAQUE · SERVICE · DÉFENSE</div></div>
+</div>
+<div style="display: flex; flex-wrap: wrap; gap: 10px; align-items: center">
+<span style="background: #0B0C0F; color: #F7F7F8; font-size: 14px; font-weight: 500; padding: 10px 16px; border-radius: 10px">Lancer un match</span>
+<span style="border: 1px solid #E6E7EA; font-size: 14px; font-weight: 500; padding: 9px 16px; border-radius: 10px">Voir le replay</span>
+<span style="background: #E5484D14; color: #CD2B31; font-size: 13px; font-weight: 500; padding: 5px 10px; border-radius: 999px">Rouge 412</span>
+<span style="background: #3E63DD14; color: #3E63DD; font-size: 13px; font-weight: 500; padding: 5px 10px; border-radius: 999px">Bleu 538</span>
+</div>
+</div>
+
+<div class="up d1" style="background: #0B0C0F; color: #EDEEF0; border: 1px solid #25272E; border-radius: 22px; padding: 36px; display: flex; flex-direction: column; justify-content: space-between; height: 360px; box-sizing: border-box">
+<div style="display: flex; justify-content: space-between; font-family: 'Geist Mono', monospace; font-size: 12px; color: #9BA1AD"><span>Mode sombre</span><span>animé</span></div>
+<div style="display: flex; align-items: center; gap: 24px">
+<svg width="132" height="132" viewBox="0 0 64 64" role="img" aria-label="Logo Chaos Arena, mode sombre"><circle class="spin" cx="32" cy="32" r="29" fill="none" stroke="#4A4E58" stroke-width="2.2" stroke-dasharray="3 5"></circle><circle cx="32" cy="32" r="22" fill="none" stroke="#4A4E58" stroke-width="0.8" opacity=".5"></circle><path class="l1" d="M12 18h7l8 14-8 14h-7l8-14z" fill="#FF6369"></path><path class="r1" d="M52 18h-7l-8 14 8 14h7l-8-14z" fill="#7C9CFF"></path><circle class="halo" cx="32" cy="32" r="3.6" fill="#EDEEF0"></circle><circle class="core" cx="32" cy="32" r="3.6" fill="#EDEEF0"></circle></svg>
+<div><div style="font-size: 52px; font-weight: 600; letter-spacing: -0.045em; line-height: 1">Chaos Arena</div><div style="font-family: 'Geist Mono', monospace; font-size: 12px; letter-spacing: 0.22em; margin-top: 10px; opacity: .6">ATTAQUE · SERVICE · DÉFENSE</div></div>
+</div>
+<div style="display: flex; flex-wrap: wrap; gap: 10px; align-items: center">
+<span style="background: #EDEEF0; color: #0B0C0F; font-size: 14px; font-weight: 500; padding: 10px 16px; border-radius: 10px">Lancer un match</span>
+<span style="border: 1px solid #25272E; font-size: 14px; font-weight: 500; padding: 9px 16px; border-radius: 10px">Voir le replay</span>
+<span style="background: #FF636918; color: #FF6369; font-size: 13px; font-weight: 500; padding: 5px 10px; border-radius: 999px">Rouge 412</span>
+<span style="background: #7C9CFF1C; color: #7C9CFF; font-size: 13px; font-weight: 500; padding: 5px 10px; border-radius: 999px">Bleu 538</span>
+</div>
+</div>
+</div>
+
+<div class="up d2" style="display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: 20px">
+<div style="grid-column: span 8; background: #FFFFFF; border: 1px solid #E6E7EA; border-radius: 22px; padding: 28px">
+<div style="display: flex; justify-content: space-between; font-size: 14px; font-weight: 500"><span>Couleurs</span><span style="font-family: 'Geist Mono', monospace; font-size: 12px; color: #5B616E; font-weight: 400">clair / sombre</span></div>
+<div style="margin-top: 18px; display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 12px">
+<div><div style="height: 56px; border-radius: 12px; overflow: hidden; display: flex"><div style="flex: 1; background: #E5484D"></div><div style="flex: 1; background: #FF6369"></div></div><div style="font-size: 13px; font-weight: 500; margin-top: 8px">Rouge</div><div style="font-family: 'Geist Mono', monospace; font-size: 11px; color: #5B616E">attaque</div></div>
+<div><div style="height: 56px; border-radius: 12px; overflow: hidden; display: flex"><div style="flex: 1; background: #3E63DD"></div><div style="flex: 1; background: #7C9CFF"></div></div><div style="font-size: 13px; font-weight: 500; margin-top: 8px">Bleu</div><div style="font-family: 'Geist Mono', monospace; font-size: 11px; color: #5B616E">défense</div></div>
+<div><div style="height: 56px; border-radius: 12px; overflow: hidden; display: flex"><div style="flex: 1; background: #2F9E68"></div><div style="flex: 1; background: #4CC38A"></div></div><div style="font-size: 13px; font-weight: 500; margin-top: 8px">Vert</div><div style="font-family: 'Geist Mono', monospace; font-size: 11px; color: #5B616E">SLO sain</div></div>
+<div><div style="height: 56px; border-radius: 12px; overflow: hidden; display: flex"><div style="flex: 1; background: #C9761F"></div><div style="flex: 1; background: #F0A04B"></div></div><div style="font-size: 13px; font-weight: 500; margin-top: 8px">Ambre</div><div style="font-family: 'Geist Mono', monospace; font-size: 11px; color: #5B616E">seuil</div></div>
+<div><div style="height: 56px; border-radius: 12px; overflow: hidden; display: flex; border: 1px solid #E6E7EA; box-sizing: border-box"><div style="flex: 1; background: #F7F7F8"></div><div style="flex: 1; background: #0B0C0F"></div></div><div style="font-size: 13px; font-weight: 500; margin-top: 8px">Fond</div><div style="font-family: 'Geist Mono', monospace; font-size: 11px; color: #5B616E">F7F7F8 / 0B0C0F</div></div>
+<div><div style="height: 56px; border-radius: 12px; overflow: hidden; display: flex; border: 1px solid #E6E7EA; box-sizing: border-box"><div style="flex: 1; background: #FFFFFF"></div><div style="flex: 1; background: #131418"></div></div><div style="font-size: 13px; font-weight: 500; margin-top: 8px">Surface</div><div style="font-family: 'Geist Mono', monospace; font-size: 11px; color: #5B616E">FFFFFF / 131418</div></div>
+</div>
+</div>
+<div style="grid-column: span 4; background: #FFFFFF; border: 1px solid #E6E7EA; border-radius: 22px; padding: 28px; display: flex; flex-direction: column; gap: 14px">
+<div style="font-size: 14px; font-weight: 500">Typographie</div>
+<div><div style="font-size: 36px; font-weight: 600; letter-spacing: -0.04em; line-height: 1">Geist</div><div style="font-size: 13px; color: #5B616E; margin-top: 6px">Titres, interface, scores</div></div>
+<div><div style="font-family: 'Geist Mono', monospace; font-size: 17px; color: #3E63DD">declarer(tasks)</div><div style="font-size: 13px; color: #5B616E; margin-top: 6px">Geist Mono · journaux et chronos</div></div>
+</div>
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":1040}}'>
+class Component extends DCLogic {
+renderVals() { return {}; }
+}
+</script>
+</body>
+</html>
