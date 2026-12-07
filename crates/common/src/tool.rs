@@ -22,6 +22,7 @@ use crate::{GradedDiagnosis, Side, ToolCallId};
 /// the `Other` variant directly: they map known names to their variant, so
 /// `Other` never holds one of them.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum ToolName {
     /// Observation: runs a PromQL query against Prometheus.
@@ -147,6 +148,7 @@ impl fmt::Display for ToolName {
 ///
 /// In JSON: `"observation"`, `"action"` or `"diagnosis"`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum ToolKind {
     /// Reads the state of the cluster or of the metrics; changes nothing.
@@ -167,6 +169,7 @@ wire_names!(ToolKind as "tool kind" {
 ///
 /// In JSON each reason is its snake_case name, e.g. `"out_of_bounds"`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(rename_all = "snake_case")]
 pub enum RefusalReason {
     /// The tool is not on the allow-list of the calling side, or does not
@@ -210,6 +213,7 @@ wire_names!(RefusalReason as "refusal reason" {
 /// }
 /// ```
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(tag = "status", rename_all = "snake_case")]
 pub enum ToolVerdict {
     /// The call passed every guardrail and is executed.
@@ -249,6 +253,7 @@ impl ToolVerdict {
 /// }
 /// ```
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct ToolCall {
     /// Identifier of the call, repeated in its [`ToolResult`].
     pub id: ToolCallId,
@@ -277,6 +282,7 @@ pub struct ToolCall {
 /// }
 /// ```
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct ToolResult {
     /// The [`ToolCall`] this result answers.
     pub call_id: ToolCallId,

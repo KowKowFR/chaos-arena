@@ -28,6 +28,7 @@ use crate::Service;
 /// }
 /// ```
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
 pub struct SloSample {
     /// Share of gateway requests that failed, as a ratio between 0 and 1
     /// (`0.041` is 4.1 %).
