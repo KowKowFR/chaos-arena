@@ -1,0 +1,5 @@
+dist/
+coverage/
+
+# Generated from the Rust types, not formatted by hand
+src/types/generated/
