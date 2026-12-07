@@ -1,0 +1,40 @@
+{
+  "id": "msg_01Aq9w938a90dw8q",
+  "type": "message",
+  "role": "assistant",
+  "model": "claude-sonnet-5-5",
+  "content": [
+    {
+      "type": "thinking",
+      "thinking": "",
+      "signature": "EqQBCgIYAhIM1gbcDa9GJwZA2b3hGgxBdjrkzLoky3dl1pkiMOYds"
+    },
+    {
+      "type": "text",
+      "text": "Let me check the weather."
+    },
+    {
+      "type": "tool_use",
+      "id": "toolu_abc123",
+      "caller": {
+        "type": "direct"
+      },
+      "name": "get_weather",
+      "input": {
+        "location": "Paris"
+      }
+    }
+  ],
+  "stop_details": null,
+  "stop_reason": "tool_use",
+  "stop_sequence": null,
+  "usage": {
+    "cache_creation_input_tokens": 0,
+    "cache_read_input_tokens": 0,
+    "input_tokens": 412,
+    "output_tokens": 87,
+    "output_tokens_details": {
+      "thinking_tokens": 31
+    }
+  }
+}
