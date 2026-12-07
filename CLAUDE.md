@@ -41,6 +41,7 @@ Never mention Claude, Claude Code, Anthropic, AI or any assistant in commits, PR
 - External systems (Kubernetes, Prometheus, Claude API) sit behind traits so tests can use fakes.
 - Every public function that holds logic has a unit test. Integration tests that need the real Claude API are `#[ignore]` by default.
 - Web: TypeScript strict, function components, TanStack Query for REST, Zustand for live state, CSS variables from the design for light and dark themes.
+- Web UI must match design/DESIGN.md and design/tokens.css; the files in design/reference/ are mockup sources to port, never to ship.
 
 ## Secrets
 Never commit secrets. `.env`, API keys and kubeconfigs stay local. Use `.env.example` for documentation.
