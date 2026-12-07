@@ -12,3 +12,7 @@ The web UI follows the specification in [design/DESIGN.md](design/DESIGN.md): pr
 | [`design/tokens.css`](design/tokens.css) | Colors for light and dark themes, radii, easing, fonts, motion classes |
 | [`design/logo/`](design/logo) | Logo mark and lockups as SVG |
 | [`design/reference/`](design/reference) | Mockup sources of each screen, to port to React components and never to ship |
+
+## License
+
+[MIT](LICENSE)

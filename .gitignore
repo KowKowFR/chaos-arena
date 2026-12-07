@@ -1,0 +1,31 @@
+# Rust
+target/
+**/*.rs.bk
+
+# Node
+node_modules/
+dist/
+coverage/
+*.tsbuildinfo
+npm-debug.log*
+
+# Secrets: never commit them, document variables in .env.example
+.env
+.env.*
+!.env.example
+kubeconfig
+kubeconfig.*
+*.kubeconfig
+*.pem
+*.key
+
+# Agent worktrees and local settings
+.claude/worktrees/
+.claude/settings.local.json
+.worktree*/
+
+# Editors and OS
+.DS_Store
+.idea/
+.vscode/
+*.swp
