@@ -261,3 +261,23 @@ async fn unknown_paths_are_not_found() {
 
     assert_eq!(response.status(), StatusCode::NOT_FOUND);
 }
+
+#[tokio::test(start_paused = true)]
+async fn the_service_is_alive_and_ready_without_any_dependency() {
+    for (uri, expected) in [
+        ("/healthz", json!({ "status": "ok", "service": "notifier" })),
+        ("/readyz", json!({ "status": "ready", "checks": {} })),
+    ] {
+        let request = Request::builder()
+            .method(Method::GET)
+            .uri(uri)
+            .body(Body::empty())
+            .unwrap();
+
+        let response = send(request).await;
+
+        assert_eq!(response.status(), StatusCode::OK, "{uri}");
+        let body: Value = serde_json::from_slice(&body_bytes(response).await).unwrap();
+        assert_eq!(body, expected, "{uri}");
+    }
+}

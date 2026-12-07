@@ -19,6 +19,15 @@
 //! within the configured timeout, `502 Bad Gateway` for any other failure.
 //! The task stays stored and the notification is not retried: a notifier
 //! outage is visible in the status of every create request, nothing more.
+//!
+//! # Probes
+//!
+//! `GET /healthz` answers `200` as long as the service serves HTTP.
+//! `GET /readyz` answers `200` when PostgreSQL answers a `SELECT 1` within
+//! the readiness timeout and `503` otherwise. The notifier is not part of the
+//! readiness: without it the service still serves every read and delete, and
+//! taking the service out of rotation would turn failed creates into a full
+//! outage.
 
 use std::fmt;
 use std::net::SocketAddr;
@@ -32,6 +41,7 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum::{Json, Router};
+use observability::{parse_readiness_timeout, Readiness, READINESS_TIMEOUT_VAR};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use sqlx::migrate::Migrator;
@@ -42,6 +52,11 @@ use crate::notifier::{Notifier, NotifyError};
 
 pub mod notifier;
 mod store;
+
+pub use observability::DEFAULT_READINESS_TIMEOUT;
+
+/// Name of the service in its probes.
+pub const SERVICE: &str = "tasks";
 
 /// Migrations of the service, embedded at compile time from `migrations/`.
 pub static MIGRATOR: Migrator = sqlx::migrate!();
@@ -71,6 +86,9 @@ pub struct Config {
     pub notifier_url: String,
     /// `NOTIFIER_TIMEOUT_MS`: how long a create request waits for the notifier.
     pub notifier_timeout: Duration,
+    /// `READINESS_TIMEOUT_MS`: how long PostgreSQL may take to answer the
+    /// readiness check.
+    pub readiness_timeout: Duration,
 }
 
 /// The connection string holds a password: keep it out of logs.
@@ -81,6 +99,7 @@ impl fmt::Debug for Config {
             .field("database_url", &"<redacted>")
             .field("notifier_url", &self.notifier_url)
             .field("notifier_timeout", &self.notifier_timeout)
+            .field("readiness_timeout", &self.readiness_timeout)
             .finish()
     }
 }
@@ -134,11 +153,22 @@ impl Config {
             },
         };
 
+        let readiness_timeout = match get(READINESS_TIMEOUT_VAR) {
+            None => DEFAULT_READINESS_TIMEOUT,
+            Some(value) => {
+                parse_readiness_timeout(&value).map_err(|reason| ConfigError::Invalid {
+                    name: READINESS_TIMEOUT_VAR,
+                    reason,
+                })?
+            }
+        };
+
         Ok(Self {
             listen_addr,
             database_url: required("DATABASE_URL")?,
             notifier_url: required("NOTIFIER_URL")?,
             notifier_timeout,
+            readiness_timeout,
         })
     }
 }
@@ -311,15 +341,21 @@ struct AppState {
     notifier: Arc<dyn Notifier>,
 }
 
-/// Builds the router of the service.
+/// Builds the router of the service: the task routes and the probes.
 ///
 /// `pool` must point at a database on which [`MIGRATOR`] has run. `notifier`
-/// is called once for every task created.
-pub fn app(pool: PgPool, notifier: Arc<dyn Notifier>) -> Router {
-    Router::new()
+/// is called once for every task created. `readiness_timeout` is how long
+/// PostgreSQL may take to answer the readiness check.
+pub fn app(pool: PgPool, notifier: Arc<dyn Notifier>, readiness_timeout: Duration) -> Router {
+    let readiness = Readiness::new(
+        vec![Arc::new(store::PostgresCheck::new(pool.clone()))],
+        readiness_timeout,
+    );
+    let router = Router::new()
         .route("/api/tasks", get(list_tasks).post(create_task))
         .route("/api/tasks/{id}", get(get_task).delete(delete_task))
-        .with_state(AppState { pool, notifier })
+        .with_state(AppState { pool, notifier });
+    observability::instrument(SERVICE, router, readiness)
 }
 
 async fn list_tasks(
@@ -406,6 +442,7 @@ mod tests {
         assert_eq!(config.database_url, "postgres://user:secret@db:5432/tasks");
         assert_eq!(config.notifier_url, "http://notifier:8080");
         assert_eq!(config.notifier_timeout, Duration::from_millis(2000));
+        assert_eq!(config.readiness_timeout, Duration::from_millis(1000));
     }
 
     #[test]
@@ -413,11 +450,13 @@ mod tests {
         let config = config(&with_required(&[
             ("LISTEN_ADDR", "127.0.0.1:9000"),
             ("NOTIFIER_TIMEOUT_MS", "250"),
+            ("READINESS_TIMEOUT_MS", "400"),
         ]))
         .unwrap();
 
         assert_eq!(config.listen_addr, "127.0.0.1:9000".parse().unwrap());
         assert_eq!(config.notifier_timeout, Duration::from_millis(250));
+        assert_eq!(config.readiness_timeout, Duration::from_millis(400));
     }
 
     #[test]
@@ -437,11 +476,13 @@ mod tests {
         let config = config(&with_required(&[
             ("LISTEN_ADDR", ""),
             ("NOTIFIER_TIMEOUT_MS", " "),
+            ("READINESS_TIMEOUT_MS", ""),
         ]))
         .unwrap();
 
         assert_eq!(config.listen_addr, DEFAULT_LISTEN_ADDR.parse().unwrap());
         assert_eq!(config.notifier_timeout, DEFAULT_NOTIFIER_TIMEOUT);
+        assert_eq!(config.readiness_timeout, DEFAULT_READINESS_TIMEOUT);
     }
 
     #[test]
@@ -451,6 +492,8 @@ mod tests {
             ("NOTIFIER_TIMEOUT_MS", "0"),
             ("NOTIFIER_TIMEOUT_MS", "-5"),
             ("NOTIFIER_TIMEOUT_MS", "2s"),
+            ("READINESS_TIMEOUT_MS", "0"),
+            ("READINESS_TIMEOUT_MS", "soon"),
         ] {
             let error = config(&with_required(&[(name, value)])).unwrap_err();
             assert!(
@@ -560,7 +603,8 @@ mod tests {
             .connect_lazy("postgres://arena:arena@127.0.0.1:1/arena")
             .unwrap();
         let notifier = Arc::new(CountingNotifier::default());
-        (app(pool, notifier.clone()), notifier)
+        let app = app(pool, notifier.clone(), Duration::from_millis(500));
+        (app, notifier)
     }
 
     async fn send(
@@ -694,6 +738,32 @@ mod tests {
             assert_eq!(error_message(&response), "database error");
             assert_eq!(notifier.calls.load(Ordering::SeqCst), 0);
         }
+    }
+
+    #[tokio::test]
+    async fn the_service_is_alive_without_its_database() {
+        let (app, _) = app_without_database();
+
+        let (status, body) = send(app, Method::GET, "/healthz", None).await;
+
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body, json!({ "status": "ok", "service": "tasks" }));
+    }
+
+    #[tokio::test]
+    async fn the_service_is_not_ready_without_its_database() {
+        let (app, _) = app_without_database();
+
+        let (status, body) = send(app, Method::GET, "/readyz", None).await;
+
+        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(body["status"], "not_ready");
+        let reason = body["checks"]["postgres"].as_str().unwrap();
+        assert!(
+            ["connection failed", "no connection available"].contains(&reason),
+            "{body}"
+        );
+        assert_eq!(body["error"], format!("postgres: {reason}"));
     }
 
     #[test]

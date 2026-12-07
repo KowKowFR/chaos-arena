@@ -8,7 +8,9 @@ publish.workspace = true
 
 [dependencies]
 anyhow.workspace = true
+async-trait.workspace = true
 axum.workspace = true
+observability.workspace = true
 reqwest.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true

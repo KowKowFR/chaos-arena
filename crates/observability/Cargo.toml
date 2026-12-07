@@ -1,0 +1,22 @@
+[package]
+name = "observability"
+description = "Target app: probes, metrics and logs shared by the gateway, tasks and notifier services"
+version.workspace = true
+edition.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+async-trait.workspace = true
+axum.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["sync", "time"] }
+tracing.workspace = true
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["macros", "rt", "test-util"] }
+tower = { workspace = true, features = ["util"] }
+
+[lints]
+workspace = true

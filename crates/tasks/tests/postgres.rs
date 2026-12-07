@@ -25,10 +25,15 @@ use serde_json::{json, Value};
 use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
 use sqlx::{AssertSqlSafe, PgPool};
 use tasks::notifier::{HttpNotifier, Notifier, NotifyError};
-use tasks::{app, Task, MIGRATOR};
+use tasks::{Task, MIGRATOR};
 use tokio::net::TcpListener;
 use tower::ServiceExt;
 use uuid::Uuid;
+
+/// Builds the service the way `main` does.
+fn app(pool: PgPool, notifier: Arc<dyn Notifier>) -> Router {
+    tasks::app(pool, notifier, Duration::from_secs(5))
+}
 
 /// A migrated database schema that belongs to one test.
 struct TestDb {
@@ -456,6 +461,47 @@ async fn delete_removes_the_task() {
 
     let listed = send(&app, Method::GET, "/api/tasks", None).await.tasks();
     assert_eq!(listed, vec![kept]);
+
+    db.drop().await;
+}
+
+#[tokio::test]
+async fn the_service_is_ready_when_postgres_answers() {
+    let Some(db) = TestDb::create().await else {
+        return;
+    };
+    let app = app(db.pool.clone(), FakeNotifier::new(Answer::Accept));
+
+    let reply = send(&app, Method::GET, "/readyz", None).await;
+
+    assert_eq!(reply.status, StatusCode::OK);
+    assert_eq!(
+        reply.body,
+        json!({ "status": "ready", "checks": { "postgres": "ok" } })
+    );
+
+    db.drop().await;
+}
+
+#[tokio::test]
+async fn the_service_is_not_ready_once_it_lost_its_database() {
+    let Some(db) = TestDb::create().await else {
+        return;
+    };
+    // A second pool on the same database, closed to cut the service off.
+    let lost = PgPoolOptions::new()
+        .connect_with((*db.pool.connect_options()).clone())
+        .await
+        .unwrap();
+    let app = app(lost.clone(), FakeNotifier::new(Answer::Accept));
+    lost.close().await;
+
+    let ready = send(&app, Method::GET, "/readyz", None).await;
+    let alive = send(&app, Method::GET, "/healthz", None).await;
+
+    assert_eq!(ready.status, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(ready.body["error"], "postgres: connection pool closed");
+    assert_eq!(alive.status, StatusCode::OK);
 
     db.drop().await;
 }

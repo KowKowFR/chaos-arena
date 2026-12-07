@@ -5,6 +5,9 @@
 //! then answers `202 Accepted` with an empty body. The delay is awaited inside
 //! the request on purpose: latency and failures injected on this service must
 //! be visible to its caller.
+//!
+//! `GET /healthz` and `GET /readyz` both answer `200` as long as the service
+//! serves HTTP: it has no dependency.
 
 use std::env::VarError;
 use std::net::SocketAddr;
@@ -16,9 +19,13 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::routing::post;
 use axum::{Json, Router};
+use observability::Readiness;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 use uuid::Uuid;
+
+/// Name of the service in its probes.
+pub const SERVICE: &str = "notifier";
 
 /// Environment variable holding the address the server listens on.
 pub const LISTEN_ADDR_VAR: &str = "LISTEN_ADDR";
@@ -176,13 +183,14 @@ struct AppState {
     notify_delay: Duration,
 }
 
-/// Builds the HTTP router of the service.
+/// Builds the HTTP router of the service: the event route and the probes.
 pub fn app(config: &Config) -> Router {
-    Router::new()
+    let router = Router::new()
         .route("/events", post(receive_event))
         .with_state(AppState {
             notify_delay: config.notify_delay,
-        })
+        });
+    observability::instrument(SERVICE, router, Readiness::always())
 }
 
 /// A request that is answered with a 4xx status and a JSON error body.

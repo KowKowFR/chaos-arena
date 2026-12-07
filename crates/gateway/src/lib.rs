@@ -17,30 +17,47 @@
 //! - Every request carries an `x-request-id` header to the upstream and every
 //!   response carries the same one back: the id sent by the client, or a
 //!   generated UUID when the client sent none.
+//! - `GET /healthz` and `GET /readyz` are answered by the gateway itself and
+//!   never proxied. The gateway is alive as long as it serves HTTP; it is
+//!   ready when the `tasks` service is reachable (its `/healthz` answers
+//!   within the readiness timeout).
 //! - Any other path is answered with `404 Not Found` by the gateway.
 
 mod config;
 mod proxy;
 mod request_id;
 
+use std::sync::Arc;
+use std::time::Duration;
+
 use axum::middleware;
 use axum::routing::any;
 use axum::Router;
+use observability::Readiness;
 
 pub use config::{
     Config, ConfigError, DEFAULT_LISTEN_ADDR, DEFAULT_UPSTREAM_TIMEOUT, LISTEN_ADDR_VAR,
     TASKS_URL_VAR, UPSTREAM_TIMEOUT_VAR,
 };
+pub use observability::{DEFAULT_READINESS_TIMEOUT, READINESS_TIMEOUT_VAR};
 pub use proxy::{ClientError, TasksClient};
 pub use request_id::REQUEST_ID_HEADER;
 
+/// Name of the service in its probes.
+pub const SERVICE: &str = "gateway";
+
 /// Builds the gateway router: the proxied routes, with request id
 /// propagation applied to every request, including the ones that match no
-/// route.
-pub fn app(tasks: TasksClient) -> Router {
-    Router::new()
+/// route, and the probes.
+///
+/// `readiness_timeout` is how long the `tasks` service may take to answer
+/// the readiness check.
+pub fn app(tasks: TasksClient, readiness_timeout: Duration) -> Router {
+    let readiness = Readiness::new(vec![Arc::new(tasks.clone())], readiness_timeout);
+    let router = Router::new()
         .route("/api/tasks", any(proxy::forward))
         .route("/api/tasks/{id}", any(proxy::forward))
         .layer(middleware::from_fn(request_id::propagate))
-        .with_state(tasks)
+        .with_state(tasks);
+    observability::instrument(SERVICE, router, readiness)
 }

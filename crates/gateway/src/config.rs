@@ -3,6 +3,7 @@
 use std::net::SocketAddr;
 use std::time::Duration;
 
+use observability::{parse_readiness_timeout, DEFAULT_READINESS_TIMEOUT, READINESS_TIMEOUT_VAR};
 use reqwest::Url;
 
 /// Address the gateway listens on: `LISTEN_ADDR`.
@@ -27,6 +28,9 @@ pub struct Config {
     /// Total time allowed for one upstream call, from connecting to reading
     /// the last byte of the response body.
     pub upstream_timeout: Duration,
+    /// Time allowed for the `tasks` service to answer the readiness check:
+    /// `READINESS_TIMEOUT_MS`, 1000 when the variable is not set.
+    pub readiness_timeout: Duration,
 }
 
 /// A configuration variable is missing or cannot be used.
@@ -80,10 +84,21 @@ impl Config {
             Some(value) => parse_upstream_timeout(&value)?,
             None => DEFAULT_UPSTREAM_TIMEOUT,
         };
+        let readiness_timeout = match var(READINESS_TIMEOUT_VAR) {
+            Some(value) => {
+                parse_readiness_timeout(&value).map_err(|reason| ConfigError::Invalid {
+                    name: READINESS_TIMEOUT_VAR,
+                    value,
+                    reason,
+                })?
+            }
+            None => DEFAULT_READINESS_TIMEOUT,
+        };
         Ok(Self {
             listen_addr,
             tasks_url,
             upstream_timeout,
+            readiness_timeout,
         })
     }
 }
@@ -153,6 +168,7 @@ mod tests {
         assert_eq!(config.listen_addr, "0.0.0.0:8080".parse().unwrap());
         assert_eq!(config.tasks_url.as_str(), "http://tasks:8080/");
         assert_eq!(config.upstream_timeout, Duration::from_millis(2000));
+        assert_eq!(config.readiness_timeout, Duration::from_millis(1000));
     }
 
     #[test]
@@ -161,6 +177,7 @@ mod tests {
             (LISTEN_ADDR_VAR, "127.0.0.1:9000"),
             (TASKS_URL_VAR, "https://tasks.arena.svc:8443/internal"),
             (UPSTREAM_TIMEOUT_VAR, "250"),
+            (READINESS_TIMEOUT_VAR, "400"),
         ])
         .unwrap();
 
@@ -170,6 +187,7 @@ mod tests {
             "https://tasks.arena.svc:8443/internal"
         );
         assert_eq!(config.upstream_timeout, Duration::from_millis(250));
+        assert_eq!(config.readiness_timeout, Duration::from_millis(400));
     }
 
     #[test]
@@ -226,23 +244,16 @@ mod tests {
 
     #[test]
     fn a_timeout_that_is_not_a_positive_number_of_milliseconds_is_rejected() {
-        for value in ["", "0", "-5", "1.5", "2s"] {
-            let err = config(&[
-                (TASKS_URL_VAR, "http://tasks:8080"),
-                (UPSTREAM_TIMEOUT_VAR, value),
-            ])
-            .unwrap_err();
+        for name in [UPSTREAM_TIMEOUT_VAR, READINESS_TIMEOUT_VAR] {
+            for value in ["", "0", "-5", "1.5", "2s"] {
+                let err =
+                    config(&[(TASKS_URL_VAR, "http://tasks:8080"), (name, value)]).unwrap_err();
 
-            assert!(
-                matches!(
-                    err,
-                    ConfigError::Invalid {
-                        name: UPSTREAM_TIMEOUT_VAR,
-                        ..
-                    }
-                ),
-                "{value:?} gave {err:?}"
-            );
+                assert!(
+                    matches!(&err, ConfigError::Invalid { name: invalid, .. } if *invalid == name),
+                    "{name}={value:?} gave {err:?}"
+                );
+            }
         }
     }
 

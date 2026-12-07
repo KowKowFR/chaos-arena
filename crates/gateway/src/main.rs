@@ -18,10 +18,11 @@ async fn main() -> anyhow::Result<()> {
         listen_addr = %config.listen_addr,
         tasks_url = %config.tasks_url,
         upstream_timeout_ms = config.upstream_timeout.as_millis(),
+        readiness_timeout_ms = config.readiness_timeout.as_millis(),
         "gateway listening"
     );
 
-    axum::serve(listener, app(tasks))
+    axum::serve(listener, app(tasks, config.readiness_timeout))
         .with_graceful_shutdown(shutdown_signal()?)
         .await
         .context("server error")?;

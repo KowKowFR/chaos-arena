@@ -8,12 +8,14 @@
 use std::error::Error as StdError;
 use std::time::Duration;
 
+use async_trait::async_trait;
 use axum::body::{Body, Bytes};
 use axum::extract::State;
 use axum::http::header::{CONNECTION, CONTENT_LENGTH, HOST};
 use axum::http::{HeaderMap, HeaderName, Method, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
+use observability::{CheckError, ReadinessCheck, HEALTH_PATH};
 use reqwest::Url;
 use serde_json::json;
 
@@ -120,6 +122,35 @@ impl TasksClient {
             headers,
             body,
         })
+    }
+}
+
+/// The gateway is ready when the `tasks` service is reachable: its liveness
+/// probe answers. The call goes through the connection pool of the proxied
+/// requests and is never retried.
+#[async_trait]
+impl ReadinessCheck for TasksClient {
+    fn dependency(&self) -> &'static str {
+        "tasks"
+    }
+
+    async fn check(&self) -> Result<(), CheckError> {
+        let url = target_url(&self.base_url, &Uri::from_static(HEALTH_PATH));
+        let response = self.http.get(url).send().await.map_err(|err| {
+            CheckError::new(if err.is_timeout() {
+                "no answer in time"
+            } else if err.is_connect() {
+                "connection failed"
+            } else {
+                "request failed"
+            })
+        })?;
+        let status = response.status();
+        if status.is_success() {
+            Ok(())
+        } else {
+            Err(CheckError::new(format!("answered {}", status.as_u16())))
+        }
     }
 }
 

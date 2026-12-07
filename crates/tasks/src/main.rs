@@ -38,7 +38,8 @@ async fn main() -> anyhow::Result<()> {
         .with_context(|| format!("cannot listen on {}", config.listen_addr))?;
     tracing::info!(addr = %config.listen_addr, "tasks service listening");
 
-    axum::serve(listener, app(pool.clone(), Arc::new(notifier)))
+    let app = app(pool.clone(), Arc::new(notifier), config.readiness_timeout);
+    axum::serve(listener, app)
         .with_graceful_shutdown(shutdown_signal())
         .await
         .context("server error")?;
