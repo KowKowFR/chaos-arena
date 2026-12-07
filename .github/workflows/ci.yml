@@ -48,6 +48,7 @@ jobs:
               - '.github/actions/**'
             web:
               - 'web/**'
+              - 'design/tokens.css'
               - '.github/workflows/ci.yml'
 
   rust:

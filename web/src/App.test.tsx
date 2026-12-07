@@ -10,4 +10,12 @@ describe("App", () => {
       screen.getByRole("heading", { level: 1, name: "Chaos Arena" }),
     ).toBeInTheDocument();
   });
+
+  it("offers the theme toggle", () => {
+    render(<App />);
+
+    expect(
+      screen.getByRole("button", { name: "Dark theme" }),
+    ).toBeInTheDocument();
+  });
 });
