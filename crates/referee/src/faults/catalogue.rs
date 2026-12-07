@@ -1,0 +1,1116 @@
+//! The catalogue as data, and the validation of an attack against it.
+//!
+//! A [`Catalogue`] is a list of [`FaultSpec`], one per fault kind. It is
+//! plain, serializable data: the JSON Red is shown and the rules
+//! [`Catalogue::validate`] enforces are the same value, so they cannot
+//! disagree.
+
+use std::fmt;
+
+use common::{Attack, FaultKind, Service, ToolName};
+use serde::{Deserialize, Serialize};
+use thiserror::Error;
+
+use super::tuning;
+
+/// The allowed range of an intensity, both ends included, and the value used
+/// when Red gives none.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct Bounds {
+    /// Smallest allowed value.
+    pub min: u32,
+    /// Largest allowed value.
+    pub max: u32,
+    /// Value used when the attack has no intensity.
+    pub default: u32,
+}
+
+/// The unit of an intensity.
+///
+/// In JSON: `"ms"`, `"percent"`, `"workers"` or `"mib"`. [`Display`] gives
+/// the form used in messages: `ms`, `%`, `workers`, `MiB`.
+///
+/// [`Display`]: fmt::Display
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum Unit {
+    /// Milliseconds.
+    #[serde(rename = "ms")]
+    Milliseconds,
+    /// Percent, from 0 to 100.
+    #[serde(rename = "percent")]
+    Percent,
+    /// A number of busy threads.
+    #[serde(rename = "workers")]
+    Workers,
+    /// Mebibytes (1,048,576 bytes).
+    #[serde(rename = "mib")]
+    Mebibytes,
+}
+
+impl fmt::Display for Unit {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Milliseconds => "ms",
+            Self::Percent => "%",
+            Self::Workers => "workers",
+            Self::Mebibytes => "MiB",
+        })
+    }
+}
+
+/// The parameter of a fault kind: what [`Attack::intensity`] means for it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Intensity {
+    /// What the number measures.
+    pub meaning: String,
+    /// Its unit.
+    pub unit: Unit,
+    /// Smallest allowed value.
+    pub min: u32,
+    /// Largest allowed value.
+    pub max: u32,
+    /// Value used when the attack has no intensity.
+    pub default: u32,
+}
+
+impl Intensity {
+    /// A parameter with the given meaning, unit and bounds.
+    #[must_use]
+    pub fn new(meaning: &str, unit: Unit, bounds: Bounds) -> Self {
+        Self {
+            meaning: meaning.to_owned(),
+            unit,
+            min: bounds.min,
+            max: bounds.max,
+            default: bounds.default,
+        }
+    }
+
+    /// Whether `value` is inside the bounds, both ends included.
+    #[must_use]
+    pub const fn contains(&self, value: u32) -> bool {
+        self.min <= value && value <= self.max
+    }
+}
+
+/// What a fault is expected to look like to Blue.
+///
+/// **Expectation, not measurement**: written from how the application and
+/// Chaos Mesh are built, before any fault was run on a cluster. The fault
+/// smoke test (M2-13) is what confirms or corrects each line.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Expectation {
+    /// Which SLO series should turn red, and why.
+    pub slo: String,
+    /// What the `pods` tool should show.
+    pub pods: String,
+    /// What the `events` tool should show.
+    pub events: String,
+    /// What the `logs` tool should show.
+    pub logs: String,
+}
+
+/// One entry of the catalogue: everything the game knows about a fault kind.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FaultSpec {
+    /// The kind of fault.
+    pub kind: FaultKind,
+    /// What the fault does to the target.
+    pub effect: String,
+    /// The services the fault may be applied to.
+    pub targets: Vec<Service>,
+    /// The parameter of the fault, `null` when it takes none.
+    pub intensity: Option<Intensity>,
+    /// The Kubernetes object or patch the fault becomes.
+    pub technique: String,
+    /// How the referee removes the fault.
+    pub removal: String,
+    /// What the fault is expected to look like to Blue.
+    pub expected: Expectation,
+    /// The Blue actions that end the fault, the intended one first. Empty
+    /// when the fault ends by itself.
+    pub repairs: Vec<ToolName>,
+    /// Why those actions work, and what else there is to know about them.
+    pub repair_note: String,
+}
+
+/// The fault catalogue: what Red is allowed to do to the cluster.
+///
+/// In JSON it is `{ "faults": [ ... ] }`, one [`FaultSpec`] per kind.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Catalogue {
+    faults: Vec<FaultSpec>,
+}
+
+impl Catalogue {
+    /// The catalogue of the game: the eight kinds, each on any of the three
+    /// services, with the provisional bounds of [`tuning`].
+    #[must_use]
+    pub fn standard() -> Self {
+        Self::new(vec![
+            pod_kill(),
+            network_latency(),
+            packet_loss(),
+            http_error(),
+            cpu_stress(),
+            memory_stress(),
+            bad_config(),
+            scale_to_zero(),
+        ])
+    }
+
+    /// A catalogue made of `faults`, for another set of rules or for tests.
+    /// When a kind appears twice, its first entry is the one that counts.
+    #[must_use]
+    pub const fn new(faults: Vec<FaultSpec>) -> Self {
+        Self { faults }
+    }
+
+    /// The entries, in catalogue order.
+    #[must_use]
+    pub fn faults(&self) -> &[FaultSpec] {
+        &self.faults
+    }
+
+    /// The entry of `kind`, if the catalogue has one.
+    #[must_use]
+    pub fn spec(&self, kind: FaultKind) -> Option<&FaultSpec> {
+        self.faults.iter().find(|spec| spec.kind == kind)
+    }
+
+    /// Checks `attack` against the catalogue.
+    ///
+    /// On success the returned [`ValidAttack`] carries the intensity that
+    /// will be applied: the one of the attack, or the default of the kind
+    /// when the attack gave none. The justification is not looked at.
+    ///
+    /// The error says which rule was broken, in words that can be sent back
+    /// to Red as they are.
+    pub fn validate(&self, attack: &Attack) -> Result<ValidAttack, AttackError> {
+        let kind = attack.kind;
+        let target = attack.target;
+        let spec = self
+            .spec(kind)
+            .ok_or(AttackError::KindNotInCatalogue { kind })?;
+
+        if !spec.targets.contains(&target) {
+            return Err(AttackError::TargetNotAllowed {
+                kind,
+                target,
+                allowed: spec.targets.clone(),
+            });
+        }
+
+        let intensity = match (&spec.intensity, attack.intensity) {
+            (None, None) => None,
+            (None, Some(intensity)) => {
+                return Err(AttackError::UnexpectedIntensity { kind, intensity })
+            }
+            (Some(parameter), None) => Some(parameter.default),
+            (Some(parameter), Some(intensity)) if parameter.contains(intensity) => Some(intensity),
+            (Some(parameter), Some(intensity)) => {
+                return Err(AttackError::IntensityOutOfBounds {
+                    kind,
+                    intensity,
+                    min: parameter.min,
+                    max: parameter.max,
+                    unit: parameter.unit,
+                })
+            }
+        };
+
+        Ok(ValidAttack {
+            kind,
+            target,
+            intensity,
+        })
+    }
+}
+
+/// An attack that passed [`Catalogue::validate`].
+///
+/// It can only be built by that function, so holding one is the proof that
+/// the kind, the target and the intensity are allowed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct ValidAttack {
+    kind: FaultKind,
+    target: Service,
+    intensity: Option<u32>,
+}
+
+impl ValidAttack {
+    /// The kind of fault.
+    #[must_use]
+    pub const fn kind(&self) -> FaultKind {
+        self.kind
+    }
+
+    /// The service the fault is applied to.
+    #[must_use]
+    pub const fn target(&self) -> Service {
+        self.target
+    }
+
+    /// The intensity that will be applied, in the unit of the kind: the one
+    /// Red gave or the default. `None` for the kinds without a parameter.
+    /// This is the value to keep in the answer sheet.
+    #[must_use]
+    pub const fn intensity(&self) -> Option<u32> {
+        self.intensity
+    }
+}
+
+/// Why an attack is refused: the rule of the catalogue it breaks.
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
+pub enum AttackError {
+    /// The catalogue has no entry for this kind.
+    #[error("the fault `{kind}` is not in the catalogue")]
+    KindNotInCatalogue {
+        /// The kind that was asked for.
+        kind: FaultKind,
+    },
+
+    /// The kind may not be applied to this service.
+    #[error("the fault `{kind}` cannot target `{target}`: allowed targets are {}", list(.allowed))]
+    TargetNotAllowed {
+        /// The kind that was asked for.
+        kind: FaultKind,
+        /// The service that was asked for.
+        target: Service,
+        /// The services the kind may be applied to.
+        allowed: Vec<Service>,
+    },
+
+    /// The intensity is outside the bounds of the kind.
+    #[error("intensity {intensity} is out of bounds for `{kind}`: expected {min} to {max} {unit}")]
+    IntensityOutOfBounds {
+        /// The kind that was asked for.
+        kind: FaultKind,
+        /// The intensity that was asked for.
+        intensity: u32,
+        /// Smallest allowed value.
+        min: u32,
+        /// Largest allowed value.
+        max: u32,
+        /// Unit of the three values.
+        unit: Unit,
+    },
+
+    /// The kind takes no parameter and the attack gave one.
+    #[error("the fault `{kind}` takes no intensity, got {intensity}: leave it out")]
+    UnexpectedIntensity {
+        /// The kind that was asked for.
+        kind: FaultKind,
+        /// The intensity that was given.
+        intensity: u32,
+    },
+}
+
+fn list(services: &[Service]) -> String {
+    if services.is_empty() {
+        return "none".to_owned();
+    }
+    services
+        .iter()
+        .map(|service| format!("`{service}`"))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+fn every_service() -> Vec<Service> {
+    Service::ALL.to_vec()
+}
+
+const CHAOS_REMOVAL: &str = "The referee deletes the Chaos Mesh object; Chaos Mesh then undoes \
+    what it injected. Left alone, the object stops by itself a few minutes after the longest \
+    possible round.";
+
+const CHAOS_REPAIR_NOTE: &str = "Chaos Mesh picks its target pods once, when the fault is \
+    created: pods created later are not touched. Any action that replaces the pods ends the \
+    fault, `restart` being the direct one. `scale` up only dilutes it: the old pods stay \
+    faulty. Otherwise the fault is lifted by the referee on a correct diagnosis.";
+
+fn pod_kill() -> FaultSpec {
+    FaultSpec {
+        kind: FaultKind::PodKill,
+        effect: "Kills every pod of the target service at once, without a grace period. The \
+            deployment then creates new pods."
+            .to_owned(),
+        targets: every_service(),
+        intensity: None,
+        technique: "Chaos Mesh `PodChaos`, action `pod-kill`, mode `all`, grace period 0."
+            .to_owned(),
+        removal: "The kill happens once, when the object is created. The referee deletes the \
+            object; there is nothing to undo on the pods."
+            .to_owned(),
+        expected: Expectation {
+            slo: "Error rate: a burst of failed requests until the new pods are ready, a few \
+                seconds. It can be over before Blue looks."
+                .to_owned(),
+            pods: "Every pod of the service has a new name, an age of a few seconds and no \
+                restart."
+                .to_owned(),
+            events: "`Killing` on the old pods, `SuccessfulCreate` on the ReplicaSet, then \
+                `Scheduled`, `Pulled` and `Started` on the new pods."
+                .to_owned(),
+            logs: "The logs of the service start at the boot of the new pods. Its callers log \
+                failed connections for the time of the outage."
+                .to_owned(),
+        },
+        repairs: Vec::new(),
+        repair_note: "Nothing to repair: the deployment recreates its pods. Blue only has to \
+            name the fault."
+            .to_owned(),
+    }
+}
+
+fn network_latency() -> FaultSpec {
+    FaultSpec {
+        kind: FaultKind::NetworkLatency,
+        effect: "Delays every packet the pods of the target service send, to any destination."
+            .to_owned(),
+        targets: every_service(),
+        intensity: Some(Intensity::new(
+            "Delay added to every packet the pods send.",
+            Unit::Milliseconds,
+            tuning::NETWORK_LATENCY_MS,
+        )),
+        technique: "Chaos Mesh `NetworkChaos`, action `delay`, mode `all`, direction `to`, no \
+            peer selector, no jitter."
+            .to_owned(),
+        removal: CHAOS_REMOVAL.to_owned(),
+        expected: Expectation {
+            slo: "Latency p95: each exchange the service takes part in costs one delay, so a \
+                request through `tasks` (database, notifier, answer) pays it several times. \
+                Error rate too when the total passes the 2-second timeouts."
+                .to_owned(),
+            pods: "Running and ready, same names, no restart, as long as the probes tolerate \
+                the delay."
+                .to_owned(),
+            events: "Nothing on the pods, unless probes time out (`Unhealthy`).".to_owned(),
+            logs: "The service logs nothing unusual. Its callers log slow calls and \
+                `upstream_timeout`."
+                .to_owned(),
+        },
+        repairs: vec![ToolName::Restart],
+        repair_note: CHAOS_REPAIR_NOTE.to_owned(),
+    }
+}
+
+fn packet_loss() -> FaultSpec {
+    FaultSpec {
+        kind: FaultKind::PacketLoss,
+        effect: "Drops a share of the packets the pods of the target service send, to any \
+            destination."
+            .to_owned(),
+        targets: every_service(),
+        intensity: Some(Intensity::new(
+            "Share of the packets the pods send that is dropped.",
+            Unit::Percent,
+            tuning::PACKET_LOSS_PERCENT,
+        )),
+        technique: "Chaos Mesh `NetworkChaos`, action `loss`, mode `all`, direction `to`, no \
+            peer selector, no correlation."
+            .to_owned(),
+        removal: CHAOS_REMOVAL.to_owned(),
+        expected: Expectation {
+            slo: "Latency p95: a lost packet waits for a TCP retransmission, 200 ms or more. \
+                Error rate when retransmissions add up past the 2-second timeouts."
+                .to_owned(),
+            pods: "Running and ready, same names. Restarts are possible at high loss, when \
+                probes fail."
+                .to_owned(),
+            events: "Nothing on the pods, or `Unhealthy` when probes are lost.".to_owned(),
+            logs: "The service logs nothing unusual. Its callers log timeouts and broken \
+                connections, irregularly."
+                .to_owned(),
+        },
+        repairs: vec![ToolName::Restart],
+        repair_note: CHAOS_REPAIR_NOTE.to_owned(),
+    }
+}
+
+fn http_error() -> FaultSpec {
+    FaultSpec {
+        kind: FaultKind::HttpError,
+        effect: "Aborts the HTTP requests on the application routes of the target service: \
+            the connection is closed without an answer. Health probes and metrics still pass."
+            .to_owned(),
+        targets: every_service(),
+        intensity: None,
+        technique: format!(
+            "Chaos Mesh `HTTPChaos`, target `Request`, `abort`, mode `all`, port {}, path \
+             `{}` (`{}` on notifier).",
+            tuning::SERVICE_PORT,
+            tuning::http_error_path(Service::Gateway),
+            tuning::http_error_path(Service::Notifier)
+        ),
+        removal: CHAOS_REMOVAL.to_owned(),
+        expected: Expectation {
+            slo: "Error rate: the callers of the service get a closed connection, which the \
+                gateway answers with `502`. On the gateway itself the requests never reach \
+                the service, so its own metrics see no request at all."
+                .to_owned(),
+            pods: "Running and ready, same names, no restart: probes are not aborted.".to_owned(),
+            events: "Nothing on the pods.".to_owned(),
+            logs: "The service logs no request any more. Its callers log \
+                `upstream_unavailable`."
+                .to_owned(),
+        },
+        repairs: vec![ToolName::Restart],
+        repair_note: CHAOS_REPAIR_NOTE.to_owned(),
+    }
+}
+
+fn cpu_stress() -> FaultSpec {
+    FaultSpec {
+        kind: FaultKind::CpuStress,
+        effect: "Runs busy threads inside the container of every pod of the target service. \
+            They compete with the service for the CPU limit of the container."
+            .to_owned(),
+        targets: every_service(),
+        intensity: Some(Intensity::new(
+            "Number of busy threads in each pod, each asking for a whole core.",
+            Unit::Workers,
+            tuning::CPU_STRESS_WORKERS,
+        )),
+        technique: format!(
+            "Chaos Mesh `StressChaos`, CPU stressor at {} % load, mode `all`, first container \
+             of the pod.",
+            tuning::CPU_STRESS_LOAD_PERCENT
+        ),
+        removal: CHAOS_REMOVAL.to_owned(),
+        expected: Expectation {
+            slo: "Latency p95: the container is throttled at its CPU limit and the service \
+                waits for its turn in each period. Error rate only if requests queue past the \
+                timeouts."
+                .to_owned(),
+            pods: "Running, same names. Restarts are possible if the liveness probe is \
+                starved."
+                .to_owned(),
+            events: "Nothing, or `Unhealthy` when probes time out.".to_owned(),
+            logs: "Nothing explicit: requests are slow, not failing.".to_owned(),
+        },
+        repairs: vec![ToolName::Restart],
+        repair_note: CHAOS_REPAIR_NOTE.to_owned(),
+    }
+}
+
+fn memory_stress() -> FaultSpec {
+    FaultSpec {
+        kind: FaultKind::MemoryStress,
+        effect: "Allocates memory inside the container of every pod of the target service, \
+            against the memory limit of the container."
+            .to_owned(),
+        targets: every_service(),
+        intensity: Some(Intensity::new(
+            "Memory allocated in each pod.",
+            Unit::Mebibytes,
+            tuning::MEMORY_STRESS_MIB,
+        )),
+        technique: "Chaos Mesh `StressChaos`, memory stressor with one worker, mode `all`, \
+            first container of the pod."
+            .to_owned(),
+        removal: CHAOS_REMOVAL.to_owned(),
+        expected: Expectation {
+            slo: "Error rate: the container passes its memory limit, is killed and restarts; \
+                requests fail meanwhile."
+                .to_owned(),
+            pods: "Same names, restart count going up, last termination `OOMKilled`, \
+                possibly `CrashLoopBackOff`."
+                .to_owned(),
+            events: "`BackOff` on the pods if the container keeps dying.".to_owned(),
+            logs: "The previous run of the container ends without an error message. Its \
+                callers log failed connections."
+                .to_owned(),
+        },
+        repairs: vec![ToolName::SetMemoryLimit, ToolName::Restart],
+        repair_note: "`set_memory_limit` is the intended repair. It rolls out new pods, which \
+            the fault does not follow: Chaos Mesh picks its target pods once. `restart` works \
+            for the same reason. Otherwise the fault is lifted by the referee on a correct \
+            diagnosis."
+            .to_owned(),
+    }
+}
+
+fn bad_config() -> FaultSpec {
+    let variables = Service::ALL
+        .map(|service| {
+            let wrong = tuning::bad_config(service);
+            format!("`{}={}` on {service}", wrong.variable, wrong.value)
+        })
+        .join(", ");
+
+    FaultSpec {
+        kind: FaultKind::BadConfig,
+        effect: format!(
+            "Sets one environment variable of the target deployment to a wrong value, which \
+             rolls out new pods: {variables}. The service starts and answers its probes, then \
+             fails or delays its requests."
+        ),
+        targets: every_service(),
+        intensity: None,
+        technique: "Strategic merge patch of the deployment: one environment variable of the \
+            container of the service."
+            .to_owned(),
+        removal: "If the variable still has the wrong value, the referee gives it back the \
+            value it had before the fault, or removes it if it was not set. If it no longer \
+            has the wrong value, the deployment is left as it is."
+            .to_owned(),
+        expected: Expectation {
+            slo: "Error rate: every request through the gateway answers `504` when the \
+                gateway is the target, every creation when it is `tasks` or `notifier`. \
+                Latency p95 as well on `notifier`, where each creation waits 2 seconds."
+                .to_owned(),
+            pods: "Running and ready, but with new names and an age of seconds: the \
+                deployment rolled out when the fault was applied."
+                .to_owned(),
+            events: "`ScalingReplicaSet` on the deployment, for a ReplicaSet that did not \
+                exist before."
+                .to_owned(),
+            logs: "The gateway logs `upstream call failed` with `timeout_ms=1`; `tasks` logs \
+                notifier timeouts. `describe` and `rollout_history` show the variable."
+                .to_owned(),
+        },
+        repairs: vec![ToolName::Rollback],
+        repair_note: "`rollback` returns to the pod template of before the fault, as long as \
+            it is still the previous revision. A `restart` first makes the wrong template \
+            the previous one: a rollback then returns to it. The referee lifts the fault on \
+            a correct diagnosis in every case."
+            .to_owned(),
+    }
+}
+
+fn scale_to_zero() -> FaultSpec {
+    FaultSpec {
+        kind: FaultKind::ScaleToZero,
+        effect: "Scales the target deployment down to zero replicas: the service has no pod \
+            left."
+            .to_owned(),
+        targets: every_service(),
+        intensity: None,
+        technique: "Merge patch of the deployment: `spec.replicas = 0`.".to_owned(),
+        removal: "If the deployment still asks for zero replicas, the referee gives it back \
+            the number it had before the fault. If Blue scaled it up, that number is kept."
+            .to_owned(),
+        expected: Expectation {
+            slo: "Error rate: nothing answers for the service. With the gateway as target, \
+                the gateway reports no metric at all."
+                .to_owned(),
+            pods: "No pod of the service.".to_owned(),
+            events: "`ScalingReplicaSet` on the deployment (scaled down to 0) and `Killing` \
+                on its pods."
+                .to_owned(),
+            logs: "No pod to read. The callers of the service log refused connections.".to_owned(),
+        },
+        repairs: vec![ToolName::Scale],
+        repair_note: "`scale` to 1 or more brings the service back. Any other action leaves \
+            the deployment at zero."
+            .to_owned(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use common::{Attack, FaultKind, Service, ToolName};
+    use serde_json::json;
+
+    use super::{AttackError, Bounds, Catalogue, FaultSpec, Intensity, Unit, ValidAttack};
+    use crate::faults::tuning;
+
+    fn attack(kind: FaultKind, target: Service, intensity: Option<u32>) -> Attack {
+        Attack {
+            kind,
+            target,
+            intensity,
+            justification: "Because.".to_owned(),
+        }
+    }
+
+    fn valid(kind: FaultKind, target: Service, intensity: Option<u32>) -> ValidAttack {
+        ValidAttack {
+            kind,
+            target,
+            intensity,
+        }
+    }
+
+    /// The kinds that take a parameter, with their bounds.
+    const PARAMETERS: [(FaultKind, Bounds, Unit); 4] = [
+        (
+            FaultKind::NetworkLatency,
+            tuning::NETWORK_LATENCY_MS,
+            Unit::Milliseconds,
+        ),
+        (
+            FaultKind::PacketLoss,
+            tuning::PACKET_LOSS_PERCENT,
+            Unit::Percent,
+        ),
+        (
+            FaultKind::CpuStress,
+            tuning::CPU_STRESS_WORKERS,
+            Unit::Workers,
+        ),
+        (
+            FaultKind::MemoryStress,
+            tuning::MEMORY_STRESS_MIB,
+            Unit::Mebibytes,
+        ),
+    ];
+
+    const WITHOUT_PARAMETER: [FaultKind; 4] = [
+        FaultKind::PodKill,
+        FaultKind::HttpError,
+        FaultKind::BadConfig,
+        FaultKind::ScaleToZero,
+    ];
+
+    #[test]
+    fn the_standard_catalogue_has_the_eight_kinds_once_each() {
+        let catalogue = Catalogue::standard();
+
+        let kinds: Vec<FaultKind> = catalogue.faults().iter().map(|spec| spec.kind).collect();
+
+        assert_eq!(kinds, FaultKind::ALL);
+        for kind in FaultKind::ALL {
+            assert_eq!(catalogue.spec(kind).unwrap().kind, kind);
+        }
+    }
+
+    #[test]
+    fn every_kind_can_target_the_three_services() {
+        for spec in Catalogue::standard().faults() {
+            assert_eq!(spec.targets, Service::ALL, "{}", spec.kind);
+        }
+    }
+
+    #[test]
+    fn four_kinds_take_a_parameter_with_the_provisional_bounds() {
+        let catalogue = Catalogue::standard();
+
+        for (kind, bounds, unit) in PARAMETERS {
+            let parameter = catalogue.spec(kind).unwrap().intensity.clone().unwrap();
+            assert_eq!(parameter.unit, unit, "{kind}");
+            assert_eq!(
+                (parameter.min, parameter.max, parameter.default),
+                (bounds.min, bounds.max, bounds.default),
+                "{kind}"
+            );
+            assert!(!parameter.meaning.is_empty(), "{kind}");
+        }
+        for kind in WITHOUT_PARAMETER {
+            assert_eq!(catalogue.spec(kind).unwrap().intensity, None, "{kind}");
+        }
+    }
+
+    #[test]
+    fn every_entry_is_described() {
+        for spec in Catalogue::standard().faults() {
+            let texts = [
+                &spec.effect,
+                &spec.technique,
+                &spec.removal,
+                &spec.expected.slo,
+                &spec.expected.pods,
+                &spec.expected.events,
+                &spec.expected.logs,
+                &spec.repair_note,
+            ];
+            for text in texts {
+                assert!(!text.trim().is_empty(), "{}", spec.kind);
+                assert!(!text.contains("  "), "{}: {text:?}", spec.kind);
+            }
+        }
+    }
+
+    #[test]
+    fn repairs_are_blue_action_tools() {
+        let catalogue = Catalogue::standard();
+        let repairs = |kind| catalogue.spec(kind).unwrap().repairs.clone();
+
+        assert_eq!(repairs(FaultKind::PodKill), []);
+        assert_eq!(repairs(FaultKind::NetworkLatency), [ToolName::Restart]);
+        assert_eq!(repairs(FaultKind::PacketLoss), [ToolName::Restart]);
+        assert_eq!(repairs(FaultKind::HttpError), [ToolName::Restart]);
+        assert_eq!(repairs(FaultKind::CpuStress), [ToolName::Restart]);
+        assert_eq!(
+            repairs(FaultKind::MemoryStress),
+            [ToolName::SetMemoryLimit, ToolName::Restart]
+        );
+        assert_eq!(repairs(FaultKind::BadConfig), [ToolName::Rollback]);
+        assert_eq!(repairs(FaultKind::ScaleToZero), [ToolName::Scale]);
+    }
+
+    #[test]
+    fn bad_config_tells_red_which_variable_it_sets() {
+        let catalogue = Catalogue::standard();
+        let effect = &catalogue.spec(FaultKind::BadConfig).unwrap().effect;
+
+        for service in Service::ALL {
+            let wrong = tuning::bad_config(service);
+            let line = format!("`{}={}` on {service}", wrong.variable, wrong.value);
+            assert!(effect.contains(&line), "{effect}");
+        }
+    }
+
+    #[test]
+    fn catalogue_json() {
+        let catalogue = Catalogue::standard();
+        let spec = catalogue.spec(FaultKind::NetworkLatency).unwrap();
+
+        let value = serde_json::to_value(&catalogue).unwrap();
+
+        assert_eq!(value["faults"].as_array().unwrap().len(), 8);
+        assert_eq!(
+            value["faults"][1],
+            json!({
+                "kind": "network_latency",
+                "effect": spec.effect,
+                "targets": ["gateway", "tasks", "notifier"],
+                "intensity": {
+                    "meaning": "Delay added to every packet the pods send.",
+                    "unit": "ms",
+                    "min": 200,
+                    "max": 1000,
+                    "default": 600
+                },
+                "technique": spec.technique,
+                "removal": spec.removal,
+                "expected": {
+                    "slo": spec.expected.slo,
+                    "pods": spec.expected.pods,
+                    "events": spec.expected.events,
+                    "logs": spec.expected.logs
+                },
+                "repairs": ["restart"],
+                "repair_note": spec.repair_note
+            })
+        );
+        assert_eq!(value["faults"][7]["kind"], json!("scale_to_zero"));
+        assert_eq!(value["faults"][7]["intensity"], json!(null));
+        assert_eq!(value["faults"][7]["repairs"], json!(["scale"]));
+        assert_eq!(value["faults"][0]["repairs"], json!([]));
+    }
+
+    #[test]
+    fn catalogue_survives_a_json_round_trip() {
+        let catalogue = Catalogue::standard();
+
+        let text = serde_json::to_string(&catalogue).unwrap();
+        let read: Catalogue = serde_json::from_str(&text).unwrap();
+
+        assert_eq!(read, catalogue);
+    }
+
+    #[test]
+    fn unit_json_and_display() {
+        let units = [
+            (Unit::Milliseconds, "ms", "ms"),
+            (Unit::Percent, "percent", "%"),
+            (Unit::Workers, "workers", "workers"),
+            (Unit::Mebibytes, "mib", "MiB"),
+        ];
+
+        for (unit, wire, shown) in units {
+            assert_eq!(serde_json::to_value(unit).unwrap(), json!(wire));
+            assert_eq!(serde_json::from_value::<Unit>(json!(wire)).unwrap(), unit);
+            assert_eq!(unit.to_string(), shown);
+        }
+    }
+
+    #[test]
+    fn intensity_contains_both_ends() {
+        let parameter = Intensity::new(
+            "Delay.",
+            Unit::Milliseconds,
+            Bounds {
+                min: 200,
+                max: 1_000,
+                default: 600,
+            },
+        );
+
+        assert!(!parameter.contains(199));
+        assert!(parameter.contains(200));
+        assert!(parameter.contains(600));
+        assert!(parameter.contains(1_000));
+        assert!(!parameter.contains(1_001));
+        assert!(!parameter.contains(0));
+        assert!(!parameter.contains(u32::MAX));
+    }
+
+    #[test]
+    fn validate_accepts_the_examples_of_the_design() {
+        let catalogue = Catalogue::standard();
+
+        assert_eq!(
+            catalogue.validate(&attack(
+                FaultKind::NetworkLatency,
+                Service::Notifier,
+                Some(600)
+            )),
+            Ok(valid(
+                FaultKind::NetworkLatency,
+                Service::Notifier,
+                Some(600)
+            ))
+        );
+        assert_eq!(
+            catalogue.validate(&attack(FaultKind::PacketLoss, Service::Tasks, Some(30))),
+            Ok(valid(FaultKind::PacketLoss, Service::Tasks, Some(30)))
+        );
+        assert_eq!(
+            catalogue.validate(&attack(FaultKind::ScaleToZero, Service::Tasks, None)),
+            Ok(valid(FaultKind::ScaleToZero, Service::Tasks, None))
+        );
+    }
+
+    #[test]
+    fn validate_accepts_the_edges_of_the_bounds_and_nothing_beyond() {
+        let catalogue = Catalogue::standard();
+
+        for (kind, bounds, unit) in PARAMETERS {
+            let check = |intensity| catalogue.validate(&attack(kind, Service::Tasks, intensity));
+            let out_of_bounds = |intensity| {
+                Err(AttackError::IntensityOutOfBounds {
+                    kind,
+                    intensity,
+                    min: bounds.min,
+                    max: bounds.max,
+                    unit,
+                })
+            };
+
+            for inside in [bounds.min, bounds.default, bounds.max] {
+                assert_eq!(
+                    check(Some(inside)),
+                    Ok(valid(kind, Service::Tasks, Some(inside))),
+                    "{kind} {inside}"
+                );
+            }
+            for outside in [0, bounds.min - 1, bounds.max + 1, u32::MAX] {
+                assert_eq!(
+                    check(Some(outside)),
+                    out_of_bounds(outside),
+                    "{kind} {outside}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn validate_fills_in_the_default_intensity() {
+        let catalogue = Catalogue::standard();
+
+        for (kind, bounds, _) in PARAMETERS {
+            let validated = catalogue
+                .validate(&attack(kind, Service::Gateway, None))
+                .unwrap();
+
+            assert_eq!(validated.kind(), kind);
+            assert_eq!(validated.target(), Service::Gateway);
+            assert_eq!(validated.intensity(), Some(bounds.default), "{kind}");
+        }
+    }
+
+    #[test]
+    fn validate_refuses_an_intensity_for_a_kind_without_parameter() {
+        let catalogue = Catalogue::standard();
+
+        for kind in WITHOUT_PARAMETER {
+            for target in Service::ALL {
+                assert_eq!(
+                    catalogue.validate(&attack(kind, target, None)),
+                    Ok(valid(kind, target, None))
+                );
+                for intensity in [0, 1, 600] {
+                    assert_eq!(
+                        catalogue.validate(&attack(kind, target, Some(intensity))),
+                        Err(AttackError::UnexpectedIntensity { kind, intensity }),
+                        "{kind} {intensity}"
+                    );
+                }
+            }
+        }
+    }
+
+    fn restricted() -> Catalogue {
+        let standard = Catalogue::standard();
+        let mut pod_kill: FaultSpec = standard.spec(FaultKind::PodKill).unwrap().clone();
+        pod_kill.targets = vec![Service::Tasks, Service::Notifier];
+        let mut closed: FaultSpec = standard.spec(FaultKind::HttpError).unwrap().clone();
+        closed.targets = Vec::new();
+
+        Catalogue::new(vec![pod_kill, closed])
+    }
+
+    #[test]
+    fn validate_refuses_a_target_the_kind_does_not_allow() {
+        let catalogue = restricted();
+
+        assert_eq!(
+            catalogue.validate(&attack(FaultKind::PodKill, Service::Tasks, None)),
+            Ok(valid(FaultKind::PodKill, Service::Tasks, None))
+        );
+        assert_eq!(
+            catalogue.validate(&attack(FaultKind::PodKill, Service::Gateway, None)),
+            Err(AttackError::TargetNotAllowed {
+                kind: FaultKind::PodKill,
+                target: Service::Gateway,
+                allowed: vec![Service::Tasks, Service::Notifier],
+            })
+        );
+        assert_eq!(
+            catalogue.validate(&attack(FaultKind::HttpError, Service::Tasks, None)),
+            Err(AttackError::TargetNotAllowed {
+                kind: FaultKind::HttpError,
+                target: Service::Tasks,
+                allowed: vec![],
+            })
+        );
+    }
+
+    #[test]
+    fn validate_refuses_a_kind_the_catalogue_does_not_have() {
+        let catalogue = restricted();
+
+        assert_eq!(
+            catalogue.validate(&attack(FaultKind::ScaleToZero, Service::Tasks, None)),
+            Err(AttackError::KindNotInCatalogue {
+                kind: FaultKind::ScaleToZero
+            })
+        );
+        assert_eq!(catalogue.spec(FaultKind::ScaleToZero), None);
+    }
+
+    #[test]
+    fn the_target_is_checked_before_the_intensity() {
+        let catalogue = restricted();
+
+        assert!(matches!(
+            catalogue.validate(&attack(FaultKind::PodKill, Service::Gateway, Some(3))),
+            Err(AttackError::TargetNotAllowed { .. })
+        ));
+    }
+
+    #[test]
+    fn the_first_entry_of_a_kind_wins() {
+        let standard = Catalogue::standard();
+        let open = standard.spec(FaultKind::PodKill).unwrap().clone();
+        let mut closed = open.clone();
+        closed.targets = Vec::new();
+        let catalogue = Catalogue::new(vec![closed, open]);
+
+        assert!(catalogue
+            .validate(&attack(FaultKind::PodKill, Service::Tasks, None))
+            .is_err());
+    }
+
+    #[test]
+    fn the_justification_is_not_a_rule_of_the_catalogue() {
+        let mut empty = attack(FaultKind::PodKill, Service::Tasks, None);
+        empty.justification = String::new();
+
+        assert!(Catalogue::standard().validate(&empty).is_ok());
+    }
+
+    /// What Red sees is what the referee enforces: every attack that can be
+    /// drawn from the description is accepted, and one step outside the
+    /// described bounds is refused.
+    #[test]
+    fn every_attack_drawn_from_the_description_is_valid() {
+        let catalogue = Catalogue::standard();
+        let described: Catalogue =
+            serde_json::from_value(serde_json::to_value(&catalogue).unwrap()).unwrap();
+        let mut drawn = 0;
+
+        for spec in described.faults() {
+            for &target in &spec.targets {
+                let intensities: Vec<Option<u32>> = match &spec.intensity {
+                    None => vec![None],
+                    Some(parameter) => (parameter.min..=parameter.max)
+                        .map(Some)
+                        .chain([None])
+                        .collect(),
+                };
+                for intensity in intensities {
+                    let validated = catalogue
+                        .validate(&attack(spec.kind, target, intensity))
+                        .unwrap();
+                    assert_eq!(validated.kind(), spec.kind);
+                    assert_eq!(validated.target(), target);
+                    drawn += 1;
+                }
+                if let Some(parameter) = &spec.intensity {
+                    for outside in [parameter.min - 1, parameter.max + 1] {
+                        assert!(catalogue
+                            .validate(&attack(spec.kind, target, Some(outside)))
+                            .is_err());
+                    }
+                }
+            }
+        }
+
+        assert!(drawn > 24, "{drawn}");
+    }
+
+    #[test]
+    fn messages_say_which_rule_was_broken() {
+        let cases = [
+            (
+                AttackError::KindNotInCatalogue {
+                    kind: FaultKind::CpuStress,
+                },
+                "the fault `cpu_stress` is not in the catalogue",
+            ),
+            (
+                AttackError::TargetNotAllowed {
+                    kind: FaultKind::PodKill,
+                    target: Service::Gateway,
+                    allowed: vec![Service::Tasks, Service::Notifier],
+                },
+                "the fault `pod_kill` cannot target `gateway`: allowed targets are `tasks`, `notifier`",
+            ),
+            (
+                AttackError::TargetNotAllowed {
+                    kind: FaultKind::PodKill,
+                    target: Service::Gateway,
+                    allowed: vec![],
+                },
+                "the fault `pod_kill` cannot target `gateway`: allowed targets are none",
+            ),
+            (
+                AttackError::IntensityOutOfBounds {
+                    kind: FaultKind::NetworkLatency,
+                    intensity: 5_000,
+                    min: 200,
+                    max: 1_000,
+                    unit: Unit::Milliseconds,
+                },
+                "intensity 5000 is out of bounds for `network_latency`: expected 200 to 1000 ms",
+            ),
+            (
+                AttackError::IntensityOutOfBounds {
+                    kind: FaultKind::PacketLoss,
+                    intensity: 100,
+                    min: 10,
+                    max: 60,
+                    unit: Unit::Percent,
+                },
+                "intensity 100 is out of bounds for `packet_loss`: expected 10 to 60 %",
+            ),
+            (
+                AttackError::UnexpectedIntensity {
+                    kind: FaultKind::ScaleToZero,
+                    intensity: 3,
+                },
+                "the fault `scale_to_zero` takes no intensity, got 3: leave it out",
+            ),
+        ];
+
+        for (error, message) in cases {
+            assert_eq!(error.to_string(), message);
+        }
+    }
+}

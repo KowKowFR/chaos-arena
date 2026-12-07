@@ -38,9 +38,10 @@
 //! - Kubernetes then gives the restored ReplicaSet a new, highest revision
 //!   number. So a second rollback in a row undoes the first one, and
 //!   revision numbers are not contiguous.
-//! - Only a change of the pod template creates a revision. A restart and a
-//!   new memory limit each create one; scaling does not. After "bad config,
-//!   then restart", a rollback therefore returns to the bad config.
+//! - Only a change of the pod template creates a revision. A restart, a new
+//!   memory limit and a changed environment variable each create one;
+//!   scaling does not. After "bad config, then restart", a rollback
+//!   therefore returns to the bad config.
 //! - Only the pod template is restored: the replica count and the
 //!   annotations of the deployment (among them `kubernetes.io/change-cause`)
 //!   are left as they are.
@@ -69,7 +70,7 @@
 //!
 //! | Resource | Verbs | Used by |
 //! | --- | --- | --- |
-//! | `deployments` (`apps`) | `get`, `patch` | every deployment operation |
+//! | `deployments` (`apps`) | `get`, `patch` | every deployment operation, the environment variable included |
 //! | `replicasets` (`apps`) | `list` | rollout history, rollback |
 //! | `pods` | `get`, `list` | pods, describe |
 //! | `pods/log` | `get` | logs |
@@ -157,6 +158,23 @@ pub trait Cluster: Send + Sync {
         &self,
         service: Service,
         limit: MemoryLimit,
+    ) -> Result<(), ClusterError>;
+
+    /// Sets an environment variable of the container of a deployment, or
+    /// removes it when `value` is `None`. This creates a new revision and
+    /// replaces the pods, unless the variable already is as asked.
+    ///
+    /// The container is chosen like in
+    /// [`set_memory_limit`](Self::set_memory_limit). Only a variable written
+    /// in the pod template can be changed: one whose value comes from a
+    /// secret or a config map is refused by Kubernetes
+    /// ([`ClusterError::Invalid`]). Removing a variable that is not set
+    /// changes nothing and succeeds.
+    async fn set_env_var(
+        &self,
+        service: Service,
+        name: &str,
+        value: Option<&str>,
     ) -> Result<(), ClusterError>;
 
     /// Creates a custom object. Fails with [`ClusterError::Conflict`] if an
