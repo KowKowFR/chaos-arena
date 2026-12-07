@@ -4,6 +4,7 @@
 //!
 //! - [`config`]: settings read from the environment and validated at startup.
 //! - [`telemetry`]: log output through `tracing`.
+//! - [`db`]: the PostgreSQL schema, its migrations and the typed queries.
 //! - [`state`]: [`AppState`], what every handler can reach.
 //! - [`error`]: [`ApiError`], the one error type and JSON error body of the API.
 //! - `routes`: the HTTP routes, one module per group, assembled by [`app`].
@@ -16,6 +17,7 @@ use axum::Router;
 use tower_http::trace::TraceLayer;
 
 pub mod config;
+pub mod db;
 pub mod error;
 mod routes;
 pub mod server;
