@@ -83,6 +83,7 @@ mod client;
 mod conversation;
 mod error;
 mod retry;
+mod sse;
 mod tools;
 mod types;
 
@@ -90,6 +91,7 @@ pub use client::{Client, ClientBuilder, API_VERSION, DEFAULT_BASE_URL, DEFAULT_T
 pub use conversation::{NextStep, ToolResultsError, Truncation};
 pub use error::Error;
 pub use retry::{RetryPolicy, Sleeper, TokioSleeper};
+pub use sse::{SseDecoder, SseEvent};
 pub use tools::{ToolChoice, ToolDefinition, ToolResultBlock, ToolResultContent, ToolUseBlock};
 pub use types::{
     ContentBlock, Message, MessagesRequest, MessagesResponse, Role, StopDetails, StopReason,
