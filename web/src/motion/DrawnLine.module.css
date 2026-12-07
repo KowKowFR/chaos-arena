@@ -1,0 +1,21 @@
+/* Main data series (design/DESIGN.md §3): Blue line, Blue tint under it. */
+
+.area {
+  fill: var(--blS);
+}
+
+.line {
+  fill: none;
+  stroke: var(--bl);
+  stroke-width: 2.5;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+
+.halo {
+  fill: var(--blS);
+}
+
+.dot {
+  fill: var(--bl);
+}
