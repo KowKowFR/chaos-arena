@@ -1441,7 +1441,9 @@ name = "referee"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "async-trait",
  "axum",
+ "common",
  "serde",
  "serde_json",
  "thiserror",
