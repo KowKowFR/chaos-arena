@@ -1,0 +1,55 @@
+/* Stats row of the Home page (design/reference/01-home.dc.html). */
+
+.section {
+  padding-top: 88px;
+}
+
+/* One column on phones (design/DESIGN.md §7), then as many 220 px columns
+   as fit. */
+.grid {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 12px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* Marketing card: the hover lift comes from `.ca-lift`. The transition
+   repeats it and adds the theme color transitions it would drop. */
+.card {
+  padding: 22px 24px;
+  border: 1px solid var(--bd);
+  border-radius: var(--radius-lg);
+  background: var(--sf);
+  transition:
+    transform 0.45s var(--ease-out),
+    box-shadow 0.45s ease,
+    border-color 0.3s ease,
+    background-color 0.45s ease,
+    color 0.45s ease;
+}
+
+/* Big number. */
+.number {
+  font-size: 44px;
+  font-weight: 600;
+  letter-spacing: -0.045em;
+  font-variant-numeric: tabular-nums;
+}
+
+.healthy {
+  color: var(--gr);
+}
+
+.label {
+  margin-top: 4px;
+  color: var(--mu);
+  font-size: 14px;
+}
+
+@media (min-width: 768px) {
+  .grid {
+    grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  }
+}

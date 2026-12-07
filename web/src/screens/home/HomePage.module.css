@@ -1,0 +1,9 @@
+/* Home page (design/reference/01-home.dc.html). Each block brings its own
+   stylesheet. The line height is the one the mockup inherits (Geist's
+   default); blocks of running text set their own. `clip` keeps the marquee
+   and the lifted cards from widening the page without making the page a
+   scroll container, which the scroll reveal of the sections relies on. */
+.page {
+  overflow-x: clip;
+  line-height: 1.3;
+}

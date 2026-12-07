@@ -1,0 +1,64 @@
+{
+  "id": "msg_01XFDUDYJgAACzvnptvVoYEL",
+  "type": "message",
+  "role": "assistant",
+  "model": "claude-opus-5-5",
+  "content": [
+    {
+      "type": "thinking",
+      "thinking": "",
+      "signature": "EuYBCkQYAiJAgCs1le6/Pol5Z4/JMomVOouGrWdhYNsH3ukzUECbB6WQ"
+    },
+    {
+      "type": "text",
+      "text": "I'll check the weather in both cities and the current time."
+    },
+    {
+      "type": "tool_use",
+      "id": "toolu_01A09q90qw90lq917835lq9",
+      "caller": {
+        "type": "direct"
+      },
+      "name": "get_weather",
+      "input": {
+        "location": "San Francisco, CA",
+        "unit": "celsius"
+      }
+    },
+    {
+      "type": "tool_use",
+      "id": "toolu_01B7xk3mVq2fL8nP4tR6sYwZ",
+      "caller": {
+        "type": "direct"
+      },
+      "name": "get_time",
+      "input": {
+        "timezone": "Europe/Paris"
+      }
+    },
+    {
+      "type": "tool_use",
+      "id": "toolu_01C4hd8sNe5gT1jK9uW2vXyA",
+      "caller": {
+        "type": "direct"
+      },
+      "name": "get_weather",
+      "input": {
+        "location": "Paris",
+        "unit": "celsius"
+      }
+    }
+  ],
+  "stop_details": null,
+  "stop_reason": "tool_use",
+  "stop_sequence": null,
+  "usage": {
+    "cache_creation_input_tokens": 0,
+    "cache_read_input_tokens": 0,
+    "input_tokens": 618,
+    "output_tokens": 164,
+    "output_tokens_details": {
+      "thinking_tokens": 42
+    }
+  }
+}

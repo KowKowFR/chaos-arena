@@ -1,0 +1,63 @@
+/* Dark call-to-action band and footer of the Home page
+   (design/reference/01-home.dc.html). The band inverts the theme: text
+   color as background, page color as text. */
+
+.section {
+  padding-top: 120px;
+  padding-bottom: 96px;
+}
+
+.band {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 28px;
+  padding: 40px 24px;
+  border-radius: 24px;
+  background: var(--tx);
+  color: var(--bg);
+}
+
+.copy {
+  flex: 1 1 420px;
+  min-width: 0;
+}
+
+.title {
+  margin: 0;
+  font-size: 36px;
+  font-weight: 600;
+  letter-spacing: -0.03em;
+}
+
+.text {
+  margin: 12px 0 0;
+  font-size: 16px;
+  opacity: 0.7;
+}
+
+.footer {
+  border-top: 1px solid var(--bd);
+}
+
+.footerRow {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 12px;
+  padding-top: 26px;
+  padding-bottom: 26px;
+  color: var(--mu);
+  font-size: 13px;
+}
+
+.version {
+  font-family: var(--font-mono);
+}
+
+@media (min-width: 768px) {
+  .band {
+    padding: 56px 48px;
+  }
+}

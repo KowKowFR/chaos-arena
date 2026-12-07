@@ -20,6 +20,9 @@ claude = { path = "crates/claude" }
 common = { path = "crates/common" }
 futures = "0.3"
 gateway = { path = "crates/gateway" }
+http = "1"
+k8s-openapi = "0.29"
+kube = { version = "5", default-features = false }
 metrics = "0.25"
 # Only the recorder and its text rendering: the HTTP listener and the push
 # gateway of the default features are not used.
