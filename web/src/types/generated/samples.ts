@@ -248,6 +248,7 @@ export const samples = {
     "round_not_found",
     "method_not_allowed",
     "tournament_running",
+    "tournament_not_running",
     "series_full",
     "invalid_config",
     "internal",
@@ -1734,6 +1735,7 @@ export const samples = {
     "attack_timed_out",
     "in_progress_timed_out",
     "recovering_timed_out",
+    "stopped",
   ],
   RoundStep: [
     {

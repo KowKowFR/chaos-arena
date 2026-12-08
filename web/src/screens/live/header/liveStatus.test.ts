@@ -28,4 +28,21 @@ describe("liveStatus", () => {
       expect(liveStatus(connection, hasRound, phase)).toBe(expected);
     },
   );
+
+  it.each<[ConnectionStatus, boolean, Phase | null, LiveStatus]>([
+    // No round, or the last one over: nothing else will be played.
+    ["open", false, null, "stopped"],
+    ["open", true, "finished", "stopped"],
+    // The end of the round has not reached the stream yet.
+    ["open", true, "in_progress", "live"],
+    ["open", true, null, "live"],
+    // The connection still decides first.
+    ["reconnecting", true, "finished", "reconnecting"],
+    ["connecting", false, null, "connecting"],
+  ])(
+    "connection %s, round %s in %s, tournament stopped: %s",
+    (connection, hasRound, phase, expected) => {
+      expect(liveStatus(connection, hasRound, phase, true)).toBe(expected);
+    },
+  );
 });

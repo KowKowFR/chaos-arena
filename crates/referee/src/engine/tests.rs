@@ -2119,3 +2119,7 @@ async fn without_a_scoring_every_score_stays_zero() {
 // --- Blue's tools ------------------------------------------------------------------
 
 mod tools;
+
+// --- The operator's stop -------------------------------------------------------------
+
+mod stop;

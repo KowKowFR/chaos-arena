@@ -245,13 +245,14 @@ impl Llm for BadKey {
 }
 
 /// A referee client that changes the round right before tool call number
-/// `at` reaches it, as a timeout or the other side would, or loses the
-/// answer to the first call.
+/// `at` reaches it, as a timeout or the other side would, or right after it
+/// answered it, or loses the answer to the first call.
 struct Meddling {
     fake: FakeReferee,
     inner: FakeClient,
     at: usize,
     change: fn(&FakeReferee),
+    after_answer: bool,
     lose_first_answer: bool,
     calls: AtomicUsize,
     lost: AtomicBool,
@@ -264,9 +265,19 @@ impl Meddling {
             inner: fake.client(Side::Blue),
             at,
             change,
+            after_answer: false,
             lose_first_answer: false,
             calls: AtomicUsize::new(0),
             lost: AtomicBool::new(false),
+        }
+    }
+
+    /// Changes the round once tool call number `at` is answered: what an
+    /// operator who stops the tournament while the tool runs does.
+    fn changing_after(fake: &FakeReferee, at: usize, change: fn(&FakeReferee)) -> Self {
+        Self {
+            after_answer: true,
+            ..Self::changing_at(fake, at, change)
         }
     }
 
@@ -308,10 +319,13 @@ impl Referee for Meddling {
         request: &ToolRequest,
     ) -> Result<ToolResponse, RefereeError> {
         let number = self.calls.fetch_add(1, Ordering::SeqCst) + 1;
-        if number == self.at {
+        if number == self.at && !self.after_answer {
             (self.change)(&self.fake);
         }
         let answer = self.inner.call_tool(round, key, request).await;
+        if number == self.at && self.after_answer {
+            (self.change)(&self.fake);
+        }
         if self.lose_first_answer && !self.lost.swap(true, Ordering::SeqCst) {
             return Err(RefereeError::Transport {
                 source: "the answer was lost".into(),
@@ -887,6 +901,62 @@ async fn a_round_that_finishes_in_the_middle_of_the_calls_ends_everything() {
         .iter()
         .all(|recorded| matches!(recorded.request, Request::Usage { .. })));
     assert_eq!(table.referee.usages().len(), 1);
+    table.assert_fair();
+    table.model.assert_script_finished();
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_round_stopped_while_a_tool_ran_gets_no_other_model_call() {
+    let table = Table::new(Rules::default());
+    table
+        .referee
+        .start_round_with_fault(fault(FaultKind::ScaleToZero, Service::Notifier));
+    table.model.script([
+        ScriptedTurn::tool_call("pods", json!({})).reasoning("Which pods run?"),
+        declare("notifier", "scale_to_zero"),
+    ]);
+    // The operator stops the tournament while `pods` runs: its answer
+    // still comes back.
+    let referee = Meddling::changing_after(&table.referee, 1, FakeReferee::finish_round);
+    let mut blue = table.blue_with(table.model.clone(), referee, config());
+
+    let summary = table.play(&mut blue).await;
+
+    assert_eq!(summary.end, RoundEnd::RoundFinished);
+    assert_eq!((summary.turns, summary.calls.allowed), (1, 1));
+    // The model was asked once: the answer of `pods` never reached it.
+    assert_eq!(table.model.requests().len(), 1);
+    assert_eq!(table.model.remaining(), 1);
+    assert_eq!(table.tool_requests().len(), 1);
+    assert_eq!(table.referee.usages().len(), 1);
+    table.assert_fair();
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_round_that_goes_on_after_a_tool_asks_the_model_again() {
+    let table = Table::new(Rules::default());
+    table
+        .referee
+        .start_round_with_fault(fault(FaultKind::ScaleToZero, Service::Notifier));
+    table.model.script([
+        ScriptedTurn::tool_call("pods", json!({})),
+        declare("notifier", "scale_to_zero"),
+        ScriptedTurn::answer("Solved."),
+    ]);
+    let mut blue = table.blue(config());
+
+    let summary = table.play(&mut blue).await;
+
+    assert_eq!(summary.end, RoundEnd::Solved);
+    assert_eq!(table.model.requests().len(), 3);
+    // One look at the round before each model call but the first.
+    let looks = table
+        .referee
+        .requests()
+        .iter()
+        .filter(|recorded| matches!(&recorded.request, Request::CurrentRound { after: None, .. }))
+        .count();
+    assert!(looks >= 2, "{looks}");
     table.assert_fair();
     table.model.assert_script_finished();
 }

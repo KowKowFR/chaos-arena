@@ -115,6 +115,79 @@
         }
       }
     },
+    "/api/tournaments/{id}/stop": {
+      "post": {
+        "tags": [
+          "tournaments"
+        ],
+        "summary": "Stops the running tournament.",
+        "description": "The round being played, if any, ends at once without a winner (outcome\n`stopped`) and its fault is removed like after any other round; no other\nround opens. The tournament is recorded `stopped` with the reason\n`stopped by the operator`, before the answer. Stopping a tournament that\nis already stopped changes nothing and answers it as it is, so the\nrequest can be sent again safely.",
+        "operationId": "stop_tournament",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The tournament.",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/TournamentId"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The tournament, `stopped`: by this request, or before it.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Tournament"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`invalid_request`: the id is not a UUID.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`tournament_not_found`: no tournament has this id.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`tournament_not_running`: the tournament played its last round: it is finished, or ends once that round is cleaned up.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "`internal`: the referee failed; nothing was changed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/tournaments/{id}/results": {
       "get": {
         "tags": [
@@ -565,7 +638,7 @@
       },
       "DefenceStats": {
         "type": "object",
-        "description": "How Blue did over a set of rounds: the numbers of the KPI cards, of the\nbars and of the per-fault table of the Results screen.\n\n# Which rounds count\n\nOnly rounds that are **finished** and in which **an attack was applied**\n(see `RoundOutcome::had_attack`).\nA round that is still being played counts for nothing, so the statistics\nnever give away the fault of the current round. `rounds` is that number,\nand the denominator of every rate below.\n\n# Rates\n\nA rate travels as its two integers, because the screens print both\n(\"19 / 20\" and \"95 %\") and because counts can be added up across kinds of\nfault where percentages cannot:\n\n| Rate | Numerator | Denominator |\n| --- | --- | --- |\n| resolution rate | `resolved` | `rounds` |\n| correct diagnosis rate | `diagnosed` | `rounds` |\n| detection rate | `detected` | `rounds` |\n\nWith `rounds` at zero there is no rate (the screens show a dash), not a\nrate of zero; `DefenceStats::resolution_rate` and\n`DefenceStats::diagnosis_rate` return `None`.\n\n```json\n{\n  \"rounds\": 20,\n  \"resolved\": 14,\n  \"detected\": 18,\n  \"detection_median_ms\": 41000,\n  \"diagnosed\": 16,\n  \"recovery_median_ms\": 168000,\n  \"useless_actions\": 9,\n  \"blue_tokens\": 858200,\n  \"blue_tokens_per_resolved_round\": 61300\n}\n```",
+        "description": "How Blue did over a set of rounds: the numbers of the KPI cards, of the\nbars and of the per-fault table of the Results screen.\n\n# Which rounds count\n\nOnly rounds that are **finished**, in which **an attack was applied**,\nand that were **played to their end** (see\n`RoundOutcome::counts`). A round that is\nstill being played counts for nothing, so the statistics never give away\nthe fault of the current round; neither does a round that was stopped.\n`rounds` is that number, and the denominator of every rate below.\n\n# Rates\n\nA rate travels as its two integers, because the screens print both\n(\"19 / 20\" and \"95 %\") and because counts can be added up across kinds of\nfault where percentages cannot:\n\n| Rate | Numerator | Denominator |\n| --- | --- | --- |\n| resolution rate | `resolved` | `rounds` |\n| correct diagnosis rate | `diagnosed` | `rounds` |\n| detection rate | `detected` | `rounds` |\n\nWith `rounds` at zero there is no rate (the screens show a dash), not a\nrate of zero; `DefenceStats::resolution_rate` and\n`DefenceStats::diagnosis_rate` return `None`.\n\n```json\n{\n  \"rounds\": 20,\n  \"resolved\": 14,\n  \"detected\": 18,\n  \"detection_median_ms\": 41000,\n  \"diagnosed\": 16,\n  \"recovery_median_ms\": 168000,\n  \"useless_actions\": 9,\n  \"blue_tokens\": 858200,\n  \"blue_tokens_per_resolved_round\": 61300\n}\n```",
         "required": [
           "rounds",
           "resolved",
@@ -682,7 +755,7 @@
       },
       "ErrorCode": {
         "type": "string",
-        "description": "Why the referee did not serve a request: a stable identifier, meant for programs. Each code of the contract has one HTTP status: `invalid_request` 400, `not_found` 404, `tournament_not_found` 404, `round_not_found` 404, `method_not_allowed` 405, `tournament_running` 409, `series_full` 409, `invalid_config` 422, `internal` 500. The vocabulary is open: a client must accept a code it does not know and falls back on the HTTP status.",
+        "description": "Why the referee did not serve a request: a stable identifier, meant for programs. Each code of the contract has one HTTP status: `invalid_request` 400, `not_found` 404, `tournament_not_found` 404, `round_not_found` 404, `method_not_allowed` 405, `tournament_running` 409, `tournament_not_running` 409, `series_full` 409, `invalid_config` 422, `internal` 500. The vocabulary is open: a client must accept a code it does not know and falls back on the HTTP status.",
         "examples": [
           "invalid_request",
           "not_found",
@@ -690,6 +763,7 @@
           "round_not_found",
           "method_not_allowed",
           "tournament_running",
+          "tournament_not_running",
           "series_full",
           "invalid_config",
           "internal"
@@ -1237,13 +1311,14 @@
       },
       "RoundOutcome": {
         "type": "string",
-        "description": "How a round ended.\n\nIn JSON each outcome is its snake_case name. The five values are the five\nways the referee's round state machine reaches `finished`:\n\n| JSON | The round ended because | Winner |\n| --- | --- | --- |\n| `\"recovered\"` | the SLOs came back to green after a correct diagnosis | Blue |\n| `\"open_timed_out\"` | the target was not calm in time; no attack was applied | none |\n| `\"attack_timed_out\"` | Red applied no attack in time | Blue |\n| `\"in_progress_timed_out\"` | Blue gave no correct diagnosis in time | Red |\n| `\"recovering_timed_out\"` | the diagnosis was correct but the SLOs stayed red | Red |\n\nThe winner column is the referee's rule and travels in\n`Round::winner`; it is repeated here for readers only.",
+        "description": "How a round ended.\n\nIn JSON each outcome is its snake_case name. The six values are the six\nways the referee's round state machine reaches `finished`:\n\n| JSON | The round ended because | Winner |\n| --- | --- | --- |\n| `\"recovered\"` | the SLOs came back to green after a correct diagnosis | Blue |\n| `\"open_timed_out\"` | the target was not calm in time; no attack was applied | none |\n| `\"attack_timed_out\"` | Red applied no attack in time | Blue |\n| `\"in_progress_timed_out\"` | Blue gave no correct diagnosis in time | Red |\n| `\"recovering_timed_out\"` | the diagnosis was correct but the SLOs stayed red | Red |\n| `\"stopped\"` | the operator stopped the tournament while the round was played | none |\n\nThe winner column is the referee's rule and travels in\n`Round::winner`; it is repeated here for readers only.",
         "enum": [
           "recovered",
           "open_timed_out",
           "attack_timed_out",
           "in_progress_timed_out",
-          "recovering_timed_out"
+          "recovering_timed_out",
+          "stopped"
         ]
       },
       "RoundStep": {
@@ -1691,7 +1766,7 @@
               "string",
               "null"
             ],
-            "description": "Why the referee stopped the tournament before its last round, for\npeople. `null` unless the status is `stopped`."
+            "description": "Why the tournament was stopped before its last round, for people:\n`Tournament::OPERATOR_STOP_REASON` when the operator stopped it,\nthe referee's own reason otherwise. `null` unless the status is\n`stopped`."
           }
         }
       },
@@ -2142,7 +2217,7 @@
     },
     {
       "name": "tournaments",
-      "description": "Creating a tournament and reading its results."
+      "description": "Creating a tournament, stopping it and reading its results."
     },
     {
       "name": "rounds",

@@ -14,7 +14,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use common::agent_api::{AttackVerdict, IdempotencyKey, ToolRequest};
-use common::read_api::{BluePlayer, RedPlayer, TournamentConfig, TournamentStatus};
+use common::read_api::{
+    BluePlayer, RedPlayer, RoundOutcome, StepDetail, Tournament, TournamentConfig, TournamentStatus,
+};
 use common::{
     Attack, Diagnosis, DiagnosisOutcome, EventPayload, FaultKind, Phase, RefusalReason, Round,
     ScoreUpdate, Service, Side, ToolCall, ToolCallId, ToolName, ToolVerdict,
@@ -673,6 +675,108 @@ async fn a_scored_round_is_recorded_with_its_rules_its_score_and_its_facts() {
     );
 
     engine.shutdown().await;
+    bus.shutdown().await;
+    pool.close().await;
+    test_db.drop().await;
+}
+
+#[tokio::test]
+async fn a_stop_is_recorded_at_once_survives_a_restart_and_reads_as_stopped() {
+    let Some((test_db, pool)) = TestDb::migrated().await else {
+        return;
+    };
+    let bus = bus(&pool);
+    let cluster = cluster();
+    let first = engine(&pool, &bus, &cluster).await;
+    let tournament = first.create_tournament(config(3)).await.unwrap();
+    let round = wait_for(&first, Phase::Attack).await;
+    first.attack(round.id, key(1), latency()).await.unwrap();
+    wait_for(&first, Phase::InProgress).await;
+    assert_eq!(cluster.objects().len(), 1);
+
+    let stopped = first.stop_tournament(tournament.id).await.unwrap();
+
+    // Recorded before the answer: the tournament, and the round finished
+    // without a winner at the same instant, marked stopped.
+    assert_eq!(stopped.status, TournamentStatus::Stopped);
+    assert_eq!(
+        stopped.stop_reason.as_deref(),
+        Some(Tournament::OPERATOR_STOP_REASON)
+    );
+    assert_eq!(
+        tournaments::find(&pool, tournament.id).await.unwrap(),
+        Some(stopped.clone())
+    );
+    let row = rounds::find(&pool, round.id).await.unwrap().unwrap();
+    assert_eq!((row.phase, row.winner), (Phase::Finished, None));
+    assert_eq!(row.finished_at, stopped.ended_at);
+    assert_eq!(
+        rounds::find_stopped(&pool, round.id).await.unwrap(),
+        Some(true)
+    );
+    // Its end is stored like any end.
+    let names: Vec<&str> = events::list_for_round(&pool, round.id)
+        .await
+        .unwrap()
+        .iter()
+        .map(|event| event.payload.name())
+        .filter(|name| *name != "slo.sample")
+        .collect();
+    assert_eq!(
+        names[names.len() - 3..],
+        ["round.phase", "score.updated", "round.finished"]
+    );
+    // The cleanup removes the fault.
+    timeout(DEADLINE, async {
+        while !cluster.objects().is_empty() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("the fault of the stopped round was never removed");
+
+    // A referee that restarts does not resume it, and opens no round.
+    first.shutdown().await;
+    let second = engine(&pool, &bus, &cluster).await;
+    assert!(tournaments::running(&pool).await.unwrap().is_empty());
+    assert_eq!(
+        second.snapshot().round.map(|shown| (shown.id, shown.phase)),
+        Some((round.id, Phase::Finished))
+    );
+    assert_eq!(
+        second.stop_tournament(tournament.id).await.unwrap(),
+        stopped
+    );
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(count(&pool, "SELECT count(*) FROM rounds").await, 1);
+    assert_eq!(
+        count(
+            &pool,
+            "SELECT count(*) FROM injections WHERE removed_at IS NULL"
+        )
+        .await,
+        0
+    );
+
+    // The read API tells what happened.
+    let results = referee::read_api::results::results(&pool, tournament.id)
+        .await
+        .unwrap();
+    let matchup = &results.matchups[0];
+    assert_eq!(matchup.tournament, stopped);
+    assert_eq!(matchup.rounds[0].outcome, Some(RoundOutcome::Stopped));
+    assert_eq!(matchup.rounds[0].attack, Some(latency()));
+    assert_eq!((matchup.rounds_finished, matchup.rounds_won.none), (1, 1));
+    assert_eq!(matchup.overall.rounds, 0);
+    let log = referee::read_api::log::log(&pool, round.id).await.unwrap();
+    assert_eq!(
+        log.steps.last().map(|step| &step.detail),
+        Some(&StepDetail::Finished {
+            outcome: RoundOutcome::Stopped
+        })
+    );
+
+    second.shutdown().await;
     bus.shutdown().await;
     pool.close().await;
     test_db.drop().await;

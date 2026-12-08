@@ -1,12 +1,13 @@
 //! The round state machine.
 //!
 //! A round moves through the five phases of [`Phase`] in order, and every
-//! phase but the last has a timeout that ends the round:
+//! phase but the last has a timeout that ends the round, as does a stop of
+//! its tournament by the operator:
 //!
 //! ```text
 //! open ───► attack ───► in_progress ───► recovering ───► finished
 //!   │          │             │               │               ▲
-//!   └──────────┴─────────────┴───────────────┴── timeout ────┘
+//!   └──────────┴─────────────┴───────────────┴─ timeout, stop ┘
 //! ```
 //!
 //! This module is the pure core of that machine. [`RoundState::apply`] takes
@@ -28,6 +29,7 @@
 //! | `attack`      | [`Input::Tick`] at the deadline  | `finished`    | [`Outcome::AttackTimedOut`], Blue wins |
 //! | `in_progress` | [`Input::Tick`] at the deadline  | `finished`    | [`Outcome::InProgressTimedOut`], Red wins |
 //! | `recovering`  | [`Input::Tick`] at the deadline  | `finished`    | [`Outcome::RecoveringTimedOut`], Red wins |
+//! | any but `finished` | [`Input::Stop`]             | `finished`    | [`Outcome::Stopped`], no winner        |
 //!
 //! Every other pair of a phase and a command is a
 //! [`TransitionError::InvalidTransition`]. [`Input::Tick`] is accepted in
@@ -142,8 +144,8 @@ impl Default for RoundConfig {
     }
 }
 
-/// What can happen to a round: four commands, one per forward transition, and
-/// the passing of time.
+/// What can happen to a round: four commands, one per forward transition,
+/// the operator's stop, and the passing of time.
 ///
 /// A command reports something the referee has already done or observed. The
 /// machine does not check the fact itself (it has no access to the cluster,
@@ -180,6 +182,11 @@ pub enum Input {
     /// rule; the machine only bounds the wait with the timeout of
     /// `recovering`.
     SlosGreen,
+    /// The operator stopped the tournament: the round ends at once, in
+    /// whatever phase it is, `→ finished` with [`Outcome::Stopped`] and no
+    /// winner. Like the other commands it is refused from the deadline of
+    /// the phase on: the round has then timed out, which a tick records.
+    Stop,
     /// Time has passed. Accepted in every phase; moves the round to
     /// `finished` when the deadline of its phase is reached and changes
     /// nothing otherwise.
@@ -188,11 +195,12 @@ pub enum Input {
 
 impl Input {
     /// Every input, in declaration order.
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
         Self::CalmConfirmed,
         Self::AttackApplied,
         Self::DiagnosisCorrect,
         Self::SlosGreen,
+        Self::Stop,
         Self::Tick,
     ];
 
@@ -204,6 +212,7 @@ impl Input {
             Self::AttackApplied => "attack_applied",
             Self::DiagnosisCorrect => "diagnosis_correct",
             Self::SlosGreen => "slos_green",
+            Self::Stop => "stop",
             Self::Tick => "tick",
         }
     }
@@ -224,9 +233,10 @@ impl fmt::Display for Input {
 ///   after a correct diagnosis. The fault of a round that times out in
 ///   `in_progress` is still active when the round finishes: removing it is
 ///   left to the round cleanup.
-/// - A round cannot be abandoned: it ends through its transitions or through
-///   a timeout, [`RoundConfig::max_round_duration`] after it was opened at
-///   the latest.
+/// - A round is never abandoned by the referee: it ends through its
+///   transitions or through a timeout, [`RoundConfig::max_round_duration`]
+///   after it was opened at the latest, unless the operator stops its
+///   tournament first ([`Outcome::Stopped`]).
 /// - A timeout is charged to the side the round was waiting for: Red in
 ///   `attack`, Blue in `in_progress` and in `recovering`. In `open` neither
 ///   side has played yet, so the round has no winner.
@@ -248,16 +258,21 @@ pub enum Outcome {
     /// The diagnosis was correct and the fault lifted, but the SLOs did not
     /// come back to green in time. Red wins.
     RecoveringTimedOut,
+    /// The operator stopped the tournament while the round was played. The
+    /// round was cut short: nobody won it, and the fault it may have is
+    /// removed by the cleanup, as after any other end.
+    Stopped,
 }
 
 impl Outcome {
     /// Every outcome, in declaration order.
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
         Self::Recovered,
         Self::OpenTimedOut,
         Self::AttackTimedOut,
         Self::InProgressTimedOut,
         Self::RecoveringTimedOut,
+        Self::Stopped,
     ];
 
     /// The side that wins a round ending this way, or `None` when the round
@@ -267,16 +282,16 @@ impl Outcome {
         match self {
             Self::Recovered | Self::AttackTimedOut => Some(Side::Blue),
             Self::InProgressTimedOut | Self::RecoveringTimedOut => Some(Side::Red),
-            Self::OpenTimedOut => None,
+            Self::OpenTimedOut | Self::Stopped => None,
         }
     }
 
     /// The phase whose timeout ended the round, or `None` when the round ran
-    /// to its end.
+    /// to its end or was stopped.
     #[must_use]
     pub const fn timed_out_phase(self) -> Option<Phase> {
         match self {
-            Self::Recovered => None,
+            Self::Recovered | Self::Stopped => None,
             Self::OpenTimedOut => Some(Phase::Open),
             Self::AttackTimedOut => Some(Phase::Attack),
             Self::InProgressTimedOut => Some(Phase::InProgress),
@@ -443,6 +458,7 @@ impl RoundState {
             (Phase::Attack, Input::AttackApplied) => Some(Phase::InProgress),
             (Phase::InProgress, Input::DiagnosisCorrect) => Some(Phase::Recovering),
             (Phase::Recovering, Input::SlosGreen) => Some(Phase::Finished),
+            (phase, Input::Stop) if phase != Phase::Finished => Some(Phase::Finished),
             _ => return Err(invalid),
         };
 
@@ -475,7 +491,10 @@ impl RoundState {
                 at,
             }),
             Some(to) => {
-                let outcome = (to == Phase::Finished).then_some(Outcome::Recovered);
+                let outcome = match input {
+                    Input::Stop => Some(Outcome::Stopped),
+                    _ => (to == Phase::Finished).then_some(Outcome::Recovered),
+                };
                 Ok(self.moved(to, at, outcome))
             }
             None if expired => Ok(self.moved(Phase::Finished, deadline, Some(timeout_outcome))),
@@ -581,8 +600,11 @@ mod tests {
 
     use Expected::{Invalid, Moves, Stays};
 
+    /// The operator's stop, in a phase that is not `finished`.
+    const STOPPED: Expected = Moves(Phase::Finished, Some(Outcome::Stopped));
+
     /// Every pair of a phase and an input, before the deadline of the phase.
-    const TABLE: [(Phase, Input, Expected); 25] = [
+    const TABLE: [(Phase, Input, Expected); 30] = [
         (
             Phase::Open,
             Input::CalmConfirmed,
@@ -591,6 +613,7 @@ mod tests {
         (Phase::Open, Input::AttackApplied, Invalid),
         (Phase::Open, Input::DiagnosisCorrect, Invalid),
         (Phase::Open, Input::SlosGreen, Invalid),
+        (Phase::Open, Input::Stop, STOPPED),
         (Phase::Open, Input::Tick, Stays),
         (Phase::Attack, Input::CalmConfirmed, Invalid),
         (
@@ -600,6 +623,7 @@ mod tests {
         ),
         (Phase::Attack, Input::DiagnosisCorrect, Invalid),
         (Phase::Attack, Input::SlosGreen, Invalid),
+        (Phase::Attack, Input::Stop, STOPPED),
         (Phase::Attack, Input::Tick, Stays),
         (Phase::InProgress, Input::CalmConfirmed, Invalid),
         (Phase::InProgress, Input::AttackApplied, Invalid),
@@ -609,6 +633,7 @@ mod tests {
             Moves(Phase::Recovering, None),
         ),
         (Phase::InProgress, Input::SlosGreen, Invalid),
+        (Phase::InProgress, Input::Stop, STOPPED),
         (Phase::InProgress, Input::Tick, Stays),
         (Phase::Recovering, Input::CalmConfirmed, Invalid),
         (Phase::Recovering, Input::AttackApplied, Invalid),
@@ -618,16 +643,20 @@ mod tests {
             Input::SlosGreen,
             Moves(Phase::Finished, Some(Outcome::Recovered)),
         ),
+        (Phase::Recovering, Input::Stop, STOPPED),
         (Phase::Recovering, Input::Tick, Stays),
         (Phase::Finished, Input::CalmConfirmed, Invalid),
         (Phase::Finished, Input::AttackApplied, Invalid),
         (Phase::Finished, Input::DiagnosisCorrect, Invalid),
         (Phase::Finished, Input::SlosGreen, Invalid),
+        (Phase::Finished, Input::Stop, Invalid),
         (Phase::Finished, Input::Tick, Stays),
     ];
 
     /// The phases that can time out, with the command that leaves each of
-    /// them and the outcome of its timeout.
+    /// them and the outcome of its timeout. A stop is refused from the
+    /// deadline on like these commands (see
+    /// `a_stop_after_the_deadline_is_too_late`).
     const TIMEOUTS: [(Phase, Input, Outcome); 4] = [
         (Phase::Open, Input::CalmConfirmed, Outcome::OpenTimedOut),
         (Phase::Attack, Input::AttackApplied, Outcome::AttackTimedOut),
@@ -683,6 +712,7 @@ mod tests {
     fn exactly_four_commands_move_a_round_forward() {
         let legal: Vec<(Phase, Input, Phase)> = TABLE
             .iter()
+            .filter(|(_, input, _)| *input != Input::Stop)
             .filter_map(|(phase, input, expected)| match expected {
                 Moves(to, _) => Some((*phase, *input, *to)),
                 _ => None,
@@ -702,6 +732,27 @@ mod tests {
                 (Phase::Recovering, Input::SlosGreen, Phase::Finished),
             ]
         );
+    }
+
+    #[test]
+    fn a_stop_ends_the_round_at_once_in_every_phase_but_finished() {
+        let elapsed = Duration::from_secs(5);
+        let at = start() + elapsed;
+
+        for config in configs() {
+            for (phase, _, _) in TIMEOUTS {
+                let step = state(phase).apply(Input::Stop, at, &config).unwrap();
+
+                // Dated when it is given, not at a deadline: the round ends
+                // when the operator stopped it.
+                assert_eq!(
+                    Ok(step),
+                    moved(phase, Phase::Finished, at, elapsed, Some(Outcome::Stopped)),
+                    "{phase}"
+                );
+                assert_eq!(Outcome::Stopped.winner(), None);
+            }
+        }
     }
 
     #[test]
@@ -797,6 +848,32 @@ mod tests {
                         moved(phase, Phase::Finished, deadline, timeout, Some(outcome))
                     );
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn a_stop_after_the_deadline_is_too_late() {
+        for config in configs() {
+            for (phase, _, outcome) in TIMEOUTS {
+                let timeout = config.timeout(phase).unwrap();
+                let deadline = start() + timeout;
+
+                assert_eq!(
+                    state(phase).apply(Input::Stop, deadline, &config),
+                    Err(TransitionError::PhaseExpired {
+                        phase,
+                        input: Input::Stop,
+                        deadline,
+                        at: deadline,
+                    }),
+                    "{phase}"
+                );
+                // The round timed out first: a tick records it.
+                assert_eq!(
+                    state(phase).apply(Input::Tick, deadline, &config),
+                    moved(phase, Phase::Finished, deadline, timeout, Some(outcome))
+                );
             }
         }
     }
@@ -1159,6 +1236,7 @@ mod tests {
                 Some(Side::Red),
                 Some(Phase::Recovering),
             ),
+            (Outcome::Stopped, None, None),
         ];
 
         assert_eq!(table.map(|(outcome, _, _)| outcome), Outcome::ALL);
@@ -1190,6 +1268,7 @@ mod tests {
                 "attack_applied",
                 "diagnosis_correct",
                 "slos_green",
+                "stop",
                 "tick",
             ]
         );

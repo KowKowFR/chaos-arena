@@ -158,4 +158,25 @@ describe("describeApiError, for a write", () => {
     expect(description.title).toBe("A tournament is already running");
     expect(description.canRetry).toBe(false);
   });
+
+  it("says when the tournament to stop is not running", () => {
+    const description = describeApiError(
+      error({
+        kind: "rejected",
+        status: 409,
+        code: "tournament_not_running",
+        refereeMessage: "the tournament is finished",
+      }),
+      "write",
+    );
+
+    expect(description.title).toBe("This tournament is not running");
+    expect(description.text).toBe(
+      "It has played its last round: there is nothing left to stop.",
+    );
+    expect(description.quote).toBe(
+      "The referee says: the tournament is finished",
+    );
+    expect(description.canRetry).toBe(false);
+  });
 });

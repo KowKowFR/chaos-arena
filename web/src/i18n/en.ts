@@ -103,6 +103,10 @@ export const en = {
         title: "A tournament is already running",
         text: "The referee plays one tournament at a time. Wait for the current one to end, or follow it on the Live screen.",
       },
+      tournament_not_running: {
+        title: "This tournament is not running",
+        text: "It has played its last round: there is nothing left to stop.",
+      },
       series_full: {
         title: "This series is full",
         text: "The series already holds as many tournaments as it can. Pick another series.",
@@ -467,6 +471,26 @@ export const en = {
         badge: "Round over",
         hint: "Waiting for the next round.",
       },
+      // The latest tournament was stopped, by the operator or the referee.
+      stopped: {
+        badge: "Stopped",
+        hint: "The tournament was stopped: no other round will start.",
+        because: (reason: string) =>
+          `The tournament was stopped: ${reason}. No other round will start.`,
+      },
+    },
+    // Header: stopping the running tournament
+    // (src/screens/live/header/StopTournament.tsx).
+    stop: {
+      button: "Stop the tournament",
+      confirm: {
+        title: "Stop the tournament?",
+        text: "The round being played ends now as stopped and its fault is removed from the cluster. No other round starts, and a stopped tournament cannot be resumed.",
+        cancel: "Keep playing",
+        confirm: "Stop now",
+        busy: "Stopping…",
+      },
+      done: "The tournament is stopped.",
     },
     // Shown with ?demo=1, when the screen plays its sample round.
     sample: {
@@ -1264,6 +1288,7 @@ export const en = {
       won: "How Blue won this round",
       forfeit: "Why Red forfeited this round",
       noWinner: "Why this round had no winner",
+      stopped: "This round was stopped",
       running: "This round is still being played",
     },
     winner: {
@@ -1383,6 +1408,8 @@ export const en = {
           "Time ran out before Blue gave a correct diagnosis.",
         recovering_timed_out:
           "Blue's diagnosis was correct, but the SLOs stayed red until the end.",
+        stopped:
+          "The tournament was stopped while this round was played: the round ended there, without a winner, and its fault was removed.",
       },
       over: "The round is over.",
       answerSheet: (fault: string, target: string) =>
@@ -1481,6 +1508,7 @@ export const en = {
       attack_timed_out: "No attack in time",
       in_progress_timed_out: "No correct diagnosis in time",
       recovering_timed_out: "SLOs stayed red",
+      stopped: "Stopped",
     },
   },
 
@@ -1674,6 +1702,7 @@ export const en = {
         blue: "Blue",
         playing: "in progress",
         none: "no winner",
+        stopped: "stopped",
       },
       empty: "No round played yet.",
     },

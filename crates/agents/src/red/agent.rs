@@ -4,7 +4,7 @@ use std::num::NonZeroU32;
 use std::time::Duration;
 
 use common::agent_api::{AttackRefusalReason, AttackVerdict, CurrentRound, Cursor, RedBriefing};
-use common::{Attack, Round, RoundId, Side};
+use common::{Attack, Phase, Round, RoundId, Side};
 use thiserror::Error;
 use tokio::time::Instant;
 use tracing::{error, info, warn};
@@ -346,6 +346,11 @@ impl<R: Referee, L: Llm> RedAgent<R, L> {
                     return Ok(Err(RedFailure::OutOfTime));
                 }
             }
+            if asked > 0 {
+                if let Some(failure) = self.turn_over(round).await {
+                    return Ok(Err(failure));
+                }
+            }
 
             asked += 1;
             let mut live: Vec<LiveText> = Vec::new();
@@ -380,6 +385,32 @@ impl<R: Referee, L: Llm> RedAgent<R, L> {
                 Answered::AskAgain(_) => {}
             }
         }
+    }
+
+    /// Whether Red's turn is over, asked of the referee before every model
+    /// call but the first: an answer that gave no attack is not always sent
+    /// to the referee, so a round the operator stopped, or whose attack phase
+    /// ended, would otherwise get one more model call. A referee that cannot
+    /// answer does not end the turn: the next request to it tells.
+    async fn turn_over(&self, round: &Round) -> Option<RedFailure> {
+        let current = self
+            .referee
+            .current_round(None, Duration::ZERO)
+            .await
+            .ok()?;
+        let goes_on = current.status.as_ref().is_some_and(|status| {
+            status.round.id == round.id && status.round.phase == Phase::Attack
+        });
+        if goes_on {
+            return None;
+        }
+        info!(
+            round = round.number,
+            "the round no longer waits for Red: the model is not asked again"
+        );
+        Some(RedFailure::OutOfTurn {
+            reason: "the round no longer waits for Red's attack".to_owned(),
+        })
     }
 
     /// What one answer of the model leads to. When the model is to be asked
@@ -1888,6 +1919,42 @@ mod tests {
         );
         assert!(game.model.requests().is_empty());
         game.assert_clean(&turn);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_round_stopped_while_the_model_answers_gets_no_other_model_call() {
+        // A cut answer: no text, no attack, nothing sent to the referee
+        // that would tell the round is over.
+        let game = Game::new(briefing(), [ScriptedTurn::truncated(), submits(&latency())]);
+        let overtaken = Overtaken {
+            inner: game.model.clone(),
+            referee: game.referee.clone(),
+        };
+
+        let turn = play(agent(
+            game.referee.client(Side::Red),
+            overtaken,
+            &game.referee,
+            RedConfig::default(),
+        ))
+        .await;
+
+        assert!(
+            matches!(
+                &turn.outcome,
+                RedOutcome::NoAttack {
+                    failure: RedFailure::OutOfTurn { .. },
+                    fallback_failure: None,
+                }
+            ),
+            "{turn:?}"
+        );
+        assert_eq!(game.model.requests().len(), 1);
+        assert_eq!(turn.model_calls, 1);
+        assert!(game.attacks().is_empty());
+        assert_eq!(game.referee.usages().len(), 1);
+        game.referee.assert_no_violations();
+        game.model.assert_no_violations();
     }
 
     #[tokio::test(start_paused = true)]
