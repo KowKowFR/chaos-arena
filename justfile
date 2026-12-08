@@ -19,6 +19,10 @@ default:
 dev: db-up
     DATABASE_URL={{ quote(referee_database_url) }} cargo run --package referee
 
+# Run the agent of one side, `red` or `blue`, against the referee of `just dev`.
+agent side:
+    AGENT_SIDE={{ quote(side) }} REFEREE_URL="${REFEREE_URL:-http://127.0.0.1:8081}" LOG_FORMAT="${LOG_FORMAT:-text}" cargo run --package agents
+
 # Run the web dev server.
 web-dev:
     cd web && npm run dev

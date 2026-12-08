@@ -3,11 +3,13 @@
 //! | Module | What it holds |
 //! | --- | --- |
 //! | [`blue_prompt`] | Blue's system prompt: its versions, its placeholders and their rendering |
+//! | [`process`] | The process of the binary: its configuration, the agent of its side, and how it keeps it running |
 //! | [`referee_client`] | The agents' access to the referee: the trait, its HTTP client and a fake referee for tests |
 
 pub mod blue_loop;
 pub mod blue_prompt;
 pub mod llm;
+pub mod process;
 pub mod random_red;
 pub mod red;
 pub mod referee_client;

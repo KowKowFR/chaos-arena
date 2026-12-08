@@ -119,10 +119,10 @@
 //!
 //! # What is not here
 //!
-//! The process: reading the configuration, building the model and the
-//! clients, running [`BlueAgent::run`] (M4-13). The values of the prompt's
-//! placeholders come with the configuration; the agent API serves none of
-//! them yet (`docs/agent-api.md`, open point 2).
+//! The process, which reads the configuration, builds the model and the
+//! clients and runs [`BlueAgent::run`]: [`crate::process`] (M4-13). The
+//! values of the prompt's placeholders come with its configuration; the
+//! agent API serves none of them yet (`docs/agent-api.md`, open point 2).
 //!
 //! [`Referee::submit_diagnosis`]: crate::referee_client::Referee::submit_diagnosis
 

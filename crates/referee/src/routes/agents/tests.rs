@@ -487,3 +487,7 @@ async fn errors_of_the_engine_keep_their_code() {
         assert_eq!(error.code(), &expected);
     }
 }
+
+// --- The tools ------------------------------------------------------------------------
+
+mod tools;

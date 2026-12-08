@@ -25,6 +25,7 @@ use crate::engine::{
 };
 use crate::faults::Catalogue;
 use crate::state::AppState;
+use crate::tools::prometheus::FakePrometheus;
 
 /// The key of Red in [`config`].
 pub(crate) const RED_KEY: &str = "red-0123456789abcdef0123456789abcdef0123456789";
@@ -60,6 +61,7 @@ pub(crate) fn deps(events: EventBus) -> Deps {
     Deps {
         store: Arc::new(MemoryGameStore::new()),
         cluster: Arc::new(cluster),
+        prometheus: Arc::new(FakePrometheus::new()),
         slo: Arc::new(FakeSlo::green()),
         sync: Arc::new(LogOnlySync),
         scoring: Arc::new(NoScoring),

@@ -17,6 +17,15 @@ use crate::round::RoundConfig;
 /// (`diagnoses_attempt_check`).
 pub const DIAGNOSIS_ATTEMPTS: u8 = 3;
 
+/// The longest a tool call may run once the engine allowed it; past it, the
+/// call is answered as failed (`is_error`). 25 s: under the 30 s the agents
+/// wait for an answer, so that one attempt of their client gets it, and
+/// above the timeout of one request to the cluster (15 s) or one query to
+/// Prometheus (12 s), so that it only cuts a tool that needed several slow
+/// requests. It also bounds how long the cleanup of a round waits for the
+/// calls still running when the round ended.
+pub const TOOL_TIMEOUT: Duration = Duration::from_secs(25);
+
 /// The tunables of the engine.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Settings {
@@ -111,7 +120,7 @@ pub fn round_config(max_round_duration: Duration) -> RoundConfig {
 mod tests {
     use std::time::Duration;
 
-    use super::{round_config, Settings, DIAGNOSIS_ATTEMPTS};
+    use super::{round_config, Settings, DIAGNOSIS_ATTEMPTS, TOOL_TIMEOUT};
     use crate::round::RoundConfig;
 
     #[test]
@@ -159,5 +168,13 @@ mod tests {
     fn a_held_request_ends_before_the_agent_gives_up_on_it() {
         // The agents' client waits 30 s for an answer on top of `wait_ms`.
         assert!(Settings::default().max_wait < Duration::from_secs(30));
+    }
+
+    #[test]
+    fn a_tool_call_is_answered_before_the_agent_gives_up_on_it() {
+        // The agents' client waits 30 s for an answer; one request to the
+        // cluster may take 15 s and a query to Prometheus 12 s.
+        assert!(TOOL_TIMEOUT < Duration::from_secs(30));
+        assert!(TOOL_TIMEOUT > Duration::from_secs(15));
     }
 }

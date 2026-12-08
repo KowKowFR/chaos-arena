@@ -5,9 +5,11 @@
 //! [`ToolArgs::parse`], and a [`ToolContext`] holding the cluster and
 //! Prometheus clients, and returns a [`ToolOutcome`]. [`check`] applies the
 //! rules alone. Nothing here serves HTTP, counts budgets or applies the
-//! allow-list: that is the tools endpoint (M3-09), which records the
+//! allow-list: that is the tools endpoint (M3-09,
+//! [`Engine::tool`](crate::engine::Engine::tool)), which records the
 //! outcome as a [`ToolCall`](common::ToolCall) verdict
-//! ([`ToolOutcome::verdict`]) and a [`ToolResult`] ([`ToolOutcome::result`]).
+//! ([`ToolOutcome::verdict`]) and a [`ToolResult`] ([`ToolOutcome::result`]),
+//! with the arguments as [`storable_args`] writes them.
 //!
 //! ```
 //! use common::agent_api::{EventsArgs, LogsArgs, ToolArgs};
@@ -277,13 +279,15 @@ mod secrecy;
 mod testing;
 mod text;
 
+use std::borrow::Cow;
 use std::fmt;
 use std::ops::RangeInclusive;
 
 use common::agent_api::ToolArgs;
 use common::{
-    RefusalReason, RoundId, Service, Side, Timestamp, ToolCallId, ToolResult, ToolVerdict,
+    RefusalReason, RoundId, Service, Side, Timestamp, ToolCallId, ToolName, ToolResult, ToolVerdict,
 };
+use serde_json::{Map, Value};
 
 use self::prometheus::{Prometheus, PrometheusError};
 use crate::cluster::{Cluster, ClusterError, Deployment, Description, ObjectRef, Pod};
@@ -421,6 +425,15 @@ impl ToolOutput {
             is_error: self.is_error,
             diagnosis: None,
         }
+    }
+
+    /// The output of a call of `tool` that was allowed and failed:
+    /// `<tool> failed: <cause>`, the cause escaped onto one line. What
+    /// [`execute`] returns when Kubernetes or Prometheus fail, and what the
+    /// tools endpoint returns when a call does not finish in time.
+    #[must_use]
+    pub fn failure(tool: &ToolName, cause: &str) -> Self {
+        Self::new(&format!("{tool} failed: {}", text::escape(cause)), true)
     }
 }
 
@@ -595,11 +608,8 @@ pub async fn execute(context: &ToolContext<'_>, args: &ToolArgs) -> ToolOutcome 
     let outcome = match run {
         Ok(text) => ToolOutcome::Ran(ToolOutput::new(&text, false)),
         Err(Failure::Refused(refusal)) => ToolOutcome::Refused(refusal),
-        Err(Failure::Error(cause)) => ToolOutcome::Ran(ToolOutput::new(
-            // The cause can quote the API server or Prometheus: one line.
-            &format!("{tool} failed: {}", text::escape(&cause)),
-            true,
-        )),
+        // The cause can quote the API server or Prometheus: one line.
+        Err(Failure::Error(cause)) => ToolOutcome::Ran(ToolOutput::failure(&tool, &cause)),
     };
     match &outcome {
         ToolOutcome::Refused(refusal) => log_refusal(context, args, refusal),
@@ -621,6 +631,48 @@ pub async fn execute(context: &ToolContext<'_>, args: &ToolArgs) -> ToolOutcome 
         ),
     }
     outcome
+}
+
+/// The arguments of a call as the referee records, answers and publishes
+/// them: what the agent sent, with every U+0000 of a key or of a string,
+/// however deep, written `\u{0}`, the way the outputs escape it. PostgreSQL
+/// refuses that character in `jsonb`, and nothing else is changed: the
+/// guardrails rule on the arguments as they were sent.
+#[must_use]
+pub fn storable_args(args: &Map<String, Value>) -> Map<String, Value> {
+    args.iter()
+        .map(|(key, value)| (storable_text(key).into_owned(), storable_value(value)))
+        .collect()
+}
+
+/// The name of a tool as the referee records it: a name outside the
+/// catalogue with its U+0000 written `\u{0}`, like [`storable_args`].
+#[must_use]
+pub fn storable_tool(tool: &ToolName) -> ToolName {
+    match tool {
+        ToolName::Other(name) if name.contains('\0') => {
+            ToolName::from(storable_text(name).into_owned())
+        }
+        known => known.clone(),
+    }
+}
+
+fn storable_value(value: &Value) -> Value {
+    match value {
+        Value::String(text) => Value::String(storable_text(text).into_owned()),
+        Value::Array(items) => Value::Array(items.iter().map(storable_value).collect()),
+        Value::Object(fields) => Value::Object(storable_args(fields)),
+        Value::Null | Value::Bool(_) | Value::Number(_) => value.clone(),
+    }
+}
+
+/// `text` with every U+0000 escaped as [`text::escape`] does it.
+fn storable_text(text: &str) -> Cow<'_, str> {
+    if text.contains('\0') {
+        Cow::Owned(text.replace('\0', &text::escape("\0")))
+    } else {
+        Cow::Borrowed(text)
+    }
 }
 
 fn log_refusal(context: &ToolContext<'_>, args: &ToolArgs, refusal: &Refusal) {

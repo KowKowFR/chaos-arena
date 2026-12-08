@@ -48,7 +48,7 @@ docker image inspect --format '{{ .Size }} bytes, user {{ .Config.User }}' chaos
 | --- | --- |
 | Entry point | `/usr/local/bin/service`, the binary itself: it is PID 1 and receives SIGTERM. Arguments given to the container go to the binary |
 | User | `65532:65532` (`nonroot`), numeric so that `runAsNonRoot: true` can be verified |
-| Port | `8080`, the default of `LISTEN_ADDR` (`0.0.0.0:8080`) |
+| Port | `8080`, the default of `LISTEN_ADDR` (`0.0.0.0:8080`). `agents` and `eval` listen on nothing: they are clients of the referee |
 | File system | Nothing is written: `readOnlyRootFilesystem: true` works |
 | Content | glibc, libgcc, CA certificates (`/etc/ssl/certs/ca-certificates.crt`), time zone data; no shell, no package manager |
 | Labels | `org.opencontainers.image.title` (the binary), `.source`, `.revision` |
