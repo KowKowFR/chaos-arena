@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
+  <style>
+    .ring { stroke: #B8BCC4 }
+    .red { fill: #E5484D }
+    .blue { fill: #3E63DD }
+    .dot { fill: #0B0C0F }
+    @media (prefers-color-scheme: dark) {
+      .ring { stroke: #4A4E58 }
+      .red { fill: #FF6369 }
+      .blue { fill: #7C9CFF }
+      .dot { fill: #EDEEF0 }
+    }
+  </style>
+  <circle class="ring" cx="32" cy="32" r="29" fill="none" stroke-width="2.5" stroke-dasharray="3 5"/>
+  <path class="red" d="M12 18h7l8 14-8 14h-7l8-14z"/>
+  <path class="blue" d="M52 18h-7l-8 14 8 14h7l-8-14z"/>
+  <circle class="dot" cx="32" cy="32" r="3.6"/>
+</svg>
