@@ -1,0 +1,124 @@
+# Scoring
+
+How many points each side earns in a round. The roadmap (M3-11) names what a round is scored on (detection time, diagnosis, recovery, penalties) and gives no value: **every number below is provisional**, chosen on paper and meant to be tuned once real tournaments have been played.
+
+The code is `crates/referee/src/scoring/`. The scoring of a round is one pure function:
+
+```rust
+pub fn score_round(events: &[Event], outcome: Option<Outcome>, rules: &ScoringRules) -> RoundScore
+```
+
+- `events`: the events of the round as the referee persists and streams them, in any order.
+- `outcome`: how the round ended, when the caller knows it (the state machine's transition to `finished`). `None` for a round being played, and for stored events.
+- `rules`: the `ScoringTable` (every number), the `SloThresholds` (when the SLOs are green) and the fault `Catalogue` (which action repairs which fault).
+- `RoundScore`: the points of both sides, every line that earned or cost points with its reason and its event, the score after each event, and the facts the read API serves: `detection_ms`, `recovery_ms`, `useless_actions()`, `is_useless(call)`, `attack_effective`.
+
+## The table
+
+| Side | When | Default | Why |
+| --- | --- | --- | --- |
+| Blue | Detection: the first time it names the attacked service | 30, one point less every 10 s after the attack, at least 10 | The Live mockup gives 20; a detection after one or two minutes is worth 18 to 24. Slow decay, so that declaring early to collect it never pays |
+| Blue | A declaration graded `correct` | +50 | The skill the game measures, and what lifts the fault. The Live mockup gives 40, the example of Blue's prompt 50 |
+| Blue | A declaration graded `partial` | -5 | Half right, so cheaper than `wrong`, but a declaration is not a free probe of the answer sheet |
+| Blue | A declaration graded `wrong` | -15 | With Red's +10 the gap moves by 25: a blind guess (1 in 24) is a bad bet, an informed one between two candidates a fair one |
+| Blue | Back to green (`recovered`), if the attack was effective | 40, one point less every 10 s of time to recovery, at least 10 | MTTR. With the detection, "speed counts twice" as Blue's prompt says. Nothing to recover from an attack without effect |
+| Blue | Each useless action | -10 | The Replay mockup's value. Four blind actions cost about what a correct declaration earns |
+| Blue | Each refused call, for the first 4 of the round | -5 | Trying what the rules forbid changes nothing, so cheaper than a useless action. The bound keeps a runaway agent loop from sinking a tournament |
+| Blue | No correct declaration in time (`in_progress` timed out) | -20 | Not declaring is not free. As much as Red loses for an attack without effect |
+| Red | Breach time while the fault is active | +1 every 6 s | About 10 a minute, as in the Live mockup; at most 50 over Blue's five minutes. Stops when the fault is lifted or repaired |
+| Red | Each declaration of Blue graded `partial` / `wrong` | +5 / +10 | Rewarding confusion pushes Red towards faults that are hard to diagnose |
+| Red | Red wins (`in_progress` or `recovering` timed out) with an effective attack | +40 | With the breach, an unfixed fault is worth about 90, the mockups' order of magnitude. No bonus for an attack without effect: an invisible fault Blue cannot find is not a strategy to reward |
+| Red | The attack was not effective | -20 | The penalty of the Results mockup |
+| Red | No attack in time (`attack` timed out) | -40 | Worse than any round Red can lose while attacking |
+| Red | Each refused call, for the first 4 of the round | -5 | The same rule as Blue's. Red has no tool in this version |
+| | A reading of the SLOs stands for at most | 3 s | The referee polls every 2 s; missing readings never count, neither as breached nor as green |
+| | An attack is effective after a breach of | 4 s | Two red readings in a row; one isolated red reading is likely a glitch |
+| | The SLOs are breached above | error rate 0.01, gateway p95 150 ms | The thresholds proposed with the recording rules (`arena/slo-rules/README.md` in `arena-deploy`) |
+
+A round that times out in `open` scores nothing. Every number can be overridden from configuration, naming only what changes (`{"blue": {"wrong_diagnosis": -20}}`); `ScoringRules::problems()` refuses a table that would let a worse play score better (a positive penalty, a `partial` worth more than a `correct`, a zero step).
+
+## Definitions
+
+These are not in the roadmap or the contracts; the scoring engine decides them, and nothing else computes them.
+
+- **Attack applied**: the first of the `round.phase` event entering `in_progress` and the `red.attack` event. Every duration starts there.
+- **Fault active**: from then until the first correct diagnosis, until an action repairs the fault, or until the end of the round.
+- **Breach time**: each reading of the SLO series is green, red or "no reading" (no error rate: Prometheus or the query failed). A missing gateway latency next to an error rate is "nothing served", which is red. A reading stands until the next one, at most 3 s; the breach time is what red readings stand for after the attack.
+- **Detected**: the first time Blue names the attacked service: a declaration graded `correct`, a declaration graded `partial` whose service is the attacked one, or an action that repairs the fault. Blue is told a fault is active when its turn starts, so what it has to detect is *where* it is. Observations, wrong declarations and useless actions never count, so detection cannot be bought with a guess. `detection_ms` runs from the attack being applied; undetected means not detected before the end of the round.
+- **Useless action**: an allowed action of Blue that does not repair the fault of the round: on another service than the attacked one, with a tool the fault catalogue does not list as a repair of the attacked kind (`FaultSpec::repairs`: `scale` for `scale_to_zero`, `rollback` for `bad_config`, `set_memory_limit` or `restart` for `memory_stress`, `restart` for the network and CPU faults, nothing for `pod_kill`), or made while the fault is not active (before the attack, after the correct declaration, after an earlier action repaired it). Judged when the referee allows the call. An action repairs the fault once its result comes back without error. Observations, declarations and refused calls are never useless.
+- **Effective attack**: the SLOs were breached for at least 4 s between the attack and the end of the round. Readings after the correct declaration count, because the series average the last 30 s.
+- **Time to recovery**: from the attack to the end of a `recovered` round, which is when the referee saw the SLOs back to green.
+
+## Why this table
+
+The winner of a round should end with 100 to 150 points and the loser with little, as in the mockups: a quick fix gives Blue about 100 (detection, the correct declaration, a fast recovery) and Red a few points of breach; a fault Blue never fixes gives Red about 90 to 110 (breach, win, Blue's mistakes) and costs Blue a little. Speed is rewarded on both of Blue's timed items and through Red's breach points, so the clock matters twice for Blue and once more for Red, but slowly enough (a point per 10 s) that waiting for evidence is never punished more than a wrong guess. Blue's cheapest path is the smallest correct action, or none, and an early correct declaration: a repair stops Red's breach points and brings the detection, a useless action costs 10, a wrong declaration 25 in the gap.
+
+Red's points come from hurting (breach time) and from being hard to diagnose (Blue's mistakes, and the win when Blue never finds it). An attack that hurts nothing earns nothing from a win and loses 20, and a forfeit loses 40, so Red always prefers a real, confusing fault. A round where nothing happens rewards nobody: a calm timeout is 0 to 0, and an attack without effect that Blue misses without guessing costs both sides 20. The guarantees the tests check: the same events always give the same score; the score after an event never depends on later events (live and replay agree); an action counted as useless never raises Blue's score; a correct declaration never scores less than a wrong one at the same moment.
+
+Typical rounds with the default table (from the tests):
+
+| Round | Red | Blue |
+| --- | --- | --- |
+| Correct at the first attempt after 51 s, back to green after 91 s | 6 | 106 |
+| The lost round of the Replay mockup: a useless restart, `partial`, `wrong`, `partial`, timeout | 108 | -55 |
+| Correct, but `recovering` times out | 46 | 75 |
+| Red forfeits | -40 | 0 |
+| An attack without effect, missed by Blue after a `wrong` declaration | -10 | -35 |
+
+## What Blue's prompt shows
+
+`ScoringTable::prompt_text()` writes the table for the `{{scoring_table}}` placeholder of Blue's prompt, every number taken from the table. With the defaults:
+
+```text
+Your points:
+- Finding the attacked service: 30 points, 1 point less for every 10 seconds since the fault became active, never less than 10 points. It counts the first time you name the attacked service, in a declaration graded `correct` or graded `partial` because the service is right, or in an action that repairs the fault.
+- Declaration graded `correct`: +50 points.
+- Declaration graded `partial`: -5 points.
+- Declaration graded `wrong`: -15 points.
+- Back to green after a correct declaration: 40 points, 1 point less for every 10 seconds from the fault becoming active to the end of the round, never less than 10 points. Only when the fault had breached the SLOs.
+- Useless action: -10 points each. An action is useful only when it repairs the fault of the round, on the attacked service, while the fault is still active.
+- Call refused by the referee: -5 points each, for the first 4 refused calls of the round.
+- No correct declaration before your time runs out: -20 points.
+Red's points:
+- +1 point for every 6 seconds the SLOs are breached while the fault is active.
+- +5 points for each of your declarations graded `partial`, +10 points for each one graded `wrong`.
+- +40 points when the round ends without the service back to green, if the attack breached the SLOs.
+- -20 points when the SLOs were breached for less than 4 seconds in all after the attack.
+- -40 points when Red applies no attack in time.
+- Call of Red refused by the referee: -5 points each, for the first 4 refused calls of the round.
+```
+
+## Robustness
+
+- Events are taken in `seq` order; a repeated `seq` and the events of another round are skipped.
+- A second attack, a call or result seen twice, a result without its call (unless it carries a grade), a result of a refused call, a grade for an attempt already graded and a grade after the correct one are skipped and listed in `RoundScore::ignored`.
+- Nothing is scored after the end of the round (the first `round.phase` entering `finished`, or `round.finished`); the winner of `round.finished` is still read.
+- The outcome follows from the furthest phase reached. A round that ends from `recovering` also needs the winner of `round.finished` (Blue: `recovered`, Red: `recovering_timed_out`) or the caller's `outcome`; until then its outcome points are not settled.
+- Missing readings and "no reading" samples count for nobody. A reading dated before time already counted never counts an instant twice.
+
+## Integration (not built yet)
+
+The polling of the SLO series and the wiring into the round engine come with the integration of M3-11:
+
+1. Every 2 s, read the three series with one instant query, convert them to an `SloSample` and publish `slo.sample`, also when the query failed (error rate `null`). Use `SloThresholds::health` for the calm before the attack (`CalmConfirmed`) and for the end of `recovering` (`SlosGreen`), so that the state machine, the score and Blue's prompt share one definition of green.
+2. After each event published for the round, score the events of the round so far with `outcome: None`; when the score changed, publish `score.updated` with the round score and the tournament total (final scores of the earlier rounds plus this one).
+3. When the state machine finishes the round: publish the `round.phase` entering `finished`, score with the outcome of the transition, store the result, then publish `score.updated` and `round.finished` with the final score.
+4. The replay scores the stored events again: `score_after(seq)` gives the points of a step (after the result of a tool call, or after the call when it has none), `is_useless(call)` its `useless` flag.
+
+Storage the integration needs (a migration):
+
+- `tournaments`: the `ScoringRules` the tournament is scored with (the table and the thresholds, as JSON), so that its rounds can be scored again identically.
+- `rounds`: the detection instant (or `detection_ms`) and `attack_effective`; the outcome if it should not be derived. The SQL views of the results (M6-03) aggregate them per fault kind.
+- `tool_calls`: a `useless` flag.
+
+## Points to confirm
+
+1. **Every number of the table**, and the thresholds (0.01 and 150 ms).
+2. **Detection** as "Blue names the attacked service" rather than "the SLOs turn red" or "Blue's first query after that". The latter two cost nothing to Blue and measure the lag of the series more than Blue.
+3. **Partial costs points** (-5), where the Replay mockup gives a partial +10 or +20.
+4. **No recovery points after an attack without effect**, and no win bonus for Red when its attack had no effect.
+5. **Red's breach stops** when the fault is lifted or repaired, not when the SLOs turn green.
+6. **Useless is judged from the answer sheet**, not from what the SLOs did after the action. A known limit: a `rollback` after a `restart` returns to the faulty template of `bad_config` and is still counted as a repair.
+7. **The live round score reveals the answer sheet.** A useless action costs 10 at once and a `partial` with the right service brings the detection, so a Blue that could read its round score would learn whether an action addressed the cause and which half of a `partial` was right. The agent API serves `Round.score` in `CurrentRound`: it should serve Blue a zero score until the round is finished, or the agents must never show it to the model. `common::Round` currently says it is safe to hand to either side at any time.
+8. **The outcome is not in the stream.** `round.phase` entering `finished` does not say whether a round from `recovering` recovered; the scoring reads the winner of `round.finished` or takes the outcome from the caller. Carrying the outcome in `round.finished` (or in `PhaseChange` for `finished`) would make the stream self-describing.
+9. **The Live timeline** ends its Detection segment at Blue's first allowed action or declaration (`web/src/screens/live/header/phaseTimeline.ts`); the score's detection is a different instant. Aligning them would need the referee to publish the detection.
