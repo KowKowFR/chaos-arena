@@ -1,0 +1,17 @@
+matchup,tournament_id,fault_kind,rounds_counted,resolved,resolution_rate,detected,detection_median_ms,diagnosed,diagnosis_rate,recovery_median_ms,useless_actions,blue_tokens,blue_tokens_per_resolved_round
+sample-1-1,0193a0c2-7d1e-7b3a-9c4f-5e6a7b8c9d20,pod_kill,2,1,0.5000,1,12000,1,0.5000,35000,0,0,0
+sample-1-1,0193a0c2-7d1e-7b3a-9c4f-5e6a7b8c9d20,network_latency,0,0,,0,,0,,,0,0,
+sample-1-1,0193a0c2-7d1e-7b3a-9c4f-5e6a7b8c9d20,packet_loss,0,0,,0,,0,,,0,0,
+sample-1-1,0193a0c2-7d1e-7b3a-9c4f-5e6a7b8c9d20,http_error,0,0,,0,,0,,,0,0,
+sample-1-1,0193a0c2-7d1e-7b3a-9c4f-5e6a7b8c9d20,cpu_stress,0,0,,0,,0,,,0,0,
+sample-1-1,0193a0c2-7d1e-7b3a-9c4f-5e6a7b8c9d20,memory_stress,0,0,,0,,0,,,0,0,
+sample-1-1,0193a0c2-7d1e-7b3a-9c4f-5e6a7b8c9d20,bad_config,0,0,,0,,0,,,0,0,
+sample-1-1,0193a0c2-7d1e-7b3a-9c4f-5e6a7b8c9d20,scale_to_zero,0,0,,0,,0,,,0,0,
+sample-1-2,0193a0c2-7d1e-7b3a-9c4f-5e6a7b8c9d00,pod_kill,1,1,1.0000,1,18000,1,1.0000,48000,0,13710,13710
+sample-1-2,0193a0c2-7d1e-7b3a-9c4f-5e6a7b8c9d00,network_latency,0,0,,0,,0,,,0,0,
+sample-1-2,0193a0c2-7d1e-7b3a-9c4f-5e6a7b8c9d00,packet_loss,1,0,0.0000,1,37000,0,0.0000,,1,24000,
+sample-1-2,0193a0c2-7d1e-7b3a-9c4f-5e6a7b8c9d00,http_error,0,0,,0,,0,,,0,0,
+sample-1-2,0193a0c2-7d1e-7b3a-9c4f-5e6a7b8c9d00,cpu_stress,0,0,,0,,0,,,0,0,
+sample-1-2,0193a0c2-7d1e-7b3a-9c4f-5e6a7b8c9d00,memory_stress,0,0,,0,,0,,,0,0,
+sample-1-2,0193a0c2-7d1e-7b3a-9c4f-5e6a7b8c9d00,bad_config,0,0,,0,,0,,,0,0,
+sample-1-2,0193a0c2-7d1e-7b3a-9c4f-5e6a7b8c9d00,scale_to_zero,0,0,,0,,0,,,0,0,

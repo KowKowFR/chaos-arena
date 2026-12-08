@@ -1,6 +1,11 @@
 import { useId } from "react";
 import { messages } from "../../i18n/index.ts";
-import type { Side } from "../../types/index.ts";
+import type {
+  Connection,
+  ModelCatalogue,
+  ModelInfo,
+  Side,
+} from "../../types/index.ts";
 import { Badge } from "../../ui/Badge.tsx";
 import { Card } from "../../ui/Card.tsx";
 import { OptionGroup, type OptionItem } from "../../ui/OptionGroup.tsx";
@@ -8,7 +13,13 @@ import { SegmentedControl } from "../../ui/SegmentedControl.tsx";
 import { SideChip } from "../../ui/SideChip.tsx";
 import { playerKinds, withSideKind, withSideModel } from "./matchForm.ts";
 import { useMatchForm } from "./matchFormContext.ts";
-import { baselines, models, type ModelId } from "./models.ts";
+import {
+  baselines,
+  isOffered,
+  playedModel,
+  speedBars,
+  type BaselineId,
+} from "./models.ts";
 import styles from "./SideCard.module.css";
 import { SpeedBars } from "./SpeedBars.tsx";
 
@@ -19,17 +30,49 @@ const kindOptions = playerKinds.map((kind) => ({
   label: t.kinds[kind],
 }));
 
-function modelOptions(side: Side): OptionItem<ModelId>[] {
-  return models.map((model) => ({
-    value: model.id,
-    title: t.models[model.id].name,
-    badge: <Badge>{t.models[model.id].badge}</Badge>,
-    description: t.models[model.id].description,
-    trailing: <SpeedBars speed={model.speed} side={side} />,
-  }));
+/**
+ * The badge and the description of a model row, which are copy of the UI
+ * keyed by model id. A model this build has no copy for shows its name only.
+ */
+function modelCopy(id: string) {
+  return Object.hasOwn(t.models, id)
+    ? t.models[id as keyof typeof t.models]
+    : undefined;
 }
 
-function baselineOptions(side: Side): OptionItem<string>[] {
+function modelOption(
+  model: ModelInfo,
+  side: Side,
+  connection: Connection,
+): OptionItem<string> {
+  const copy = modelCopy(model.id);
+  return {
+    value: model.id,
+    title: model.name,
+    badge: copy ? <Badge>{copy.badge}</Badge> : undefined,
+    description: copy?.description,
+    trailing: Object.hasOwn(speedBars, model.speed) ? (
+      <SpeedBars speed={speedBars[model.speed]} side={side} />
+    ) : undefined,
+    unavailable: isOffered(model, connection)
+      ? undefined
+      : t.notOffered(t.connection.modes[connection].name),
+  };
+}
+
+/**
+ * The models of the catalogue, in its order. Those the selected connection
+ * does not offer stay listed, unavailable, with the reason.
+ */
+function modelOptions(
+  catalogue: ModelCatalogue,
+  side: Side,
+  connection: Connection,
+): OptionItem<string>[] {
+  return catalogue.models.map((model) => modelOption(model, side, connection));
+}
+
+function baselineOptions(side: Side): OptionItem<BaselineId>[] {
   const baseline = baselines[side];
   return [
     {
@@ -43,11 +86,11 @@ function baselineOptions(side: Side): OptionItem<string>[] {
 
 /**
  * Card of one side (design/DESIGN.md §6.3, item 1): who plays it, an AI or
- * the baseline, and with which model.
+ * the baseline, and with which model of the catalogue.
  */
 export function SideCard({ side }: { side: Side }) {
-  const { form, update } = useMatchForm();
-  const { kind, model } = form.sides[side];
+  const { form, update, catalogue } = useMatchForm();
+  const { kind, model: pick } = form.sides[side];
   const titleId = useId();
   const listTitleId = useId();
 
@@ -77,8 +120,8 @@ export function SideCard({ side }: { side: Side }) {
           className={styles.list}
           labelledBy={`${titleId} ${listTitleId}`}
           accent={side}
-          options={modelOptions(side)}
-          value={model}
+          options={modelOptions(catalogue, side, form.connection)}
+          value={playedModel(catalogue, form.connection, pick)}
           onChange={(next) =>
             update((current) => withSideModel(current, side, next))
           }

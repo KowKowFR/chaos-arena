@@ -1,0 +1,16 @@
+# Recorded exceptions to the vulnerability gate of the release workflow
+# (see docs/release.md).
+#
+# The gate fails a release when an image has a CRITICAL vulnerability that a
+# fixed version solves. When it cannot be solved right away, for example a fix
+# that the distroless base image has not shipped yet, add the vulnerability
+# here in a pull request: the reason, and an expiry date at most 30 days away,
+# after which the gate applies again.
+#
+#   vulnerabilities:
+#     - id: CVE-2026-12345
+#       statement: >-
+#         Fixed in Debian, not yet in gcr.io/distroless/cc-debian13; bump the
+#         digest of the Dockerfile as soon as Dependabot proposes it.
+#       expired_at: 2027-01-15
+vulnerabilities: []

@@ -1,0 +1,335 @@
+# Release: builds the images of the Rust services whose inputs changed, scans
+# them, pushes them to GHCR tagged with the commit SHA, then writes their tags
+# in arena-deploy, where Argo CD picks them up. CI never talks to the cluster.
+# How it works, and how to force, hold or roll back a release: docs/release.md.
+name: Release
+
+on:
+  # Automatic releases: once the CI of a commit pushed to main has succeeded,
+  # so that a commit whose checks failed is never released. `CI` is the name
+  # of ci.yml: renaming that workflow stops the releases.
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+  # Manual runs, from the Actions tab or `gh workflow run release.yml`.
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Push the images and update arena-deploy. Untick for a dry run that only builds and scans.
+        type: boolean
+        default: true
+      force:
+        description: Build every image for this commit, even if an image with the same inputs exists. Existing tags are never overwritten.
+        type: boolean
+        default: false
+      images:
+        description: Images to consider, comma-separated (for example "gateway,tasks"). Empty means all.
+        type: string
+        default: ""
+  # Tests of the release scripts, on the pull requests that change them.
+  pull_request:
+    paths:
+      - .github/workflows/release.yml
+      - .github/scripts/release/**
+      - .dockerignore
+
+permissions:
+  contents: read
+
+# Releases never overlap and are never cancelled: a release waits for the one
+# in progress. GitHub keeps a single waiting run per group, the newest one,
+# which releases everything the replaced run would have (see plan.py). Dry
+# runs, tests and runs that release nothing get groups of their own, so they
+# never replace a waiting release.
+concurrency:
+  group: >-
+    ${{
+      ((github.event_name == 'workflow_run'
+          && github.event.workflow_run.conclusion == 'success'
+          && github.event.workflow_run.event == 'push')
+        || (github.event_name == 'workflow_dispatch' && inputs.publish))
+      && 'release'
+      || format('release-{0}-{1}', github.event_name, github.event.pull_request.number || github.run_id)
+    }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  # Namespace of the images in the registry, in lowercase.
+  REGISTRY: ghcr.io/kowkowfr
+  # Repository whose kustomizations hold the image tags.
+  DEPLOY_REPOSITORY: KowKowFR/arena-deploy
+  # Tools downloaded from their GitHub releases and checked against these
+  # SHA-256 sums, taken from the checksums file of each release. Dependabot
+  # does not update them: change a version and its sum together.
+  TRIVY_VERSION: 0.76.2
+  TRIVY_SHA256: bc0fc726e017b8927a62b2d3531d7a84ee01769daf5c99ed866dced54089fdbf
+  KUSTOMIZE_VERSION: 5.8.3
+  KUSTOMIZE_SHA256: cb9e31198d3f63b44848bd0afc4c8efc56e6cfef9c93a4a39a211940e6decd61
+
+jobs:
+  test:
+    name: test
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install kustomize
+        run: >-
+          .github/scripts/release/install-tool.sh
+          "https://github.com/kubernetes-sigs/kustomize/releases/download/kustomize%2Fv${KUSTOMIZE_VERSION}/kustomize_v${KUSTOMIZE_VERSION}_linux_amd64.tar.gz"
+          "$KUSTOMIZE_SHA256" kustomize "$RUNNER_TEMP/bin"
+      - name: Tests
+        env:
+          KUSTOMIZE: ${{ runner.temp }}/bin/kustomize
+          # A missing tool fails the tests instead of skipping them.
+          RELEASE_TESTS_REQUIRE_TOOLS: "1"
+          RUSTUP_TOOLCHAIN: stable
+          PYTHONDONTWRITEBYTECODE: "1"
+        run: python3 -m unittest discover --start-directory .github/scripts/release --verbose
+
+  # While the repository variable RELEASE_HOLD is set, nothing is released, for
+  # example during a tournament: a commit to arena-deploy re-syncs the `arena`
+  # namespace and resets the faults and repairs of the round in progress.
+  hold:
+    name: hold
+    if: >-
+      vars.RELEASE_HOLD != ''
+      && ((github.event_name == 'workflow_run'
+          && github.event.workflow_run.conclusion == 'success'
+          && github.event.workflow_run.event == 'push')
+        || (github.event_name == 'workflow_dispatch' && inputs.publish))
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    permissions: {}
+    steps:
+      - name: Releases are on hold
+        env:
+          REASON: ${{ vars.RELEASE_HOLD }}
+          SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
+        run: |
+          reason="$(printf '%s' "$REASON" | tr '\r\n' '  ')"
+          echo "::warning title=Release on hold::$SHA was not released: the repository variable RELEASE_HOLD is set ($reason). Delete it, then run the Release workflow manually to release what was merged meanwhile."
+          {
+            echo "## Release on hold"
+            echo
+            echo "\`$SHA\` was not released: the repository variable \`RELEASE_HOLD\` is set ($reason)."
+            echo "Delete it, then run this workflow manually (docs/release.md)."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  plan:
+    name: plan
+    if: >-
+      (github.event_name == 'workflow_run'
+        && github.event.workflow_run.conclusion == 'success'
+        && github.event.workflow_run.event == 'push'
+        && github.event.workflow_run.head_repository.full_name == github.repository
+        && vars.RELEASE_HOLD == '')
+      || (github.event_name == 'workflow_dispatch' && (!inputs.publish || vars.RELEASE_HOLD == ''))
+    runs-on: ubuntu-latest
+    # A few seconds, or about 6 minutes when it compiles the dependency layer.
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      # Reads which images exist in GHCR.
+      packages: read
+    outputs:
+      sha: ${{ steps.plan.outputs.sha }}
+      publish: ${{ steps.plan.outputs.publish }}
+      mode: ${{ steps.plan.outputs.mode }}
+      count: ${{ steps.plan.outputs.count }}
+      matrix: ${{ steps.plan.outputs.matrix }}
+      plan: ${{ steps.plan.outputs.plan }}
+      deploy: ${{ steps.plan.outputs.deploy }}
+    env:
+      SHA: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || github.sha }}
+      PUBLISH: ${{ github.event_name == 'workflow_run' || inputs.publish }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.SHA }}
+          # The history of main: the plan looks back to the last change of each image.
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Plan
+        id: plan
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          FORCE: ${{ inputs.force }}
+          IMAGES: ${{ inputs.images }}
+          DEPLOY_TOKEN_SET: ${{ secrets.ARENA_DEPLOY_TOKEN != '' }}
+          # The toolchain of the runner: `cargo metadata` compiles nothing.
+          RUSTUP_TOOLCHAIN: stable
+        run: |
+          if [ "$PUBLISH" = true ] && [ "$GITHUB_REF" != refs/heads/main ]; then
+            echo "::error title=Not main::Only main is released. Untick publish for a dry run of another branch."
+            exit 1
+          fi
+          cargo metadata --no-deps --offline --format-version 1 > "$RUNNER_TEMP/metadata.json"
+          args=(--metadata "$RUNNER_TEMP/metadata.json" --registry "$REGISTRY" --head "$SHA" --images "$IMAGES")
+          if [ "$PUBLISH" = true ]; then
+            args+=(--publish --deploy-token-set "$DEPLOY_TOKEN_SET")
+            if [ "$GITHUB_EVENT_NAME" = workflow_run ]; then
+              # A newer commit on main has a release of its own, which includes this one.
+              args+=(--deploy-mode release --tip "$(git rev-parse refs/remotes/origin/main)")
+            else
+              args+=(--deploy-mode sync)
+            fi
+          else
+            args+=(--dry-run)
+          fi
+          if [ "$FORCE" = true ]; then
+            args+=(--force)
+          fi
+          python3 .github/scripts/release/plan.py "${args[@]}"
+      # Two Rust images or more share one dependency layer: it is compiled here,
+      # once, rather than in every job of the matrix.
+      - if: steps.plan.outputs.shared-deps == 'true'
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with:
+          # The runner is thrown away: removing the builder only costs time.
+          cleanup: false
+      - if: steps.plan.outputs.shared-deps == 'true'
+        uses: crazy-max/ghaction-github-runtime@878d8b7a6623bf7103d29f99dc61bf060c1253a5 # v4.1.0
+      - name: Build the dependency layer
+        if: steps.plan.outputs.shared-deps == 'true'
+        run: .github/scripts/release/build-deps.sh
+
+  build:
+    name: build ${{ matrix.name }}
+    needs: plan
+    if: needs.plan.outputs.count != '0'
+    runs-on: ubuntu-latest
+    # About 2 minutes, or 8 when a single image compiles the dependency layer.
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      # The only job that can push to GHCR, with the GITHUB_TOKEN.
+      packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    env:
+      IMAGE: ${{ matrix.image }}
+      TAG: ${{ matrix.tag }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.plan.outputs.sha }}
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with:
+          cleanup: false
+      # Gives `docker buildx` access to the GitHub Actions cache.
+      - uses: crazy-max/ghaction-github-runtime@878d8b7a6623bf7103d29f99dc61bf060c1253a5 # v4.1.0
+      - name: Build the dependency layer
+        if: matrix.warm-deps
+        run: .github/scripts/release/build-deps.sh
+      - name: Build
+        env:
+          DOCKERFILE: ${{ matrix.dockerfile }}
+          CONTEXT: ${{ matrix.context }}
+          BUILD_ARGS: ${{ matrix.build-args }}
+          CACHE_SCOPE: ${{ matrix.cache-scope }}
+          SOURCE: https://github.com/kowkowfr/chaos-arena
+        run: .github/scripts/release/build-image.sh
+      - name: Install Trivy
+        run: >-
+          .github/scripts/release/install-tool.sh
+          "https://github.com/aquasecurity/trivy/releases/download/v${TRIVY_VERSION}/trivy_${TRIVY_VERSION}_Linux-64bit.tar.gz"
+          "$TRIVY_SHA256" trivy "$RUNNER_TEMP/bin"
+      # The image is still local: one that fails the scan never reaches the registry.
+      - name: Scan
+        env:
+          TRIVY_CACHE_DIR: ${{ runner.temp }}/trivy-cache
+          TRIVY_NO_PROGRESS: "true"
+          # No call home: the version is pinned above.
+          TRIVY_SKIP_VERSION_CHECK: "true"
+          TRIVY_DISABLE_TELEMETRY: "true"
+        run: |
+          trivy=("$RUNNER_TEMP/bin/trivy" image --image-src docker --scanners vuln)
+          # Every high or critical vulnerability, fixed or not, for the summary.
+          "${trivy[@]}" --severity HIGH,CRITICAL --format table --output "$RUNNER_TEMP/scan.txt" "$IMAGE:$TAG"
+          critical="$({ grep -oE 'CRITICAL: [0-9]+' "$RUNNER_TEMP/scan.txt" || true; } | awk '{ total += $2 } END { print total + 0 }')"
+          {
+            echo "## Scan of \`${IMAGE##*/}:${TAG:0:12}\`"
+            echo
+            echo '```'
+            cat "$RUNNER_TEMP/scan.txt"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          # The gate: a critical vulnerability that a fixed version solves,
+          # unless trivyignore.yaml records an exception that has not expired.
+          "${trivy[@]}" --skip-db-update --severity CRITICAL --ignore-unfixed \
+            --ignorefile .github/scripts/release/trivyignore.yaml --exit-code 1 "$IMAGE:$TAG"
+          if [ "$critical" -gt 0 ]; then
+            echo "::warning title=Critical vulnerabilities not blocking::$IMAGE:$TAG has $critical critical vulnerabilities with no fixed version yet, or excepted in trivyignore.yaml: see the job summary."
+          fi
+      - name: Push
+        if: needs.plan.outputs.publish == 'true'
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          echo "$GITHUB_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          trap 'docker logout ghcr.io > /dev/null' EXIT
+          # Tags never move: an image already published for this commit stays.
+          if docker manifest inspect "$IMAGE:$TAG" > /dev/null 2>&1; then
+            echo "::notice title=Already published::$IMAGE:$TAG exists and is kept as it is."
+            exit 0
+          fi
+          docker push "$IMAGE:$TAG"
+          digest="$(docker image inspect --format '{{ index .RepoDigests 0 }}' "$IMAGE:$TAG")"
+          echo "Published \`$digest\`" >> "$GITHUB_STEP_SUMMARY"
+
+  deploy:
+    name: deploy
+    needs: [plan, build]
+    # Also after a partly failed build: the images that were pushed are deployed.
+    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.deploy == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      # Checks that each tag exists in GHCR before writing it.
+      packages: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.plan.outputs.sha }}
+          # Tags only move forward: the history tells which commit is later.
+          fetch-depth: 0
+          path: chaos-arena
+          persist-credentials: false
+      - name: Install kustomize
+        run: >-
+          chaos-arena/.github/scripts/release/install-tool.sh
+          "https://github.com/kubernetes-sigs/kustomize/releases/download/kustomize%2Fv${KUSTOMIZE_VERSION}/kustomize_v${KUSTOMIZE_VERSION}_linux_amd64.tar.gz"
+          "$KUSTOMIZE_SHA256" kustomize "$RUNNER_TEMP/bin"
+      # The only use of ARENA_DEPLOY_TOKEN: a fine-grained token limited to
+      # arena-deploy, contents read and write (docs/release.md).
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ env.DEPLOY_REPOSITORY }}
+          ref: main
+          token: ${{ secrets.ARENA_DEPLOY_TOKEN }}
+          path: arena-deploy
+      - name: Write the image tags
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          PLAN: ${{ needs.plan.outputs.plan }}
+          MODE: ${{ needs.plan.outputs.mode }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          printf '%s' "$PLAN" > "$RUNNER_TEMP/plan.json"
+          python3 chaos-arena/.github/scripts/release/deploy.py \
+            --plan "$RUNNER_TEMP/plan.json" \
+            --mode "$MODE" \
+            --deploy-repo arena-deploy \
+            --source-repo chaos-arena \
+            --kustomize "$RUNNER_TEMP/bin/kustomize" \
+            --run-url "$RUN_URL" \
+            --repository "$DEPLOY_REPOSITORY"
