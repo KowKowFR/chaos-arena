@@ -1228,6 +1228,245 @@ export const en = {
   // --- Replay (src/screens/replay) ---
   replay: {
     title: "Replay",
+    loading: "Loading the round…",
+    // The link above the title.
+    back: "Tournament results",
+
+    // Without a round in the URL (the sidebar link): the read API cannot
+    // list rounds, so the screen sends the reader to the results.
+    noRound: {
+      title: "Choose a round to replay",
+      text: "A replay opens from the results of a tournament: pick a round there to step through it.",
+      action: "Go to the results",
+    },
+
+    // Header: the line above the title, the title and its two pills
+    // (src/screens/replay/header.ts).
+    eyebrow: "Replay",
+    eyebrowRound: (round: string) => `Replay · Round ${round}`,
+    headings: {
+      lost: "Why Blue lost this round",
+      won: "How Blue won this round",
+      forfeit: "Why Red forfeited this round",
+      noWinner: "Why this round had no winner",
+      running: "This round is still being played",
+    },
+    winner: {
+      red: "Won by Red",
+      blue: "Won by Blue",
+      none: "No winner",
+      running: "In progress",
+    },
+    fault: (fault: string, target: string) => `${fault} · ${target}`,
+    noAttack: "No attack applied",
+    secretAttack: "Fault hidden until the end",
+    // Under the header while the round is played.
+    running: {
+      text: "Only Blue's steps are shown while the round is played: Red's attack and reasoning stay secret until it is over. This page updates by itself.",
+      live: "Watch it live",
+    },
+
+    // The player card (src/screens/replay/Player.tsx).
+    player: {
+      label: "Round playback",
+      previous: "Previous step",
+      // A toggle: pressed while the replay plays.
+      play: "Play",
+      next: "Next step",
+      // "Step 4 of 9", the number in the primary color.
+      step: "Step",
+      of: (total: number) => `of ${total}`,
+      clock: (time: string, limit: string) => `${time} / ${limit}`,
+      clockSpoken: (time: string, limit: string) =>
+        `Round clock ${time} of ${limit}`,
+      steps: "Steps of the round",
+      // Accessible name of a step pill, which shows the time only.
+      pill: (time: string, actor: string, title: string) =>
+        `${time}, ${actor}: ${title}`,
+      // Said by a screen reader when the reader changes the step.
+      announce: (
+        position: number,
+        total: number,
+        time: string,
+        actor: string,
+        title: string,
+      ) => `Step ${position} of ${total}, ${time}, ${actor}: ${title}`,
+      empty: {
+        running:
+          "Blue has not called a tool yet. Its steps appear here as the round goes on.",
+        finished: "This round has no step to replay.",
+      },
+    },
+
+    // Keyed by actor (Actor in src/types).
+    actors: {
+      red: "Red",
+      blue: "Blue",
+      referee: "Referee",
+    },
+
+    // Title of a step (src/screens/replay/title.ts). The log has none: these
+    // only name what the step is.
+    titles: {
+      attack: (fault: string, target: string) =>
+        `Attack · ${fault} on ${target}`,
+      attackUnknown: "Attack",
+      about: (label: string, target: string) => `${label} · ${target}`,
+      promql: "Prometheus query",
+      pods: "Pods",
+      logs: "Logs",
+      events: "Events",
+      describe: "Description",
+      // What `describe` reads: "pod tasks-7d9f".
+      described: (kind: string, name: string) => `${kind} ${name}`,
+      rolloutHistory: "Rollout history",
+      restart: "Restart",
+      scale: "Scale",
+      rollback: "Rollback",
+      memoryLimit: "Memory limit",
+      diagnosis: "Diagnosis",
+      diagnosisAttempt: (attempt: number) => `Diagnosis ${attempt}`,
+      diagnosed: (fault: string, service: string) => `${fault} on ${service}`,
+      unknownTool: (tool: string) => `Unknown tool · ${tool}`,
+      finished: (outcome: string) => `Round finished · ${outcome}`,
+    },
+
+    // The pill at the top of the step card (src/screens/replay/verdict.ts).
+    verdicts: {
+      applied: "Applied",
+      allowed: "Allowed",
+      refused: "Refused",
+      useless: "Useless action",
+      failed: "Failed",
+      running: "Waiting for the result",
+      noResult: "No result",
+      // Keyed by grade (DiagnosisOutcome in src/types).
+      grades: {
+        correct: "Correct diagnosis",
+        partial: "Partial diagnosis",
+        wrong: "Wrong diagnosis",
+      },
+      graded: (grade: string) => `Diagnosis: ${grade}`,
+      won: "Won by Blue",
+      lost: "Lost by Blue",
+      noWinner: "No winner",
+    },
+
+    // The text of the step card under its title.
+    statement: {
+      // An agent wrote nothing before the step.
+      none: "Nothing was written before this step.",
+      // The referee writes nothing: what it ruled at the end, keyed by
+      // outcome (RoundOutcome in src/types).
+      ruling: {
+        recovered:
+          "Blue's diagnosis was correct and the SLOs came back to green.",
+        open_timed_out:
+          "The target was not calm in time, so no attack was applied.",
+        attack_timed_out: "Red applied no attack in time.",
+        in_progress_timed_out:
+          "Time ran out before Blue gave a correct diagnosis.",
+        recovering_timed_out:
+          "Blue's diagnosis was correct, but the SLOs stayed red until the end.",
+      },
+      over: "The round is over.",
+      answerSheet: (fault: string, target: string) =>
+        `Red's answer sheet: ${fault} on ${target}.`,
+    },
+
+    // The code panel of the step card (src/screens/replay/panel.ts). Calls
+    // are printed as on the Live screen (src/format/command.ts).
+    panel: {
+      call: "Call sent to the referee",
+      attack: "Attack sent to the referee",
+      // Before the result, for screen readers only.
+      result: "Result:",
+      // Kind tags, keyed by ToolTag (src/format/command.ts), and Red's.
+      tags: {
+        promql: "promql",
+        k8s: "k8s",
+        logs: "logs",
+        action: "action",
+        declare: "declare",
+        unknown: "unknown",
+        attack: "attack",
+      },
+      // The intensity has no unit: the log does not say which one.
+      attackLine: (kind: string, target: string, intensity: number | null) =>
+        intensity === null
+          ? `type=${kind} target=${target}`
+          : `type=${kind} target=${target} intensity=${intensity}`,
+      why: (text: string) => `why: ${text}`,
+      applied: "accepted and applied",
+      running: "running…",
+      noResult: "no result recorded",
+      noOutput: "(no output)",
+      error: "error:",
+      refused: "refused",
+      refusal: (reason: string, message: string) =>
+        message === "" ? reason : `${reason}: ${message}`,
+      // Keyed by refusal reason (RefusalReason in src/types).
+      reasons: {
+        tool_not_allowed: "tool not allowed",
+        invalid_arguments: "invalid arguments",
+        out_of_bounds: "out of bounds",
+        call_budget_exhausted: "call budget exhausted",
+        action_limit_reached: "action limit reached",
+        attempts_exhausted: "no diagnosis attempt left",
+      },
+      // Keyed by grade (DiagnosisOutcome in src/types).
+      grades: {
+        correct: "correct",
+        partial: "partial",
+        wrong: "wrong",
+      },
+      // After the grade of a diagnosis: "Packet loss on tasks · attempt 1 ·
+      // 2 attempts left".
+      graded: (diagnosis: string, attempt: string, left: string) =>
+        `${diagnosis} · ${attempt} · ${left}`,
+      diagnosis: (fault: string, service: string) => `${fault} on ${service}`,
+      attempt: (number: string) => `attempt ${number}`,
+      attemptsLeft: (left: number) => {
+        if (left === 0) {
+          return "no attempt left";
+        }
+        return left === 1 ? "1 attempt left" : `${left} attempts left`;
+      },
+    },
+
+    // The side card with the score after the step.
+    points: {
+      title: "Points at this step",
+      red: "Red",
+      blue: "Blue",
+    },
+
+    // The side card with the analysis of the round.
+    analysis: {
+      title: "Analysis",
+      none: "No analysis has been recorded for this round.",
+      running: "No analysis while the round is being played.",
+    },
+
+    // Keyed by fault kind (FaultKind in src/types).
+    faults: {
+      pod_kill: "Pod killed",
+      network_latency: "Network latency",
+      packet_loss: "Packet loss",
+      http_error: "Error responses",
+      cpu_stress: "CPU saturated",
+      memory_stress: "Memory saturated",
+      bad_config: "Bad configuration",
+      scale_to_zero: "Service stopped",
+    },
+    // How a round ended, keyed by outcome (RoundOutcome in src/types).
+    outcomes: {
+      recovered: "Back to green",
+      open_timed_out: "Target never calm",
+      attack_timed_out: "No attack in time",
+      in_progress_timed_out: "No correct diagnosis in time",
+      recovering_timed_out: "SLOs stayed red",
+    },
   },
 
   // --- Usage (src/screens/usage) ---
