@@ -9,6 +9,8 @@ use axum::Router;
 
 use crate::state::AppState;
 
+mod live;
+
 pub(super) fn router() -> Router<AppState> {
-    Router::new()
+    Router::new().merge(live::router())
 }
