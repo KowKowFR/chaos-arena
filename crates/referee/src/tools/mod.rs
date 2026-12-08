@@ -256,10 +256,11 @@
 //!
 //! # Logs
 //!
-//! Every refusal is logged at `warn` (`tool call refused`) with the round,
-//! the side, the tool, the reason, the message and a summary of the
-//! arguments that never holds a whole free-text argument; a failed call at
-//! `warn` (`tool call failed`), any other at `debug`.
+//! Every refusal is logged at `warn` (`tool call refused`) with the fields
+//! `round`, `side`, `tool`, `reason`, `detail` (the refusal message) and
+//! `args`, a summary of the arguments that never holds a whole free-text
+//! argument; a failed call at `warn` (`tool call failed`, with `error`), any
+//! other at `debug`.
 
 mod actions;
 mod describe;
