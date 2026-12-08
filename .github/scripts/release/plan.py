@@ -7,9 +7,9 @@ The Rust images are built by one Dockerfile from the build context that
 `.dockerignore` lets through, one image per binary of the workspace. A file
 is an input of the image of a binary when it is:
 
-- the `Dockerfile`, `.dockerignore` or `build-image.sh` (the build command):
-  an input of every image;
-- outside the build context: an input of no image. That covers `docs/`,
+- the `Dockerfile` or `.dockerignore`: an input of every Rust image;
+  `build-image.sh` (the build command): an input of every image;
+- outside the build context: an input of no Rust image. That covers `docs/`,
   `web/`, `design/`, `rust-toolchain.toml` (the builder image provides the
   compiler) and the workflows: the build command lives in `build-image.sh`,
   so a change to the release workflow alone does not rebuild anything;
@@ -23,6 +23,10 @@ is an input of the image of a binary when it is:
 The binaries, the crates and the build context are read from the commit being
 released (`cargo metadata` and `.dockerignore`), so a new crate, binary or
 context folder needs no change here.
+
+The images built from another Dockerfile are declared in EXTRA_IMAGES. The
+inputs of each are its Dockerfile, `build-image.sh` and the files and folders
+it lists: for the web image, `web/` and `design/tokens.css`.
 
 What a change is compared with
 ------------------------------
@@ -84,11 +88,14 @@ class ExtraImage:
     build_args: tuple[str, ...] = ()
 
 
-# Images built from another Dockerfile. The web image (M5-16) goes here once
-# its Dockerfile exists, for example:
-#   ExtraImage(name="web", dockerfile="web/Dockerfile", context="web",
-#              paths=("web", "design/tokens.css"))
-EXTRA_IMAGES: tuple[ExtraImage, ...] = ()
+# Images built from another Dockerfile, each with the files and folders its
+# build reads. The web image is built from the root of the repository, not from
+# web/: its Dockerfile copies design/tokens.css too, and
+# web/Dockerfile.dockerignore keeps everything else out of the context
+# (docs/container-images.md, "The web image").
+EXTRA_IMAGES: tuple[ExtraImage, ...] = (
+    ExtraImage(name="web", dockerfile="web/Dockerfile", context=".", paths=("web", "design/tokens.css")),
+)
 
 
 @dataclass(frozen=True)
