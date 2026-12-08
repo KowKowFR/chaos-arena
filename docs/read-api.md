@@ -2,7 +2,7 @@
 
 The read API is what the web UI and the tournament runner call on the referee, besides the live stream. This document is its contract: the endpoints, what they take and return, their errors, the exact meaning of every number, and the points that are not decided yet.
 
-The types live in `crates/common/src/read_api/` (`common::read_api`). Their TypeScript bindings are generated into `web/src/types/generated/` and imported from `web/src/types/index.ts`. The endpoints themselves are not implemented yet: the referee implements them against these types (second half of M3-15).
+The types live in `crates/common/src/read_api/` (`common::read_api`). Their TypeScript bindings are generated into `web/src/types/generated/` and imported from `web/src/types/index.ts`. `POST /api/tournaments` is implemented by the round engine of the referee (`crates/referee/src/routes/api/tournaments.rs`); the other endpoints are not yet: the referee implements them against these types (second half of M3-15).
 
 ## Endpoints
 
@@ -126,8 +126,10 @@ Validation, in this order:
 
 1. The body must deserialize: otherwise `invalid_request`.
 2. `TournamentConfig::problems` (the rules of the table above): otherwise `invalid_config`.
-3. `ModelCatalogue::problems` (the model of each AI player is in the catalogue, is offered on its connection, and the connection is available): otherwise `invalid_config`.
+3. `ModelCatalogue::problems` (the model of each AI player is in the catalogue, is offered on its connection, and the connection is available): otherwise `invalid_config`. The referee's catalogue is static and provisional (`crates/referee/src/models.rs`): the four Claude models of the New match screen on the API credits; the `claude -p` session and local models are not available.
 4. The referee's own state: `tournament_running`, `series_full`.
+
+The message of an `invalid_config` lists every rule the step breaks, separated by `; `. The tournament starts at once: its first round opens as soon as the load generator of `arena` runs (within 3 minutes, or the tournament stops).
 
 Response (201):
 
@@ -369,8 +371,8 @@ Each of these needs a decision. The contract models them so that the decision ch
 
 1. **Scoring table.** Not fixed by the roadmap. Scores, `useless` actions and `attack_effective` are fields the scoring engine (M3-11) fills; the contract gives them no numbers.
 2. **Detection instant.** `detection_ms` starts when the attack is applied. What ends it (Blue's first query that shows the symptom, an SLO turning red, a first diagnosis) is the scoring engine's definition. The "undetected after 3 minutes" of the mockup is not in the contract: undetected means no detection before the end of the round.
-3. **Per-phase timeouts.** The configuration carries `max_round_duration_ms` only. The round state machine has four timeouts that add up to ten minutes by default; how another maximum is split is not decided.
-4. **One allowed fault.** The configuration accepts a single kind of fault, but M3-06 forbids the same kind twice in a row: with more than one round the two rules collide. Either the referee relaxes the rule or it refuses such a configuration.
+3. **Per-phase timeouts.** The configuration carries `max_round_duration_ms` only. The round state machine has four timeouts that add up to ten minutes by default. The referee splits another maximum in the same proportions, in tenths: 1, 1, 5, the rest (`engine::settings::round_config`), until someone decides otherwise.
+4. **One allowed fault.** The configuration accepts a single kind of fault, but M3-06 forbids the same kind twice in a row: with more than one round the two rules collide. The referee relaxes the rule: a tournament that allows a single kind plays it every round.
 5. **Budgets.** Only `tool_calls >= 1` is checked. There is no upper bound, the contract does not say whether actions count among the tool calls, the three diagnosis attempts and Red's budget are not configurable. Refused calls made after the budget is spent are recorded and are not bounded by it: the referee or the agent loop has to stop them for the log to stay small.
 6. **Bounds of `rounds`.** 1 to 20: the maximum is the largest choice of the design and the number of cells of the rounds strip. The UI offers 5, 10 and 20; the cost dry run (M6-04) needs 3. A higher maximum means revisiting every list sized by it.
 

@@ -33,6 +33,7 @@ pub mod db;
 pub mod engine;
 pub mod error;
 pub mod faults;
+pub mod models;
 pub mod round;
 mod routes;
 pub mod server;
