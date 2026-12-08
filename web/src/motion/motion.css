@@ -21,6 +21,15 @@
   animation: ca-halo 2.4s var(--ease-out) infinite;
 }
 
+/* Flow dot (§5): travels `--flow-len` (54 px) along its edge, once every
+   `--flow-duration` (1.1 s; a degraded edge sets 3.4 s). `--flow-phase`, from
+   0 to 1, delays a dot by that share of a period so the dots of an edge
+   follow each other; a dot stays invisible until it starts. */
+.motion-flow {
+  animation: ca-flow var(--flow-duration, 1.1s) linear
+    calc(var(--flow-duration, 1.1s) * var(--flow-phase, 0)) infinite backwards;
+}
+
 /* Marquee (§5): the element holds its content twice and slides by half. */
 .motion-marquee {
   animation: ca-marquee 28s linear infinite;
