@@ -401,7 +401,8 @@ fn read_api(bindings: &mut Bindings) {
     bindings.add([&round, &tournament, &empty].map(|report| report.series.clone()));
     bindings.add(tournament.by_model.clone());
     bindings.add(tournament.blue_efficiency.clone());
-    bindings.add([round.budget, empty.budget]);
+    bindings.add(samples::credit_balances());
+    bindings.add([round.budget, empty.budget, samples::prepaid_budget()]);
     bindings.add(round.recent_calls.clone());
     bindings.add([round, tournament, empty]);
 
@@ -732,6 +733,7 @@ fn every_public_wire_type_is_exported_once() {
             "BluePlayer",
             "Connection",
             "ConnectionInfo",
+            "CreditBalance",
             "CreditBudget",
             "DefenceStats",
             "Diagnosis",

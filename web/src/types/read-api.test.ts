@@ -7,6 +7,7 @@ import type {
   AttackStats,
   BluePlayer,
   Connection,
+  CreditBalance,
   CreditBudget,
   DefenceStats,
   ErrorBody,
@@ -643,6 +644,33 @@ describe("usage", () => {
     expect(known.included_micro_usd).toBe(100_000_000);
     expect(known.projected_micro_usd).toBeGreaterThan(known.used_micro_usd);
     expect(unknown).toHaveProperty("included_micro_usd", null);
+  });
+
+  it("has a prepaid balance next to the month when the referee is told one", () => {
+    expectTypeOf<
+      CreditBudget["balance"]
+    >().toEqualTypeOf<CreditBalance | null>();
+    expectTypeOf<CreditBalance["since"]>().toEqualTypeOf<string>();
+    expectTypeOf<CreditBalance["left_micro_usd"]>().toEqualTypeOf<number>();
+    expectTypeOf<CreditBalance["rounds_left"]>().toEqualTypeOf<number | null>();
+
+    const [month, , prepaid] = samples.CreditBudget;
+    expect(month.balance).toBeNull();
+    // The month goes on next to the balance, without an allowance.
+    expect(prepaid.included_micro_usd).toBeNull();
+    expect(prepaid.period_start).toBe("2026-12-01T00:00:00Z");
+    const balance = prepaid.balance;
+    expect(balance).not.toBeNull();
+    if (balance !== null) {
+      expect(balance.left_micro_usd).toBe(
+        balance.amount_micro_usd - balance.used_micro_usd,
+      );
+      expect(balance.rounds_left).not.toBeNull();
+    }
+    const [, fresh] = samples.CreditBalance;
+    expect(fresh.rounds_finished).toBe(0);
+    expect(fresh.used_per_round_micro_usd).toBeNull();
+    expect(fresh.rounds_left).toBeNull();
   });
 
   it("builds the query string from a query", () => {

@@ -13,6 +13,7 @@ function budget(
     used_micro_usd: used,
     included_micro_usd: included,
     projected_micro_usd: projected,
+    balance: null,
   };
 }
 
