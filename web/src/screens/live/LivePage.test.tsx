@@ -577,14 +577,44 @@ describe("LivePage, the rounds strip", () => {
 });
 
 describe("LivePage, Red's answer sheet", () => {
-  /** Everything the attack of the fixtures could be recognized by. */
+  /**
+   * What the attack of the fixtures could be recognized by anywhere on the
+   * page: its kind and Red's justification.
+   */
   const SECRETS = [
     "network_latency",
     "Network latency",
-    "notifier",
-    "600",
     "Blue missed two network faults",
   ];
+  /**
+   * Its target and its intensity. The service traffic map names the three
+   * services by design, and its own tests check that it renders the same
+   * whatever the attack, so these are looked for everywhere but there.
+   */
+  const TARGET_AND_INTENSITY = ["notifier", "600"];
+
+  /** The page as HTML, without the service traffic map. */
+  function withoutTrafficMap(): string {
+    const label = screen
+      .getByRole("region", { name: "Service traffic map" })
+      .getAttribute("aria-labelledby");
+    const copy = document.body.cloneNode(true) as HTMLElement;
+    const map = copy.querySelector(`[aria-labelledby="${label}"]`);
+    expect(map).not.toBeNull();
+    map?.remove();
+    return copy.innerHTML;
+  }
+
+  /** Fails if anything on the page gives the attack of the fixtures away. */
+  function expectAttackHidden(): void {
+    for (const secret of SECRETS) {
+      expect(document.body.innerHTML).not.toContain(secret);
+    }
+    const rest = withoutTrafficMap();
+    for (const secret of TARGET_AND_INTENSITY) {
+      expect(rest).not.toContain(secret);
+    }
+  }
 
   it("keeps the attack out of the page while the round is played", async () => {
     await openLive();
@@ -595,9 +625,7 @@ describe("LivePage, Red's answer sheet", () => {
     const sheet = within(strip());
     expect(sheet.getByText("Red's answer sheet")).toBeInTheDocument();
     expect(sheet.getByText("hidden")).toHaveClass(stripStyles.masked);
-    for (const secret of SECRETS) {
-      expect(document.body.innerHTML).not.toContain(secret);
-    }
+    expectAttackHidden();
   });
 
   it("offers no way to reveal it before the end", async () => {
@@ -614,9 +642,7 @@ describe("LivePage, Red's answer sheet", () => {
     act(() => reveal.click());
 
     expect(within(strip()).getByText("hidden")).toBeInTheDocument();
-    for (const secret of SECRETS) {
-      expect(document.body.innerHTML).not.toContain(secret);
-    }
+    expectAttackHidden();
   });
 
   it("reveals the fault and its target when the round is finished", async () => {
@@ -662,13 +688,11 @@ describe("LivePage, Red's answer sheet", () => {
     expect(
       within(strip()).getByRole("button", { name: "Reveal" }),
     ).toBeDisabled();
-    for (const secret of SECRETS) {
-      expect(document.body.innerHTML).not.toContain(secret);
-    }
+    expectAttackHidden();
   });
 });
 
-describe("LivePage, the blocks still to build", () => {
+describe("LivePage, the blocks", () => {
   it("places one titled card per block, in the order of the mockup", async () => {
     await openLive();
 
@@ -679,7 +703,6 @@ describe("LivePage, the blocks still to build", () => {
 
     expect(regions).toEqual([...BLOCKS, "Rounds"]);
     for (const block of BLOCKS) {
-      expect(card(block).getByText("Not built yet.")).toBeInTheDocument();
       expect(
         card(block).getByRole("heading", { level: 2, name: block }),
       ).toBeInTheDocument();

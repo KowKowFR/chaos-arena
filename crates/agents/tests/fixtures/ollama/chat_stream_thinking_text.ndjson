@@ -1,0 +1,5 @@
+{"model":"qwen3","created_at":"2025-10-26T17:15:24.097767Z","message":{"role":"assistant","content":"","thinking":"The user asks for 17 times 23.","images":null},"done":false}
+{"model":"qwen3","created_at":"2025-10-26T17:15:24.109172Z","message":{"role":"assistant","content":"","thinking":" That is 391."},"done":false}
+{"model":"qwen3","created_at":"2025-10-26T17:15:24.121485Z","message":{"role":"assistant","content":"17 × 23"},"done":false}
+{"model":"qwen3","created_at":"2025-10-26T17:15:24.132802Z","message":{"role":"assistant","content":" = 391."},"done":false}
+{"model":"qwen3","created_at":"2025-10-26T17:15:24.143931Z","message":{"role":"assistant","content":""},"done":true,"done_reason":"stop","total_duration":174560334,"load_duration":101397084,"prompt_eval_count":26,"prompt_eval_cached_count":8,"prompt_eval_duration":13074791,"eval_count":31,"eval_duration":52479709}

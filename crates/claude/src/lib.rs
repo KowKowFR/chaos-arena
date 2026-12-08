@@ -160,6 +160,7 @@ pub use sse::{SseDecoder, SseEvent};
 pub use stream::MessageStream;
 pub use tools::{ToolChoice, ToolDefinition, ToolResultBlock, ToolResultContent, ToolUseBlock};
 pub use types::{
-    ContentBlock, Message, MessagesRequest, MessagesResponse, Role, StopDetails, StopReason,
-    SystemPrompt, TextBlock, ThinkingConfig, ThinkingDisplay, Usage, THINKING_DISPLAY_UPDATES_BETA,
+    ContentBlock, Effort, Message, MessagesRequest, MessagesResponse, OutputConfig, Role,
+    StopDetails, StopReason, SystemPrompt, TextBlock, ThinkingConfig, ThinkingDisplay, Usage,
+    THINKING_DISPLAY_UPDATES_BETA,
 };
