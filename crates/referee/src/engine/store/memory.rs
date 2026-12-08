@@ -1,0 +1,541 @@
+//! [`GameStore`] in memory, for the tests of the engine.
+
+use std::collections::{BTreeMap, HashMap};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+
+use async_trait::async_trait;
+use common::agent_api::{IdempotencyKey, PastAttack};
+use common::read_api::Tournament;
+use common::{
+    Attack, DiagnosisOutcome, Event, FaultKind, GradedDiagnosis, Phase, Round, RoundId, Side,
+    Timestamp, ToolCall, ToolKind, ToolResult, ToolVerdict, TournamentId,
+};
+
+use super::{
+    AcceptedAttack, GameStore, KeyedAnswer, RecordedCall, StoreError, StoredAnswer, StoredRound,
+    Used,
+};
+use crate::bus::MemoryEventStore;
+use crate::faults::Injection;
+
+/// [`GameStore`] in memory.
+///
+/// It keeps the record the way the database does where the engine could
+/// tell the difference: one attack per round, one pending fault per round,
+/// one answer per key and side, a finished round that does not change, and
+/// a change of several rows that happens entirely or not at all. It checks
+/// nothing else.
+///
+/// [`set_available`](Self::set_available) makes every call fail, the way a
+/// database outage does; the events of a round are read from the
+/// [`MemoryEventStore`] it was given, if any.
+#[derive(Debug, Default)]
+pub struct MemoryGameStore {
+    inner: Mutex<Memory>,
+    events: Option<Arc<MemoryEventStore>>,
+}
+
+#[derive(Debug, Default)]
+struct Memory {
+    unavailable: bool,
+    tournaments: Vec<Tournament>,
+    rounds: Vec<StoredRound>,
+    attacks: BTreeMap<RoundId, Attack>,
+    /// Every fault saved, in order, with when it was removed.
+    injections: Vec<(Injection, Option<Timestamp>)>,
+    calls: Vec<(RoundId, ToolCall, Option<ToolResult>)>,
+    answers: HashMap<(Side, IdempotencyKey), KeyedAnswer>,
+}
+
+impl MemoryGameStore {
+    /// An empty record, without events.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// An empty record that reads the events of a round from `events`.
+    #[must_use]
+    pub fn with_events(events: Arc<MemoryEventStore>) -> Self {
+        Self {
+            inner: Mutex::new(Memory::default()),
+            events: Some(events),
+        }
+    }
+
+    /// With `false`, every call fails until this is called again with
+    /// `true`. Nothing recorded is lost.
+    pub fn set_available(&self, available: bool) {
+        self.lock().unavailable = !available;
+    }
+
+    /// Every tournament, in the order they were created.
+    #[must_use]
+    pub fn tournaments(&self) -> Vec<Tournament> {
+        self.lock().tournaments.clone()
+    }
+
+    /// Every round, in the order they were opened.
+    #[must_use]
+    pub fn rounds(&self) -> Vec<StoredRound> {
+        self.lock().rounds.clone()
+    }
+
+    /// The answer sheet of a round.
+    #[must_use]
+    pub fn attack_of(&self, round: RoundId) -> Option<Attack> {
+        self.lock().attacks.get(&round).cloned()
+    }
+
+    /// Every fault saved, oldest first, with when it was removed.
+    #[must_use]
+    pub fn injections(&self) -> Vec<(Injection, Option<Timestamp>)> {
+        self.lock().injections.clone()
+    }
+
+    /// Every tool call of a round, with its result, in order.
+    #[must_use]
+    pub fn calls_of(&self, round: RoundId) -> Vec<(ToolCall, Option<ToolResult>)> {
+        self.lock()
+            .calls
+            .iter()
+            .filter(|(of, _, _)| *of == round)
+            .map(|(_, call, result)| (call.clone(), result.clone()))
+            .collect()
+    }
+
+    /// How many idempotency keys were stored.
+    #[must_use]
+    pub fn answer_count(&self) -> usize {
+        self.lock().answers.len()
+    }
+
+    /// Records a round as it is, for a test that starts from a stored state.
+    pub fn put_round(&self, round: StoredRound) {
+        let mut memory = self.lock();
+        memory
+            .rounds
+            .retain(|stored| stored.round.id != round.round.id);
+        memory.rounds.push(round);
+    }
+
+    /// Records an answer sheet as it is, for a test that starts from a
+    /// stored state.
+    pub fn put_attack(&self, round: RoundId, attack: Attack) {
+        self.lock().attacks.insert(round, attack);
+    }
+
+    fn lock(&self) -> MutexGuard<'_, Memory> {
+        self.inner.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn available(&self) -> Result<MutexGuard<'_, Memory>, StoreError> {
+        let memory = self.lock();
+        if memory.unavailable {
+            return Err(StoreError::Unavailable);
+        }
+        Ok(memory)
+    }
+}
+
+fn conflict(what: &str) -> StoreError {
+    StoreError::Conflict(what.to_owned())
+}
+
+impl Memory {
+    fn round_mut(&mut self, id: RoundId) -> Result<&mut StoredRound, StoreError> {
+        self.rounds
+            .iter_mut()
+            .find(|stored| stored.round.id == id)
+            .ok_or_else(|| conflict("the round does not exist"))
+    }
+
+    /// Checks that `phase` can be entered by the round, without changing it.
+    fn can_move(&self, id: RoundId) -> Result<(), StoreError> {
+        match self.rounds.iter().find(|stored| stored.round.id == id) {
+            Some(stored) if stored.round.phase != Phase::Finished => Ok(()),
+            Some(_) => Err(conflict("the round is finished")),
+            None => Err(conflict("the round does not exist")),
+        }
+    }
+
+    fn check_answer(&self, answer: &KeyedAnswer) -> Result<(), StoreError> {
+        if self.answers.contains_key(&(answer.side, answer.key)) {
+            return Err(conflict("the key was already used by this side"));
+        }
+        Ok(())
+    }
+
+    fn diagnoses(&self, round: RoundId) -> Vec<GradedDiagnosis> {
+        self.calls
+            .iter()
+            .filter(|(of, _, _)| *of == round)
+            .filter_map(|(_, _, result)| result.as_ref().and_then(|result| result.diagnosis))
+            .collect()
+    }
+}
+
+#[async_trait]
+impl GameStore for MemoryGameStore {
+    async fn running_tournaments(&self) -> Result<Vec<TournamentId>, StoreError> {
+        let memory = self.available()?;
+        let mut running: Vec<&Tournament> = memory
+            .tournaments
+            .iter()
+            .filter(|tournament| tournament.ended_at.is_none())
+            .collect();
+        running.sort_by_key(|tournament| std::cmp::Reverse(tournament.created_at));
+        Ok(running
+            .into_iter()
+            .map(|tournament| tournament.id)
+            .collect())
+    }
+
+    async fn tournament(&self, id: TournamentId) -> Result<Option<Tournament>, StoreError> {
+        let memory = self.available()?;
+        Ok(memory
+            .tournaments
+            .iter()
+            .find(|tournament| tournament.id == id)
+            .cloned())
+    }
+
+    async fn series_size(&self, series: &str) -> Result<u64, StoreError> {
+        let memory = self.available()?;
+        let size = memory
+            .tournaments
+            .iter()
+            .filter(|tournament| tournament.config.series.as_deref() == Some(series))
+            .count();
+        Ok(u64::try_from(size).unwrap_or(u64::MAX))
+    }
+
+    async fn create_tournament(&self, tournament: &Tournament) -> Result<(), StoreError> {
+        let mut memory = self.available()?;
+        if memory
+            .tournaments
+            .iter()
+            .any(|known| known.id == tournament.id)
+        {
+            return Err(conflict("the tournament already exists"));
+        }
+        memory.tournaments.push(tournament.clone());
+        Ok(())
+    }
+
+    async fn end_tournament(
+        &self,
+        id: TournamentId,
+        at: Timestamp,
+        stop_reason: Option<&str>,
+    ) -> Result<(), StoreError> {
+        let mut memory = self.available()?;
+        let tournament = memory
+            .tournaments
+            .iter_mut()
+            .find(|tournament| tournament.id == id && tournament.ended_at.is_none())
+            .ok_or_else(|| conflict("the tournament does not exist or has already ended"))?;
+        *tournament = Tournament::new(
+            tournament.id,
+            tournament.config.clone(),
+            tournament.created_at,
+            Some(at),
+            stop_reason.map(str::to_owned),
+        );
+        Ok(())
+    }
+
+    async fn latest_round(&self) -> Result<Option<StoredRound>, StoreError> {
+        let memory = self.available()?;
+        Ok(memory
+            .rounds
+            .iter()
+            .max_by_key(|stored| (stored.round.opened_at, stored.round.number))
+            .cloned())
+    }
+
+    async fn last_round(
+        &self,
+        tournament: TournamentId,
+    ) -> Result<Option<StoredRound>, StoreError> {
+        let memory = self.available()?;
+        Ok(memory
+            .rounds
+            .iter()
+            .filter(|stored| stored.round.tournament_id == tournament)
+            .max_by_key(|stored| stored.round.number)
+            .cloned())
+    }
+
+    async fn round(&self, id: RoundId) -> Result<Option<StoredRound>, StoreError> {
+        let memory = self.available()?;
+        Ok(memory
+            .rounds
+            .iter()
+            .find(|stored| stored.round.id == id)
+            .cloned())
+    }
+
+    async fn open_round(&self, round: &Round) -> Result<(), StoreError> {
+        let mut memory = self.available()?;
+        let taken = memory.rounds.iter().any(|stored| {
+            stored.round.id == round.id
+                || (stored.round.tournament_id == round.tournament_id
+                    && stored.round.number == round.number)
+        });
+        if taken {
+            return Err(conflict("the round already exists"));
+        }
+        memory.rounds.push(StoredRound {
+            round: round.clone(),
+            phase_since: round.finished_at.unwrap_or(round.opened_at),
+        });
+        Ok(())
+    }
+
+    async fn set_phase(
+        &self,
+        id: RoundId,
+        phase: Phase,
+        since: Timestamp,
+    ) -> Result<(), StoreError> {
+        let mut memory = self.available()?;
+        memory.can_move(id)?;
+        let stored = memory.round_mut(id)?;
+        stored.round.phase = phase;
+        stored.phase_since = since;
+        Ok(())
+    }
+
+    async fn finish_round(&self, round: &Round) -> Result<(), StoreError> {
+        let mut memory = self.available()?;
+        memory.can_move(round.id)?;
+        let finished_at = round
+            .finished_at
+            .ok_or_else(|| conflict("a finished round needs its end"))?;
+        let stored = memory.round_mut(round.id)?;
+        stored.round.phase = Phase::Finished;
+        stored.round.finished_at = Some(finished_at);
+        stored.round.winner = round.winner;
+        stored.round.score = round.score;
+        stored.phase_since = finished_at;
+        Ok(())
+    }
+
+    async fn save_injection(&self, injection: &Injection) -> Result<(), StoreError> {
+        let mut memory = self.available()?;
+        let pending = memory
+            .injections
+            .iter()
+            .any(|(saved, removed)| saved.round() == injection.round() && removed.is_none());
+        if pending {
+            return Err(conflict("the round already has a pending fault"));
+        }
+        memory.injections.push((injection.clone(), None));
+        Ok(())
+    }
+
+    async fn injection_removed(&self, round: RoundId, at: Timestamp) -> Result<(), StoreError> {
+        let mut memory = self.available()?;
+        for (saved, removed) in &mut memory.injections {
+            if saved.round() == round && removed.is_none() {
+                *removed = Some(at);
+            }
+        }
+        Ok(())
+    }
+
+    async fn pending_injections(&self) -> Result<Vec<Injection>, StoreError> {
+        let memory = self.available()?;
+        Ok(memory
+            .injections
+            .iter()
+            .filter(|(_, removed)| removed.is_none())
+            .map(|(injection, _)| injection.clone())
+            .collect())
+    }
+
+    async fn attack(&self, round: RoundId) -> Result<Option<Attack>, StoreError> {
+        Ok(self.available()?.attacks.get(&round).cloned())
+    }
+
+    async fn kind_of_round(
+        &self,
+        tournament: TournamentId,
+        number: u32,
+    ) -> Result<Option<FaultKind>, StoreError> {
+        let memory = self.available()?;
+        Ok(memory
+            .rounds
+            .iter()
+            .find(|stored| {
+                stored.round.tournament_id == tournament && stored.round.number == number
+            })
+            .and_then(|stored| memory.attacks.get(&stored.round.id))
+            .map(|attack| attack.kind))
+    }
+
+    async fn attack_history(
+        &self,
+        tournament: TournamentId,
+        before: u32,
+    ) -> Result<Vec<PastAttack>, StoreError> {
+        let memory = self.available()?;
+        let mut rounds: Vec<&StoredRound> = memory
+            .rounds
+            .iter()
+            .filter(|stored| {
+                stored.round.tournament_id == tournament
+                    && stored.round.number < before
+                    && stored.round.phase == Phase::Finished
+            })
+            .collect();
+        rounds.sort_by_key(|stored| stored.round.number);
+
+        Ok(rounds
+            .into_iter()
+            .filter_map(|stored| {
+                let attack = memory.attacks.get(&stored.round.id)?.clone();
+                let diagnosis: Option<DiagnosisOutcome> = memory
+                    .diagnoses(stored.round.id)
+                    .iter()
+                    .max_by_key(|graded| graded.attempt)
+                    .map(|graded| graded.outcome);
+                Some(PastAttack {
+                    round_number: stored.round.number,
+                    attack,
+                    diagnosis,
+                    winner: stored.round.winner,
+                })
+            })
+            .collect())
+    }
+
+    async fn accept_attack(&self, accepted: &AcceptedAttack) -> Result<(), StoreError> {
+        let mut memory = self.available()?;
+        if memory.attacks.contains_key(&accepted.round) {
+            return Err(conflict("the round already has an attack"));
+        }
+        memory.can_move(accepted.round)?;
+        memory.check_answer(&accepted.answer)?;
+
+        memory
+            .attacks
+            .insert(accepted.round, accepted.attack.clone());
+        let stored = memory.round_mut(accepted.round)?;
+        stored.round.phase = Phase::InProgress;
+        stored.phase_since = accepted.at;
+        let answer = accepted.answer.clone();
+        memory.answers.insert((answer.side, answer.key), answer);
+        Ok(())
+    }
+
+    async fn used(&self, round: RoundId, side: Side) -> Result<Used, StoreError> {
+        let memory = self.available()?;
+        let mut used = Used::default();
+        for (_, call, _) in memory
+            .calls
+            .iter()
+            .filter(|(of, call, _)| *of == round && call.side == side)
+        {
+            let budget_spent = matches!(
+                &call.verdict,
+                ToolVerdict::Refused {
+                    reason: common::RefusalReason::CallBudgetExhausted,
+                    ..
+                }
+            );
+            if !budget_spent {
+                used.calls += 1;
+            }
+            if call.verdict.is_allowed() && call.tool.kind() == Some(ToolKind::Action) {
+                used.actions += 1;
+            }
+        }
+        Ok(used)
+    }
+
+    async fn diagnoses_used(&self, round: RoundId) -> Result<u32, StoreError> {
+        let memory = self.available()?;
+        Ok(u32::try_from(memory.diagnoses(round).len()).unwrap_or(u32::MAX))
+    }
+
+    async fn record_call(&self, recorded: &RecordedCall) -> Result<(), StoreError> {
+        let mut memory = self.available()?;
+        if memory
+            .calls
+            .iter()
+            .any(|(_, call, _)| call.id == recorded.call.id)
+        {
+            return Err(conflict("the call already exists"));
+        }
+        if recorded.recovering_since.is_some() {
+            memory.can_move(recorded.round)?;
+        }
+        memory.check_answer(&recorded.answer)?;
+        if let Some(graded) = recorded.result.as_ref().and_then(|result| result.diagnosis) {
+            let taken = memory
+                .diagnoses(recorded.round)
+                .iter()
+                .any(|known| known.attempt == graded.attempt);
+            if taken || !(1..=3).contains(&graded.attempt) {
+                return Err(conflict("the attempt is taken or out of range"));
+            }
+        }
+
+        memory.calls.push((
+            recorded.round,
+            recorded.call.clone(),
+            recorded.result.clone(),
+        ));
+        if let Some(since) = recorded.recovering_since {
+            let stored = memory.round_mut(recorded.round)?;
+            stored.round.phase = Phase::Recovering;
+            stored.phase_since = since;
+            for (saved, removed) in &mut memory.injections {
+                if saved.round() == recorded.round && removed.is_none() {
+                    *removed = Some(since);
+                }
+            }
+        }
+        let answer = recorded.answer.clone();
+        memory.answers.insert((answer.side, answer.key), answer);
+        Ok(())
+    }
+
+    async fn answer(
+        &self,
+        side: Side,
+        key: IdempotencyKey,
+    ) -> Result<Option<StoredAnswer>, StoreError> {
+        let memory = self.available()?;
+        Ok(memory
+            .answers
+            .get(&(side, key))
+            .map(|keyed| keyed.answer.clone()))
+    }
+
+    async fn save_answer(&self, answer: &KeyedAnswer) -> Result<(), StoreError> {
+        let mut memory = self.available()?;
+        memory.check_answer(answer)?;
+        memory
+            .answers
+            .insert((answer.side, answer.key), answer.clone());
+        Ok(())
+    }
+
+    async fn round_events(&self, round: RoundId) -> Result<Vec<Event>, StoreError> {
+        drop(self.available()?);
+        Ok(self
+            .events
+            .as_ref()
+            .map(|events| {
+                events
+                    .events()
+                    .into_iter()
+                    .filter(|event| event.round_id == round)
+                    .collect()
+            })
+            .unwrap_or_default())
+    }
+}
