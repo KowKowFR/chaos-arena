@@ -138,6 +138,43 @@
 //! The three layers are usable on their own: [`SseDecoder`] turns the bytes
 //! of a body into server-sent events whatever the chunking, [`StreamEvent`]
 //! types them, and [`MessageAccumulator`] folds them into the response.
+//!
+//! # Prompt caching
+//!
+//! A conversation sends the same tools, system prompt and earlier turns on
+//! every request. With cache breakpoints ([`CacheControl`]) the API keeps
+//! what it processed of that prefix for five minutes, and a request that
+//! starts with the same bytes reads it at a fraction of the input price.
+//! Two breakpoints cover a tool loop:
+//!
+//! - one on the last block of the system prompt, which caches the tools and
+//!   the system prompt: what a new conversation with the same setup reuses;
+//! - the automatic one of the request, which the API puts on its last block,
+//!   so that it follows the conversation as it grows: each request reads
+//!   what the previous one wrote, and writes what was added since.
+//!
+//! ```no_run
+//! use claude::{CacheControl, Client, Message, MessagesRequest, TextBlock, ToolDefinition};
+//!
+//! # async fn example(client: Client, tools: Vec<ToolDefinition>) -> Result<(), claude::Error> {
+//! let system = TextBlock::new("You are the on-call engineer.").cache_control(CacheControl::ephemeral());
+//! let request = MessagesRequest::new(
+//!     "claude-opus-5-5",
+//!     1024,
+//!     vec![Message::user("Is the checkout service healthy?")],
+//! )
+//! .system(vec![system])
+//! .tools(tools)
+//! .cache_control(CacheControl::ephemeral());
+//!
+//! let usage = client.create_message(&request).await?.usage;
+//! println!(
+//!     "{} tokens written to the cache, {} read from it, {} neither",
+//!     usage.cache_creation_input_tokens, usage.cache_read_input_tokens, usage.input_tokens
+//! );
+//! # Ok(())
+//! # }
+//! ```
 
 mod accumulator;
 mod client;
@@ -160,7 +197,7 @@ pub use sse::{SseDecoder, SseEvent};
 pub use stream::MessageStream;
 pub use tools::{ToolChoice, ToolDefinition, ToolResultBlock, ToolResultContent, ToolUseBlock};
 pub use types::{
-    ContentBlock, Effort, Message, MessagesRequest, MessagesResponse, OutputConfig, Role,
-    StopDetails, StopReason, SystemPrompt, TextBlock, ThinkingConfig, ThinkingDisplay, Usage,
+    CacheControl, ContentBlock, Effort, Message, MessagesRequest, MessagesResponse, OutputConfig,
+    Role, StopDetails, StopReason, SystemPrompt, TextBlock, ThinkingConfig, ThinkingDisplay, Usage,
     THINKING_DISPLAY_UPDATES_BETA,
 };

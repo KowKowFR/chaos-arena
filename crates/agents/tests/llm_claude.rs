@@ -17,9 +17,10 @@ use agents::llm::{
     LlmConfig, LlmErrorKind, Message, NoLiveText, Selected, Step, TextKind, ThinkingDisplay,
     TokenUsage, ToolDefinition, Truncation, TurnRequest,
 };
+use agents::usage::PriceTable;
 use claude::{Client, RetryPolicy};
 use common::read_api::TournamentConfig;
-use common::Side;
+use common::{RoundId, Side};
 use serde_json::{json, Value};
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
@@ -191,13 +192,14 @@ async fn a_streamed_two_step_tool_turn_goes_through_the_trait() {
 
     let bodies = sent_bodies(&server).await;
     assert_eq!(bodies.len(), 2);
-    // What the first request is, whole.
+    // What the first request is, whole: the system prompt ends with a cache
+    // breakpoint, and the request asks for the automatic one.
     assert_eq!(
         bodies[0],
         json!({
             "model": "claude-sonnet-5-5",
             "max_tokens": 16_000,
-            "system": SYSTEM,
+            "system": [{"type": "text", "text": SYSTEM, "cache_control": {"type": "ephemeral"}}],
             "messages": [
                 {"role": "user", "content": [{"type": "text", "text": QUESTION}]}
             ],
@@ -213,6 +215,7 @@ async fn a_streamed_two_step_tool_turn_goes_through_the_trait() {
                     "required": ["location"]
                 }
             }],
+            "cache_control": {"type": "ephemeral"},
             "stream": true
         })
     );
@@ -295,7 +298,14 @@ async fn the_system_prompt_and_the_tools_are_the_same_on_every_request() {
     conversation.turn(&llm, &mut NoLiveText).await.unwrap();
 
     let bodies = sent_bodies(&server).await;
-    for field in ["model", "max_tokens", "system", "tools", "thinking"] {
+    for field in [
+        "model",
+        "max_tokens",
+        "system",
+        "tools",
+        "thinking",
+        "cache_control",
+    ] {
         assert_eq!(bodies[0][field], bodies[1][field], "{field}");
     }
     // The history only grew.
@@ -318,6 +328,115 @@ async fn the_system_prompt_and_the_tools_are_the_same_on_every_request() {
             assert!(!fields.contains_key(absent), "{absent} was sent");
         }
     }
+}
+
+/// Where the history of a request body ends: right after its last turn, at
+/// the `]` that closes `messages`, which the thinking configuration follows.
+fn end_of_history(body: &[u8]) -> usize {
+    let after = br#"],"thinking":"#;
+    body.windows(after.len())
+        .position(|window| window == after)
+        .expect("the history is followed by the thinking configuration")
+}
+
+/// `stream` with the input counts of its `message_start` replaced by those
+/// the API reports when part of the prompt went through the cache.
+fn with_cache_counts(stream: &str, uncached: u64, written: u64, read: u64) -> String {
+    let counts = |input: u64, written: u64, read: u64| {
+        format!(
+            r#""input_tokens":{input},"cache_creation_input_tokens":{written},"cache_read_input_tokens":{read}"#
+        )
+    };
+    let total = uncached + written + read;
+    let original = counts(total, 0, 0);
+    assert!(stream.contains(&original), "{original}");
+    stream.replace(&original, &counts(uncached, written, read))
+}
+
+#[tokio::test]
+async fn a_cached_conversation_sends_the_same_prefix_and_records_what_the_cache_did() {
+    let server = MockServer::start().await;
+    // The prompt of the first turn, 412 tokens, is written to the cache;
+    // the second turn reads it and writes the 109 tokens added since.
+    serve_in_order(
+        &server,
+        vec![
+            sse(&with_cache_counts(STREAM_TOOL_USE, 3, 409, 0)),
+            sse(&with_cache_counts(STREAM_TOOL_FINAL, 3, 109, 409)),
+        ],
+    )
+    .await;
+    let llm = llm(&server, ClaudeModel::Sonnet55, 1);
+    let mut conversation = conversation();
+
+    let first = conversation.turn(&llm, &mut NoLiveText).await.unwrap();
+    let Step::RunTools(calls) = &first.step else {
+        panic!("expected tool calls, got {:?}", first.step);
+    };
+    conversation
+        .answer_tools([calls[0].result("72°F and sunny")])
+        .unwrap();
+    let second = conversation.turn(&llm, &mut NoLiveText).await.unwrap();
+
+    // The request of the second turn starts with the bytes of the first one,
+    // up to the end of its history: the breakpoints are where they were, and
+    // nothing before them changed.
+    let requests = server.received_requests().await.unwrap();
+    let (earlier, later) = (&requests[0].body, &requests[1].body);
+    assert!(later.starts_with(&earlier[..end_of_history(earlier)]));
+    assert!(later.len() > earlier.len());
+    for body in [earlier, later] {
+        let body: Value = serde_json::from_slice(body).unwrap();
+        assert_eq!(
+            body["system"][0]["cache_control"],
+            json!({"type": "ephemeral"})
+        );
+        assert_eq!(body["cache_control"], json!({"type": "ephemeral"}));
+        assert!(!body["messages"].to_string().contains("cache_control"));
+        assert!(!body["tools"].to_string().contains("cache_control"));
+    }
+
+    // Each turn reports what it wrote to and read from the cache, apart
+    // from the input tokens.
+    let write = TokenUsage {
+        input_tokens: 3,
+        output_tokens: 87,
+        cache_creation_input_tokens: 409,
+        cache_read_input_tokens: 0,
+    };
+    let read = TokenUsage {
+        input_tokens: 3,
+        output_tokens: 39,
+        cache_creation_input_tokens: 109,
+        cache_read_input_tokens: 409,
+    };
+    assert_eq!(first.usage.tokens, Some(write));
+    assert_eq!(second.usage.tokens, Some(read));
+
+    // The usage records carry the cache counts, priced at Sonnet 5.5's rates:
+    // $2 input, $10 output, $2.50 cache write, $0.10 cache read per million.
+    let round: RoundId = "0193a0c2-7d1e-7b3a-9c4f-5e6a7b8c9d01".parse().unwrap();
+    let prices = PriceTable::built_in();
+    let records: Vec<_> = [&first.usage, &second.usage]
+        .into_iter()
+        .map(|usage| prices.price_call(round, Side::Blue, usage).usage)
+        .collect();
+    let counts: Vec<_> = records
+        .iter()
+        .map(|record| {
+            (
+                record.input_tokens,
+                record.output_tokens,
+                record.cache_creation_input_tokens,
+                record.cache_read_input_tokens,
+            )
+        })
+        .collect();
+    assert_eq!(counts, [(3, 87, 409, 0), (3, 39, 109, 409)]);
+    let costs: Vec<_> = records.iter().map(|record| record.cost_micro_usd).collect();
+    // 6 + 870 + 1,022.5, and 6 + 390 + 272.5 + 40.9, each rounded up; without
+    // the cache, 1,694 and 1,432.
+    assert_eq!(costs, [1_899, 710]);
 }
 
 #[tokio::test]

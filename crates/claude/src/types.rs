@@ -1,9 +1,9 @@
 //! Typed request and response bodies of `POST /v1/messages`.
 //!
 //! The types cover what the agents send and read today. Structs and enums are
-//! `#[non_exhaustive]` so that later fields and variants (cache control,
-//! streaming) are additions, and anything the API returns that this crate
-//! does not model yet is kept or ignored instead of failing the decode.
+//! `#[non_exhaustive]` so that later fields and variants are additions, and
+//! anything the API returns that this crate does not model yet is kept or
+//! ignored instead of failing the decode.
 
 use serde::de::Error as _;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
@@ -47,6 +47,12 @@ pub struct MessagesRequest {
     /// request when `None`: the model then works at its default effort.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub output_config: Option<OutputConfig>,
+    /// Automatic prompt caching: the API puts a cache breakpoint on the last
+    /// block of the request that can hold one, so the breakpoint follows the
+    /// conversation as it grows. Left out of the request when `None`. See
+    /// [`CacheControl`].
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cache_control: Option<CacheControl>,
 }
 
 impl MessagesRequest {
@@ -62,6 +68,7 @@ impl MessagesRequest {
             tools: Vec::new(),
             tool_choice: None,
             output_config: None,
+            cache_control: None,
         }
     }
 
@@ -113,6 +120,14 @@ impl MessagesRequest {
         self.output_config = Some(OutputConfig {
             effort: Some(effort),
         });
+        self
+    }
+
+    /// Turns on automatic prompt caching: a breakpoint on the last block of
+    /// the request that can hold one. See [`CacheControl`].
+    #[must_use]
+    pub fn cache_control(mut self, cache_control: CacheControl) -> Self {
+        self.cache_control = Some(cache_control);
         self
     }
 
@@ -250,6 +265,63 @@ pub enum ThinkingDisplay {
     Updates,
 }
 
+/// A prompt cache breakpoint: the `cache_control` of a block, of a tool
+/// definition or of the whole request.
+///
+/// The API renders a request in the order `tools`, `system`, `messages`. A
+/// breakpoint writes everything up to and including the block that carries
+/// it to the prompt cache; a later request that starts with exactly the same
+/// prefix reads it from there. On the current models a cache write costs
+/// 1.25 times the input price and a read 0.025 to 0.1 times, and both are
+/// reported apart from the input tokens ([`Usage::cache_creation_input_tokens`],
+/// [`Usage::cache_read_input_tokens`]).
+///
+/// What it takes for a read:
+///
+/// - **The same bytes.** Any change before the breakpoint (a tool, the
+///   system prompt, an earlier turn) misses the entry. Another model misses
+///   every entry; another thinking configuration, effort or tool choice
+///   misses at least those of the conversation. Keep everything that varies
+///   after the last breakpoint.
+/// - **A long enough prefix.** Below a minimum that depends on the model
+///   (512 tokens on the current ones) nothing is cached, and nothing says so
+///   but the two counts staying at zero.
+/// - **Five minutes.** An entry lives five minutes from the start of the
+///   last request that wrote or read it; each read restarts the clock at no
+///   cost.
+///
+/// A request holds at most four breakpoints, the automatic one of
+/// [`MessagesRequest::cache_control`] included. Thinking blocks and empty
+/// text blocks cannot hold one.
+///
+/// Only the five-minute duration, the default of the API, is modelled. The
+/// one-hour duration (`"ttl": "1h"`) writes at twice the input price, and a
+/// [`Usage`] of this crate does not tell its writes apart from the
+/// five-minute ones: priced at the five-minute rate, they would cost 1.6
+/// times more than estimated.
+///
+/// ```
+/// use claude::{CacheControl, Message, MessagesRequest, TextBlock};
+///
+/// let request = MessagesRequest::new("claude-opus-5-5", 1024, vec![Message::user("Hi")])
+///     .system(vec![TextBlock::new("You are on call.").cache_control(CacheControl::ephemeral())])
+///     .cache_control(CacheControl::ephemeral());
+/// let body = serde_json::to_value(&request).unwrap();
+/// assert_eq!(body["system"][0]["cache_control"], serde_json::json!({"type": "ephemeral"}));
+/// assert_eq!(body["cache_control"], serde_json::json!({"type": "ephemeral"}));
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(tag = "type", rename = "ephemeral")]
+#[non_exhaustive]
+pub struct CacheControl {}
+
+impl CacheControl {
+    /// A breakpoint with the five-minute duration: `{"type": "ephemeral"}`.
+    pub const fn ephemeral() -> Self {
+        Self {}
+    }
+}
+
 /// System prompt: a plain string, or text blocks.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(untagged)]
@@ -328,12 +400,26 @@ impl Message {
 pub struct TextBlock {
     /// The text.
     pub text: String,
+    /// A prompt cache breakpoint on this block; see [`CacheControl`]. Left
+    /// out of the request when `None`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cache_control: Option<CacheControl>,
 }
 
 impl TextBlock {
     /// A text block.
     pub fn new(text: impl Into<String>) -> Self {
-        Self { text: text.into() }
+        Self {
+            text: text.into(),
+            cache_control: None,
+        }
+    }
+
+    /// Puts a prompt cache breakpoint on the block.
+    #[must_use]
+    pub fn cache_control(mut self, cache_control: CacheControl) -> Self {
+        self.cache_control = Some(cache_control);
+        self
     }
 }
 
@@ -600,6 +686,8 @@ mod tests {
     const FUTURE_FIELDS: &str = include_str!("../tests/fixtures/message_future_fields.json");
     const REQUEST_BASIC: &str = include_str!("../tests/fixtures/request_basic.json");
     const REQUEST_TOOLS: &str = include_str!("../tests/fixtures/request_tools.json");
+    const REQUEST_CACHE_CONTROL: &str =
+        include_str!("../tests/fixtures/request_cache_control.json");
     const REFUSAL: &str = include_str!("../tests/fixtures/message_refusal.json");
 
     fn decode(fixture: &str) -> MessagesResponse {
@@ -802,6 +890,88 @@ mod tests {
             )),
             ["thinking-display-updates-2026-08-18"]
         );
+    }
+
+    #[test]
+    fn a_breakpoint_is_the_ephemeral_cache_control() {
+        let breakpoint = CacheControl::ephemeral();
+
+        assert_eq!(
+            serde_json::to_string(&breakpoint).unwrap(),
+            r#"{"type":"ephemeral"}"#
+        );
+        assert_eq!(
+            serde_json::from_value::<CacheControl>(json!({"type": "ephemeral"})).unwrap(),
+            breakpoint
+        );
+    }
+
+    #[test]
+    fn request_with_breakpoints_serializes_to_the_documented_json() {
+        let request = MessagesRequest::new(
+            "claude-opus-5-5",
+            1024,
+            vec![Message::user("Is the checkout service healthy?")],
+        )
+        .system(vec![TextBlock::new("You are the on-call engineer.")
+            .cache_control(CacheControl::ephemeral())])
+        .tools([ToolDefinition::new(
+            "pods",
+            "Lists the pods of a service with their status.",
+            json!({
+                "type": "object",
+                "properties": {"service": {"type": "string", "description": "Service name"}},
+                "required": ["service"]
+            }),
+        )
+        .cache_control(CacheControl::ephemeral())])
+        .cache_control(CacheControl::ephemeral());
+
+        let expected: Value = serde_json::from_str(REQUEST_CACHE_CONTROL).unwrap();
+        assert_eq!(serde_json::to_value(&request).unwrap(), expected);
+        // Prompt caching needs no beta.
+        assert!(request.beta_features().is_empty());
+    }
+
+    #[test]
+    fn automatic_caching_is_sent_last_and_only_when_set() {
+        let request = MessagesRequest::new("claude-opus-5-5", 16, vec![Message::user("Hi")])
+            .effort(Effort::Low)
+            .cache_control(CacheControl::ephemeral());
+
+        assert_eq!(request.cache_control, Some(CacheControl::ephemeral()));
+        assert_eq!(
+            serde_json::to_string(&request).unwrap(),
+            concat!(
+                r#"{"model":"claude-opus-5-5","max_tokens":16,"#,
+                r#""messages":[{"role":"user","content":[{"type":"text","text":"Hi"}]}],"#,
+                r#""output_config":{"effort":"low"},"#,
+                r#""cache_control":{"type":"ephemeral"}}"#
+            )
+        );
+    }
+
+    #[test]
+    fn a_text_block_carries_a_breakpoint_only_when_it_has_one() {
+        let plain = ContentBlock::text("The pods are fine.");
+        assert_eq!(
+            serde_json::to_string(&plain).unwrap(),
+            r#"{"type":"text","text":"The pods are fine."}"#
+        );
+
+        let marked = ContentBlock::Text(
+            TextBlock::new("The pods are fine.").cache_control(CacheControl::ephemeral()),
+        );
+        let value = serde_json::to_value(&marked).unwrap();
+        assert_eq!(
+            value,
+            json!({"type": "text", "text": "The pods are fine.", "cache_control": {"type": "ephemeral"}})
+        );
+        // Decoded again, the breakpoint is kept, and the text is the same.
+        let decoded: ContentBlock = serde_json::from_value(value).unwrap();
+        assert_eq!(decoded, marked);
+        assert_eq!(decoded.as_text(), Some("The pods are fine."));
+        assert_ne!(decoded, plain);
     }
 
     #[test]

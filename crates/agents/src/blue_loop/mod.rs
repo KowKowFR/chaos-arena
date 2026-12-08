@@ -68,7 +68,11 @@
 //!   and nothing about the attack, which Blue never receives. The system
 //!   prompt ([`crate::blue_prompt`]) is rendered once, when the agent is
 //!   built, and the tool definitions ([`blue_tools`]) are built once: both
-//!   are the same bytes on every request of every round.
+//!   are the same bytes on every request of every round, so that the first
+//!   request of a round can read them from the prompt cache. What changes
+//!   from one request to the next (the budget, the time left) is in the
+//!   messages, after them. See
+//!   [`ClaudeOptions::prompt_cache`](crate::llm::ClaudeOptions::prompt_cache).
 //! - **Every tool call goes to the referee's tools endpoint**, `declare`
 //!   included, exactly as the model wrote it: the referee is the one that
 //!   records and refuses an unknown tool or malformed arguments, and the
