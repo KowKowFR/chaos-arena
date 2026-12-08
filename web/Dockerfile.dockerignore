@@ -1,0 +1,22 @@
+# Build context of web/Dockerfile, which is built from the root of the
+# repository. BuildKit reads this file instead of the .dockerignore of the
+# root, which serves the Rust images. Nothing enters the context unless it is
+# listed here.
+*
+
+# The app, with the nginx configuration of the image.
+!web/
+# The design tokens, imported by web/src/styles/index.css. Nothing else of
+# design/: design/reference/ holds mockups that must never ship.
+!design/tokens.css
+
+# Never part of the context, even inside the folders above.
+web/node_modules/
+web/dist/
+web/coverage/
+**/.env
+**/.env.*
+**/*.local
+**/*.tsbuildinfo
+**/*.log
+**/.DS_Store
