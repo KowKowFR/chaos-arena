@@ -209,7 +209,8 @@ pub async fn diagnoses(
 }
 
 /// The calls of `scope`, added up by round, side and model, in a stable
-/// order.
+/// order. A sum beyond the largest `bigint` is capped at it, as the sums of
+/// `llm_calls` always are.
 pub async fn call_groups(
     db: impl PgExecutor<'_>,
     scope: CallScope,
@@ -219,13 +220,17 @@ pub async fn call_groups(
             concat!(
                 "SELECT c.round_id, r.tournament_id, c.side, c.model, \
                         count(*) AS calls, \
-                        sum(c.input_tokens)::bigint AS input_tokens, \
-                        sum(c.output_tokens)::bigint AS output_tokens, \
-                        sum(c.cache_creation_input_tokens)::bigint \
+                        LEAST(sum(c.input_tokens), 9223372036854775807)::bigint \
+                            AS input_tokens, \
+                        LEAST(sum(c.output_tokens), 9223372036854775807)::bigint \
+                            AS output_tokens, \
+                        LEAST(sum(c.cache_creation_input_tokens), 9223372036854775807)::bigint \
                             AS cache_creation_input_tokens, \
-                        sum(c.cache_read_input_tokens)::bigint AS cache_read_input_tokens, \
-                        sum(c.duration_ms)::bigint AS duration_ms, \
-                        sum(c.cost_micro_usd)::bigint AS cost_micro_usd \
+                        LEAST(sum(c.cache_read_input_tokens), 9223372036854775807)::bigint \
+                            AS cache_read_input_tokens, \
+                        LEAST(sum(c.duration_ms), 9223372036854775807)::bigint AS duration_ms, \
+                        LEAST(sum(c.cost_micro_usd), 9223372036854775807)::bigint \
+                            AS cost_micro_usd \
                  FROM llm_calls c JOIN rounds r ON r.id = c.round_id \
                  WHERE ",
                 $where,
@@ -271,8 +276,10 @@ pub async fn tokens_by_bucket(
                 "SELECT floor(extract(epoch FROM c.created_at - $1) * 1000 / $2)::bigint \
                             AS bucket, \
                         c.side, \
-                        sum(c.input_tokens + c.output_tokens + c.cache_creation_input_tokens \
-                            + c.cache_read_input_tokens)::bigint AS tokens \
+                        LEAST(sum(c.input_tokens::numeric + c.output_tokens \
+                                  + c.cache_creation_input_tokens \
+                                  + c.cache_read_input_tokens), \
+                              9223372036854775807)::bigint AS tokens \
                  FROM llm_calls c \
                  WHERE ",
                 $where,
