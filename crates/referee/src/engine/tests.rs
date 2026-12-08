@@ -11,7 +11,8 @@ use common::agent_api::{AttackRefusalReason, AttackVerdict, IdempotencyKey};
 use common::read_api::{BluePlayer, RedPlayer, TournamentConfig, TournamentStatus};
 use common::{
     Attack, Diagnosis, DiagnosisOutcome, Event, EventPayload, FaultKind, Phase, RefusalReason,
-    Round, RoundId, Service, Side, SloSample, Timestamp, ToolName, ToolVerdict,
+    Round, RoundId, Score, ScoreUpdate, Service, Side, SloSample, Timestamp, ToolCall, ToolCallId,
+    ToolName, ToolResult, ToolVerdict,
 };
 use serde_json::json;
 use sqlx::types::Uuid;
@@ -20,12 +21,14 @@ use super::slo::{calm, failing};
 use super::store::GameStore;
 use super::{
     ArenaSync, Clock, CreateError, Deps, Engine, FakeSlo, MemoryGameStore, NoScoring, RequestError,
-    Settings, SloError, SloThresholds,
+    RoundFacts, Scoring, Settings, SloError, SloThresholds, Snapshot,
 };
 use crate::bus::{EventBus, MemoryEventStore};
 use crate::cluster::{Call, ClusterError, FakeCluster, Operation, Pod};
 use crate::engine::sync::SyncError;
 use crate::faults::Catalogue;
+use crate::round::Outcome;
+use crate::scoring::{score_round, ScoringRules};
 
 /// When every test game starts.
 fn start() -> Timestamp {
@@ -97,12 +100,18 @@ struct Game {
     events: Arc<MemoryEventStore>,
     bus: EventBus,
     sync: Arc<RecordingSync>,
+    scoring: Arc<dyn Scoring>,
 }
 
 impl Game {
     /// A healthy target with its load generator, green SLOs, an empty
-    /// record.
+    /// record, and no scoring.
     async fn new() -> Self {
+        Self::scored(Arc::new(NoScoring)).await
+    }
+
+    /// The same, scored by `scoring`.
+    async fn scored(scoring: Arc<dyn Scoring>) -> Self {
         let cluster = FakeCluster::healthy();
         cluster.put_pod(None, k6());
         let (bus, events) = EventBus::in_memory();
@@ -114,6 +123,7 @@ impl Game {
             events,
             bus,
             Clock::starting_at(start()),
+            scoring,
         )
         .await
     }
@@ -125,6 +135,7 @@ impl Game {
         events: Arc<MemoryEventStore>,
         bus: EventBus,
         clock: Clock,
+        scoring: Arc<dyn Scoring>,
     ) -> Self {
         let sync = Arc::new(RecordingSync::default());
         let deps = Deps {
@@ -132,7 +143,7 @@ impl Game {
             cluster: Arc::clone(&cluster) as _,
             slo: Arc::clone(&slo) as _,
             sync: Arc::clone(&sync) as _,
-            scoring: Arc::new(NoScoring),
+            scoring: Arc::clone(&scoring),
             events: bus.clone(),
             clock,
             settings: Settings::default(),
@@ -148,12 +159,20 @@ impl Game {
             events,
             bus,
             sync,
+            scoring,
         }
     }
 
     /// Stops this engine and starts another on the same record, cluster and
     /// bus, as a referee that restarts.
     async fn restart(self) -> Self {
+        let scoring = Arc::clone(&self.scoring);
+        self.restart_with(scoring).await
+    }
+
+    /// The same, with another scoring: a referee restarted with another
+    /// configuration.
+    async fn restart_with(self, scoring: Arc<dyn Scoring>) -> Self {
         let now = self.engine.clock().now();
         self.engine.shutdown().await;
         Self::on(
@@ -163,8 +182,56 @@ impl Game {
             self.events,
             self.bus,
             Clock::starting_at(now),
+            scoring,
         )
         .await
+    }
+
+    /// Every `score.updated` published so far.
+    fn score_updates(&self) -> Vec<ScoreUpdate> {
+        self.events
+            .events()
+            .into_iter()
+            .filter_map(|event| match event.payload {
+                EventPayload::ScoreUpdated(update) => Some(update),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// The score of the round `side` reads in its status.
+    async fn score_seen_by(&self, side: Side) -> Score {
+        let current = self.engine.current_round(side, None, Duration::ZERO).await;
+        current.status.unwrap().round.score
+    }
+
+    /// Publishes an allowed action of Blue on `service` and its result, the
+    /// way the tools endpoint records one.
+    async fn act(&self, round: RoundId, n: u128, tool: ToolName, service: Service) -> ToolCallId {
+        let id = ToolCallId(Uuid::from_u128(n));
+        let call = ToolCall {
+            id,
+            side: Side::Blue,
+            tool,
+            args: json!({ "service": service }).as_object().cloned().unwrap(),
+            verdict: ToolVerdict::Allowed,
+        };
+        let result = ToolResult {
+            call_id: id,
+            output: "done".to_owned(),
+            is_error: false,
+            diagnosis: None,
+        };
+        let now = self.now();
+        self.bus
+            .publish(round, now, EventPayload::ToolCall(call))
+            .await
+            .unwrap();
+        self.bus
+            .publish(round, now, EventPayload::ToolResult(result))
+            .await
+            .unwrap();
+        id
     }
 
     fn now(&self) -> Timestamp {
@@ -354,6 +421,8 @@ async fn a_round_won_by_blue() {
             "tool.result",
             "round.phase",
             "round.phase",
+            // The final score, published with the end of every round.
+            "score.updated",
             "round.finished"
         ]
     );
@@ -406,6 +475,7 @@ async fn the_spectators_receive_every_event_in_order_and_as_common_events() {
         events,
         bus,
         Clock::starting_at(start()),
+        Arc::new(NoScoring),
     )
     .await;
 
@@ -1330,6 +1400,7 @@ async fn a_referee_down_past_the_deadline_times_the_round_out_at_its_deadline() 
         game.events,
         game.bus,
         Clock::starting_at(now + chrono::TimeDelta::seconds(600)),
+        Arc::new(NoScoring),
     )
     .await;
 
@@ -1463,7 +1534,7 @@ async fn a_series_holds_eight_tournaments() {
             Some(at(-60)),
             None,
         );
-        game.store.create_tournament(&ended).await.unwrap();
+        game.store.create_tournament(&ended, None).await.unwrap();
     }
 
     let ninth = game.engine.create_tournament(in_series()).await;
@@ -1713,4 +1784,302 @@ async fn the_slo_readings_of_a_round_are_published_and_nothing_else_is() {
     tokio::time::sleep(secs(3)).await;
     let last = game.events.events().pop().unwrap();
     assert_eq!(last.payload, EventPayload::SloSample(failing()));
+}
+
+// --- The score -----------------------------------------------------------------
+
+#[tokio::test(start_paused = true)]
+async fn a_round_is_scored_live_and_finished_with_its_final_score_and_facts() {
+    let rules = ScoringRules::standard();
+    let game = Game::scored(Arc::new(rules.clone())).await;
+    // The attack, at 12 s: latency on `notifier`.
+    let round = game.blue_to_play(1).await;
+    assert_eq!(
+        game.store.scoring_of(round.tournament_id),
+        Some(rules.clone())
+    );
+    game.slo.set_red();
+
+    // A useless restart of `tasks` at 31 s, counted at the reading of 32 s.
+    tokio::time::sleep(secs(19)).await;
+    let restart = game
+        .act(round.id, 77, ToolName::Restart, Service::Tasks)
+        .await;
+    tokio::time::sleep(secs(2)).await;
+    let after_restart = game.score_updates().last().unwrap().round;
+    // Red: 18 s of breach (14 s to 32 s) = 3. Blue: the useless action.
+    assert_eq!(after_restart, Score { red: 3, blue: -10 });
+    assert_eq!(game.store.rounds()[0].round.score, after_restart);
+
+    // A partial declaration at 33 s, on the wrong service.
+    game.engine
+        .diagnosis(
+            round.id,
+            key(2),
+            diagnosis(Service::Tasks, FaultKind::NetworkLatency),
+        )
+        .await
+        .unwrap();
+    let after_partial = *game.score_updates().last().unwrap();
+    assert_eq!(
+        after_partial,
+        ScoreUpdate {
+            round: Score { red: 8, blue: -15 },
+            tournament: Score { red: 8, blue: -15 },
+        }
+    );
+
+    // The correct one at 61 s, then the SLOs come back.
+    tokio::time::sleep(secs(28)).await;
+    let correct_at = game.now();
+    game.engine
+        .diagnosis(
+            round.id,
+            key(3),
+            diagnosis(Service::Notifier, FaultKind::NetworkLatency),
+        )
+        .await
+        .unwrap();
+    game.slo.set_green();
+    let finished = game.wait_for(Phase::Finished).await;
+    game.wait_for_end().await;
+
+    // Blue: -10 - 5, detection after 49 s (26), correct 50, back to green
+    // after 60 s (34) = 95. Red: 47 s of breach (7) + the partial (5).
+    assert_eq!(finished.finished_at, Some(at(72)));
+    assert_eq!(finished.score, Score { red: 12, blue: 95 });
+    assert_eq!(game.store.rounds()[0].round.score, finished.score);
+    assert_eq!(
+        game.store.facts_of(round.id),
+        Some(RoundFacts {
+            detected_at: Some(correct_at),
+            attack_effective: Some(true),
+            useless_calls: vec![restart],
+        })
+    );
+
+    // The end: its phase, the final score, the round.
+    let events = game.events.events();
+    let names: Vec<&str> = events
+        .iter()
+        .rev()
+        .take(3)
+        .map(|event| event.payload.name())
+        .collect();
+    assert_eq!(names, ["round.finished", "score.updated", "round.phase"]);
+    assert_eq!(
+        game.score_updates().last(),
+        Some(&ScoreUpdate {
+            round: finished.score,
+            tournament: finished.score,
+        })
+    );
+
+    // A replay of what was published finds the same score, and the same
+    // score after each update published while the round was played. (The
+    // replay settles the end at `round.finished`, one event after the final
+    // update.)
+    let replayed = score_round(&events, None, &rules);
+    assert_eq!(replayed.outcome, Some(Outcome::Recovered));
+    assert_eq!(replayed.score, finished.score);
+    let end = events
+        .iter()
+        .find(|event| {
+            event.payload
+                == EventPayload::RoundPhase(common::PhaseChange {
+                    phase: Phase::Finished,
+                })
+        })
+        .unwrap()
+        .seq;
+    let live: Vec<(u64, ScoreUpdate)> = events
+        .iter()
+        .filter(|event| event.seq < end)
+        .filter_map(|event| match event.payload {
+            EventPayload::ScoreUpdated(update) => Some((event.seq, update)),
+            _ => None,
+        })
+        .collect();
+    assert!(live.len() >= 5, "{live:?}");
+    for (seq, update) in live {
+        assert_eq!(replayed.score_after(seq), update.round, "seq {seq}");
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_agents_never_see_the_score_of_a_round_before_its_end() {
+    let game = Game::scored(Arc::new(ScoringRules::standard())).await;
+    let round = game.blue_to_play(1).await;
+    game.slo.set_red();
+    tokio::time::sleep(secs(9)).await;
+    let before = [
+        game.score_seen_by(Side::Red).await,
+        game.score_seen_by(Side::Blue).await,
+    ];
+
+    // A useless action, then a partial declaration with the right service:
+    // both move the score, and would tell Blue about the answer sheet.
+    game.act(round.id, 77, ToolName::Restart, Service::Tasks)
+        .await;
+    tokio::time::sleep(secs(2)).await;
+    let after_action = [
+        game.score_seen_by(Side::Red).await,
+        game.score_seen_by(Side::Blue).await,
+    ];
+    game.engine
+        .diagnosis(
+            round.id,
+            key(2),
+            diagnosis(Service::Notifier, FaultKind::PacketLoss),
+        )
+        .await
+        .unwrap();
+    let after_partial = [
+        game.score_seen_by(Side::Red).await,
+        game.score_seen_by(Side::Blue).await,
+    ];
+
+    // The spectators see the score move.
+    let live = game.store.rounds()[0].round.score;
+    assert_eq!(live.blue, -10 - 5 + 30 - 1);
+    assert_eq!(game.score_updates().last().unwrap().round, live);
+    // The agents read zero, whatever happened.
+    for seen in [before, after_action, after_partial] {
+        assert_eq!(seen, [Score::default(), Score::default()]);
+    }
+    for side in Side::ALL {
+        let status = game.engine.current_round(side, None, Duration::ZERO).await;
+        let json = serde_json::to_value(&status).unwrap();
+        assert_eq!(
+            json["status"]["round"]["score"],
+            json!({ "red": 0, "blue": 0 })
+        );
+    }
+
+    // Once the round is finished, both read its final score.
+    game.engine
+        .diagnosis(
+            round.id,
+            key(3),
+            diagnosis(Service::Notifier, FaultKind::NetworkLatency),
+        )
+        .await
+        .unwrap();
+    game.slo.set_green();
+    let finished = game.wait_for(Phase::Finished).await;
+    assert_ne!(finished.score, Score::default());
+    for side in Side::ALL {
+        assert_eq!(game.score_seen_by(side).await, finished.score, "{side}");
+    }
+}
+
+#[test]
+fn a_snapshot_hides_the_score_of_a_round_that_is_not_finished() {
+    for phase in Phase::ALL {
+        let snapshot = Snapshot {
+            round: Some(Round {
+                id: RoundId(Uuid::from_u128(1)),
+                tournament_id: common::TournamentId(Uuid::from_u128(2)),
+                number: 1,
+                phase,
+                score: Score { red: 7, blue: -3 },
+                winner: None,
+                opened_at: start(),
+                finished_at: (phase == Phase::Finished).then(start),
+            }),
+            ..Snapshot::default()
+        };
+
+        for side in Side::ALL {
+            let seen = snapshot.current(side, start()).status.unwrap().round;
+            let expected = if phase == Phase::Finished {
+                Score { red: 7, blue: -3 }
+            } else {
+                Score::default()
+            };
+            assert_eq!(seen.score, expected, "{phase} for {side}");
+            assert_eq!(seen.phase, phase);
+        }
+        // What the engine keeps is not changed.
+        assert_eq!(snapshot.round.unwrap().score, Score { red: 7, blue: -3 });
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_tournament_is_scored_with_the_rules_recorded_with_it() {
+    let mut rules = ScoringRules::standard();
+    rules.table.blue.correct_diagnosis = 100;
+    let game = Game::scored(Arc::new(rules.clone())).await;
+    let round = game.blue_to_play(1).await;
+    assert_eq!(game.store.scoring_of(round.tournament_id), Some(rules));
+
+    // The referee restarts without a scoring: the tournament keeps its own.
+    let game = game.restart_with(Arc::new(NoScoring)).await;
+    game.engine
+        .diagnosis(
+            round.id,
+            key(2),
+            diagnosis(Service::Notifier, FaultKind::NetworkLatency),
+        )
+        .await
+        .unwrap();
+
+    // The correct declaration of these rules, and the detection at once.
+    let live = game.score_updates().last().unwrap().round;
+    assert_eq!(
+        live,
+        Score {
+            red: 0,
+            blue: 100 + 30
+        }
+    );
+
+    // A new tournament is scored, and recorded, with the referee's scoring.
+    let finished = game.wait_for(Phase::Finished).await;
+    game.wait_for_end().await;
+    assert_eq!(finished.score.blue, 130);
+    game.engine.create_tournament(config(1)).await.unwrap();
+    let second = game.wait_for(Phase::Attack).await;
+    assert_eq!(game.store.scoring_of(second.tournament_id), None);
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_thresholds_of_the_tournament_decide_green() {
+    // With these rules, a target where a fifth of the requests fail is calm.
+    let lenient = ScoringRules::with_thresholds(SloThresholds {
+        max_error_rate: 0.5,
+        max_latency_p95_ms: 150.0,
+    });
+    let game = Game::scored(Arc::new(lenient)).await;
+    game.slo.set_red();
+
+    let round = game.red_to_play(1).await;
+
+    assert_eq!(round.phase, Phase::Attack);
+    assert_eq!(game.now(), at(12));
+}
+
+#[tokio::test(start_paused = true)]
+async fn without_a_scoring_every_score_stays_zero() {
+    let game = Game::new().await;
+    let round = game.blue_to_play(1).await;
+    game.slo.set_red();
+    tokio::time::sleep(secs(30)).await;
+    game.act(round.id, 77, ToolName::Restart, Service::Tasks)
+        .await;
+    tokio::time::sleep(secs(2)).await;
+
+    let finished = game.wait_for(Phase::Finished).await;
+
+    assert_eq!(finished.score, Score::default());
+    assert_eq!(game.store.scoring_of(round.tournament_id), None);
+    assert_eq!(game.store.facts_of(round.id), Some(RoundFacts::default()));
+    // Only the final score is published.
+    assert_eq!(
+        game.score_updates(),
+        [ScoreUpdate {
+            round: Score::default(),
+            tournament: Score::default(),
+        }]
+    );
 }

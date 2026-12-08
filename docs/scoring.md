@@ -33,9 +33,9 @@ pub fn score_round(events: &[Event], outcome: Option<Outcome>, rules: &ScoringRu
 | Red | Each refused call, for the first 4 of the round | -5 | The same rule as Blue's. Red has no tool in this version |
 | | A reading of the SLOs stands for at most | 3 s | The referee polls every 2 s; missing readings never count, neither as breached nor as green |
 | | An attack is effective after a breach of | 4 s | Two red readings in a row; one isolated red reading is likely a glitch |
-| | The SLOs are breached above | error rate 0.01, gateway p95 150 ms | The thresholds proposed with the recording rules (`arena/slo-rules/README.md` in `arena-deploy`) |
+| | The SLOs are breached above | error rate 0.01, gateway p95 150 ms | The thresholds proposed with the recording rules (`arena/slo-rules/README.md` in `arena-deploy`); the referee's `SLO_MAX_ERROR_RATE` and `SLO_MAX_LATENCY_P95_MS`, the same for the state machine and the score |
 
-A round that times out in `open` scores nothing. Every number can be overridden from configuration, naming only what changes (`{"blue": {"wrong_diagnosis": -20}}`); `ScoringRules::problems()` refuses a table that would let a worse play score better (a positive penalty, a `partial` worth more than a `correct`, a zero step).
+A round that times out in `open` scores nothing. Every number of the table can be overridden as JSON, naming only what changes (`{"blue": {"wrong_diagnosis": -20}}`); `ScoringRules::problems()` refuses a table that would let a worse play score better (a positive penalty, a `partial` worth more than a `correct`, a zero step).
 
 ## Definitions
 
@@ -96,29 +96,35 @@ Red's points:
 - The outcome follows from the furthest phase reached. A round that ends from `recovering` also needs the winner of `round.finished` (Blue: `recovered`, Red: `recovering_timed_out`) or the caller's `outcome`; until then its outcome points are not settled.
 - Missing readings and "no reading" samples count for nobody. A reading dated before time already counted never counts an instant twice.
 
-## Integration (not built yet)
+## In the round engine
 
-The polling of the SLO series and the wiring into the round engine come with the integration of M3-11:
+The round engine scores the round it plays through its `Scoring` seam (`crates/referee/src/engine/scoring.rs`), which `ScoringRules` implements; the referee builds its rules from the default table and the thresholds of its configuration (`SLO_MAX_ERROR_RATE`, `SLO_MAX_LATENCY_P95_MS`).
 
-1. Every 2 s, read the three series with one instant query, convert them to an `SloSample` and publish `slo.sample`, also when the query failed (error rate `null`). Use `SloThresholds::health` for the calm before the attack (`CalmConfirmed`) and for the end of `recovering` (`SlosGreen`), so that the state machine, the score and Blue's prompt share one definition of green.
-2. After each event published for the round, score the events of the round so far with `outcome: None`; when the score changed, publish `score.updated` with the round score and the tournament total (final scores of the earlier rounds plus this one).
-3. When the state machine finishes the round: publish the `round.phase` entering `finished`, score with the outcome of the transition, store the result, then publish `score.updated` and `round.finished` with the final score.
-4. The replay scores the stored events again: `score_after(seq)` gives the points of a step (after the result of a tool call, or after the call when it has none), `is_useless(call)` its `useless` flag.
+1. **One definition of green.** The thresholds are the engine's `SloThresholds`: `is_green` decides the calm before the attack and the end of `recovering`, and `health` (green, red, no reading) is what the score reads, with the same values. The engine reads the SLOs every 2 s and publishes a `slo.sample`; a failed read publishes nothing, which the score counts for nobody.
+2. **Live.** After each SLO sample and each diagnosis, the engine scores the events of the round so far (`outcome: None`). When the score changed, it records it in the round (`rounds.red_score`, `rounds.blue_score`) and publishes `score.updated` with the round score and the tournament total, this round included. A tool call recorded by another path counts from the next sample, 2 s later at most.
+3. **The end.** When the state machine finishes the round, the engine scores its events with the end of the round and the outcome of the transition, before anything about the end is published. It records the final score, the winner and the facts below in one transaction, then publishes `round.phase` to `finished`, `score.updated` with the final score, and `round.finished`.
+4. **The replay** scores the stored events again: `score_after(seq)` gives the points of a step (after the result of a tool call, or after the call when it has none), `is_useless(call)` its `useless` flag. It finds the score the live scoring published, the final one included; for a round that ended from `recovering`, it settles the end at `round.finished`, one event after the final `score.updated`.
+5. **Secrecy.** The agents never see the score of a round before it is finished: `GET /agents/rounds/current` serves both sides a zero score until then (`docs/agent-api.md`). Spectators follow it live on the stream, which never reaches an agent.
 
-Storage the integration needs (a migration):
+Storage (migration `0003`, `docs/referee-database.md`):
 
-- `tournaments`: the `ScoringRules` the tournament is scored with (the table and the thresholds, as JSON), so that its rounds can be scored again identically.
-- `rounds`: the detection instant (or `detection_ms`) and `attack_effective`; the outcome if it should not be derived. The SQL views of the results (M6-03) aggregate them per fault kind.
-- `tool_calls`: a `useless` flag.
+| Column | What it holds | Written |
+| --- | --- | --- |
+| `tournaments.scoring` | The `ScoringRules` of the tournament as JSON: `{ "table": ..., "thresholds": { "max_error_rate": ..., "max_latency_p95_ms": ... } }` | When the tournament is created. A tournament is scored with them to its end, a restart of the referee included |
+| `rounds.red_score`, `rounds.blue_score` | The score so far, then the final score | When the score changes, then with the end |
+| `rounds.detected_at` | When the fault was detected; null when it was not | With the end of the round |
+| `rounds.attack_effective` | Whether the attack was effective; null without an attack | With the end of the round |
+| `tool_calls.useless` | Whether the call was counted as a useless action | With the end of the round |
+
+The read API's `detection_ms` is `detected_at` minus the instant the attack was applied (the `at` of the round's `red.attack` event). A round being played has no facts stored yet: its live values come from scoring its events.
 
 ## Points to confirm
 
-1. **Every number of the table**, and the thresholds (0.01 and 150 ms).
+1. **Every number of the table**, and the thresholds (0.01 and 150 ms). The table has no configuration of its own yet: overriding it means a `ScoringRules` given to the engine, which a new tournament records.
 2. **Detection** as "Blue names the attacked service" rather than "the SLOs turn red" or "Blue's first query after that". The latter two cost nothing to Blue and measure the lag of the series more than Blue.
 3. **Partial costs points** (-5), where the Replay mockup gives a partial +10 or +20.
 4. **No recovery points after an attack without effect**, and no win bonus for Red when its attack had no effect.
 5. **Red's breach stops** when the fault is lifted or repaired, not when the SLOs turn green.
 6. **Useless is judged from the answer sheet**, not from what the SLOs did after the action. A known limit: a `rollback` after a `restart` returns to the faulty template of `bad_config` and is still counted as a repair.
-7. **The live round score reveals the answer sheet.** A useless action costs 10 at once and a `partial` with the right service brings the detection, so a Blue that could read its round score would learn whether an action addressed the cause and which half of a `partial` was right. The agent API serves `Round.score` in `CurrentRound`: it should serve Blue a zero score until the round is finished, or the agents must never show it to the model. `common::Round` currently says it is safe to hand to either side at any time.
-8. **The outcome is not in the stream.** `round.phase` entering `finished` does not say whether a round from `recovering` recovered; the scoring reads the winner of `round.finished` or takes the outcome from the caller. Carrying the outcome in `round.finished` (or in `PhaseChange` for `finished`) would make the stream self-describing.
-9. **The Live timeline** ends its Detection segment at Blue's first allowed action or declaration (`web/src/screens/live/header/phaseTimeline.ts`); the score's detection is a different instant. Aligning them would need the referee to publish the detection.
+7. **The outcome is not in the stream.** `round.phase` entering `finished` does not say whether a round from `recovering` recovered; the scoring reads the winner of `round.finished` or takes the outcome from the caller. Carrying the outcome in `round.finished` (or in `PhaseChange` for `finished`) would make the stream self-describing.
+8. **The Live timeline** ends its Detection segment at Blue's first allowed action or declaration (`web/src/screens/live/header/phaseTimeline.ts`); the score's detection is a different instant. Aligning them would need the referee to publish the detection.

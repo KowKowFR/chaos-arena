@@ -102,10 +102,13 @@ Response, `CurrentRound`:
 | `side` | The side the key belongs to. An agent started with the other side's key finds out here and stops |
 | `now` | The referee's clock when it answered. Deadlines are compared with this, never with the agent's clock |
 | `status` | The most recent round, whatever its phase. A finished round stays until the next one opens. `null` when no round was opened yet |
+| `status.round.score` | `{ "red": 0, "blue": 0 }` until the round is finished, for both sides; its final score once it is |
 | `status.phase_deadline` | When the phase times out and the round ends. `null` once the round is finished |
 | `status.budget` | What the calling side has used in this round, so that an agent restarted in the middle of a round resumes without overspending |
 
 Nothing here reveals Red's attack, whichever side asks.
+
+**Why no live score.** The score of a round moves while it is played (`docs/scoring.md`), and it follows from the answer sheet: a useless action costs Blue at once, and a `partial` declaration that names the right service brings Blue the points of the detection, while one that names the right kind does not. An agent that read the score so far would learn whether an action addressed the cause and which half of a `partial` was right, which its grades never say. So the referee serves a zero score to both sides until the round is finished (`engine::Snapshot::current`); spectators get the live score from the stream (`score.updated`), which never reaches an agent.
 
 **Why a long poll.** The agents are long-running processes and the network policy lets them reach only the referee and the model API (M4-13), so the referee cannot call them. Polling in a loop wastes requests and adds up to a poll interval of latency to every turn, on a clock that counts against the agent. A held request costs one request per `wait_ms` while nothing happens and returns within milliseconds of a change. It was preferred to a server-sent event stream because it needs no stream parser in the agents, a reconnection is just the next request, and the existing event stream cannot be reused: it carries `red.attack` and must never reach Blue.
 
@@ -476,7 +479,7 @@ What each side can learn:
 
 | | Red | Blue |
 | --- | --- | --- |
-| `GET /agents/rounds/current` | The round (number, phase, deadline, winner once finished, scores), its own budget | The same, its own budget |
+| `GET /agents/rounds/current` | The round (number, phase, deadline, winner and score once finished), its own budget | The same, its own budget |
 | Briefing | The catalogue with what it may choose, the replicas of each service and the last SLO reading, its attacks in the finished rounds of the tournament with Blue's last grade and the winner | Nothing: `wrong_side` |
 | Attack | Its verdict | Nothing: `wrong_side` |
 | Diagnosis | Nothing: `wrong_side` | The verdict, the grade (`correct`, `partial`, `wrong`) and its budget |

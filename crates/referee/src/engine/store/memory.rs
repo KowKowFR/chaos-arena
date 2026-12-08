@@ -8,15 +8,16 @@ use common::agent_api::{IdempotencyKey, PastAttack};
 use common::read_api::Tournament;
 use common::{
     Attack, DiagnosisOutcome, Event, FaultKind, GradedDiagnosis, LlmUsage, Phase, Round, RoundId,
-    Side, Timestamp, ToolCall, ToolKind, ToolResult, ToolVerdict, TournamentId,
+    Score, Side, Timestamp, ToolCall, ToolKind, ToolResult, ToolVerdict, TournamentId,
 };
 
 use super::{
-    AcceptedAttack, GameStore, KeyedAnswer, RecordedCall, RecordedUsage, StoreError, StoredAnswer,
-    StoredRound, Used,
+    AcceptedAttack, GameStore, KeyedAnswer, RecordedCall, RecordedUsage, RoundFacts, StoreError,
+    StoredAnswer, StoredRound, Used,
 };
 use crate::bus::MemoryEventStore;
 use crate::faults::Injection;
+use crate::scoring::ScoringRules;
 
 /// [`GameStore`] in memory.
 ///
@@ -39,7 +40,11 @@ pub struct MemoryGameStore {
 struct Memory {
     unavailable: bool,
     tournaments: Vec<Tournament>,
+    /// The scoring rules recorded with each tournament that has some.
+    scoring: HashMap<TournamentId, ScoringRules>,
     rounds: Vec<StoredRound>,
+    /// What the scoring decided about each finished round.
+    facts: BTreeMap<RoundId, RoundFacts>,
     attacks: BTreeMap<RoundId, Attack>,
     /// Every fault saved, in order, with when it was removed.
     injections: Vec<(Injection, Option<Timestamp>)>,
@@ -122,6 +127,30 @@ impl MemoryGameStore {
             .filter(|(usage, _)| usage.round_id == round)
             .cloned()
             .collect()
+    }
+
+    /// The scoring rules recorded with a tournament.
+    #[must_use]
+    pub fn scoring_of(&self, tournament: TournamentId) -> Option<ScoringRules> {
+        self.lock().scoring.get(&tournament).cloned()
+    }
+
+    /// What the scoring decided about a finished round.
+    #[must_use]
+    pub fn facts_of(&self, round: RoundId) -> Option<RoundFacts> {
+        self.lock().facts.get(&round).cloned()
+    }
+
+    /// Records a tournament as it is, with its scoring rules, for a test that
+    /// starts from a stored state.
+    pub fn put_tournament(&self, tournament: Tournament, scoring: Option<ScoringRules>) {
+        let mut memory = self.lock();
+        memory.tournaments.retain(|known| known.id != tournament.id);
+        match scoring {
+            Some(rules) => memory.scoring.insert(tournament.id, rules),
+            None => memory.scoring.remove(&tournament.id),
+        };
+        memory.tournaments.push(tournament);
     }
 
     /// Records a round as it is, for a test that starts from a stored state.
@@ -224,7 +253,11 @@ impl GameStore for MemoryGameStore {
         Ok(u64::try_from(size).unwrap_or(u64::MAX))
     }
 
-    async fn create_tournament(&self, tournament: &Tournament) -> Result<(), StoreError> {
+    async fn create_tournament(
+        &self,
+        tournament: &Tournament,
+        scoring: Option<&ScoringRules>,
+    ) -> Result<(), StoreError> {
         let mut memory = self.available()?;
         if memory
             .tournaments
@@ -234,7 +267,17 @@ impl GameStore for MemoryGameStore {
             return Err(conflict("the tournament already exists"));
         }
         memory.tournaments.push(tournament.clone());
+        if let Some(rules) = scoring {
+            memory.scoring.insert(tournament.id, rules.clone());
+        }
         Ok(())
+    }
+
+    async fn tournament_scoring(
+        &self,
+        id: TournamentId,
+    ) -> Result<Option<ScoringRules>, StoreError> {
+        Ok(self.available()?.scoring.get(&id).cloned())
     }
 
     async fn end_tournament(
@@ -321,7 +364,26 @@ impl GameStore for MemoryGameStore {
         Ok(())
     }
 
-    async fn finish_round(&self, round: &Round) -> Result<(), StoreError> {
+    async fn set_score(&self, id: RoundId, score: Score) -> Result<(), StoreError> {
+        let mut memory = self.available()?;
+        memory.can_move(id)?;
+        memory.round_mut(id)?.round.score = score;
+        Ok(())
+    }
+
+    async fn tournament_score(&self, tournament: TournamentId) -> Result<Score, StoreError> {
+        let memory = self.available()?;
+        Ok(memory
+            .rounds
+            .iter()
+            .filter(|stored| stored.round.tournament_id == tournament)
+            .fold(Score::default(), |total, stored| Score {
+                red: total.red.saturating_add(stored.round.score.red),
+                blue: total.blue.saturating_add(stored.round.score.blue),
+            }))
+    }
+
+    async fn finish_round(&self, round: &Round, facts: &RoundFacts) -> Result<(), StoreError> {
         let mut memory = self.available()?;
         memory.can_move(round.id)?;
         let finished_at = round
@@ -333,6 +395,7 @@ impl GameStore for MemoryGameStore {
         stored.round.winner = round.winner;
         stored.round.score = round.score;
         stored.phase_since = finished_at;
+        memory.facts.insert(round.id, facts.clone());
         Ok(())
     }
 
