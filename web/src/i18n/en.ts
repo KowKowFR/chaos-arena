@@ -346,9 +346,6 @@ export const en = {
       title: "Rules",
       rounds: "Rounds",
       maxRoundDuration: "Max round duration",
-      // The longest a round may last: whole minutes, or else seconds.
-      minutes: (minutes: string) => `${minutes} min`,
-      seconds: (seconds: string) => `${seconds} s`,
       blueBudget: "Blue budget",
       // What Blue may spend in one round.
       budget: (toolCalls: number, actions: number) =>
@@ -376,6 +373,33 @@ export const en = {
         bad_config: { label: "Bad configuration", technique: "wrong variable" },
         scale_to_zero: { label: "Service stopped", technique: "replicas = 0" },
       },
+    },
+
+    // Units of the durations of the screen.
+    units: {
+      hours: (hours: string) => `${hours} h`,
+      minutes: (minutes: string) => `${minutes} min`,
+      seconds: (seconds: string) => `${seconds} s`,
+    },
+
+    // The summary bar and the launch button.
+    summary: {
+      label: "Match summary",
+      // Before each name of the matchup, for screen readers: the side chips
+      // show it.
+      sides: { red: "Red:", blue: "Blue:" },
+      versus: "vs",
+      rounds: (rounds: number) =>
+        `${rounds} ${rounds === 1 ? "round" : "rounds"}`,
+      duration: (duration: string) => `about ${duration}`,
+      noDuration: "duration not estimated",
+      credits: (amount: string) => `about ${amount} in credits`,
+      noCredits: "no credits consumed",
+      creditsUnknown: "credits not estimated",
+      // Amber badge next to the line while it shows an estimate.
+      estimate: "Estimate",
+      launch: "Start the match",
+      launching: "Starting the match…",
     },
 
     // Why the match cannot start yet: a rule of the referee that the
