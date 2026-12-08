@@ -381,9 +381,95 @@ export const en = {
 
     // Agent cards (src/screens/live/agents).
     agents: {
-      title: {
-        red: "Red · attack",
-        blue: "Blue · defence",
+      // Title of a card: the name of the side and, muted, its role.
+      name: {
+        red: "Red",
+        blue: "Blue",
+      },
+      role: {
+        red: "attack",
+        blue: "defence",
+      },
+      // Shown, muted, for a value the stream has not given yet.
+      empty: "–",
+      // The model of the side, under its score.
+      model: {
+        label: "Model",
+        unknown: "not known yet",
+      },
+
+      // The state line, keyed by state (src/screens/live/agents/agentState.ts).
+      state: {
+        connecting: "Connecting…",
+        disconnected: "Disconnected",
+        no_round: "Waiting for a round",
+        waiting: "Waiting",
+        not_started: "Not started yet",
+        waiting_turn: "Waiting for its turn",
+        thinking: "Thinking…",
+        watching_impact: "Watching the impact",
+        waiting_result: "Waiting for the result",
+        watching: "Watching",
+        investigating: (searches: number) =>
+          `Investigating · ${searches} ${searches === 1 ? "search" : "searches"}`,
+        repairing: "Repairing",
+        waiting_green: "Waiting for green",
+        won: "Round won",
+        lost: "Round lost",
+        no_winner: "Round over · no winner",
+      },
+
+      // The reasoning terminal.
+      terminal: {
+        label: {
+          red: "Red's reasoning",
+          blue: "Blue's reasoning",
+        },
+        // Nothing was written, in each situation.
+        noRound: "No round in progress.",
+        empty: "Nothing written yet.",
+        none: "No reasoning was received.",
+        dropped: "Earlier lines are no longer shown.",
+        // What a screen reader hears when a line is complete.
+        announce: (name: string, line: string) => `${name}: ${line}`,
+      },
+
+      // Red's attack, at the top of its terminal: a key and its value.
+      attack: {
+        key: "attack",
+        pending: "not sent yet",
+        // Fixed blocks: the same for every attack, they say nothing about it.
+        masked: "type=███████ target=██████",
+        maskedLabel: "hidden until the round is over",
+        none: "none recorded",
+        // The intensity has no unit: the stream does not say which one.
+        revealed: (kind: string, target: string, intensity: number | null) =>
+          intensity === null
+            ? `type=${kind} target=${target}`
+            : `type=${kind} target=${target} intensity=${intensity}`,
+        refereeKey: "referee",
+        accepted: "accepted · within bounds",
+        whyKey: "why",
+      },
+
+      // The numbers under the terminal.
+      stats: {
+        input: "Input tokens",
+        // Tooltip of the input tokens: the three counts they add up.
+        inputDetail: (fresh: string, written: string, read: string) =>
+          `${fresh} new, ${written} written to the prompt cache, ${read} read from it`,
+        output: "Output tokens",
+        toolCalls: "Tool calls",
+        refused: (count: number) => `${count} refused`,
+        actions: "Actions",
+        attacks: "Attacks",
+        thinking: "Thinking",
+        // "12 / 30", once the limit is known.
+        quota: (used: string, limit: string) => `${used} / ${limit}`,
+        seconds: (seconds: string) => `${seconds} s`,
+        minutes: (minutes: number, seconds: string) =>
+          `${minutes} min ${seconds} s`,
+        none: "nothing yet",
       },
     },
 

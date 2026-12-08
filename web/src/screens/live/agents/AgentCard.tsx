@@ -1,22 +1,185 @@
+import { useId } from "react";
+import { useSearchParams } from "react-router";
 import { messages } from "../../../i18n/index.ts";
-import type { Side } from "../../../types/index.ts";
-import { BlockPlaceholder } from "../BlockPlaceholder.tsx";
+import {
+  selectAgent,
+  selectAgentModel,
+  selectAllowedToolCalls,
+  selectAttackedAt,
+  selectCurrentRoundId,
+  selectPhase,
+  selectToolCalls,
+  selectWinner,
+  useLive,
+} from "../../../live/index.ts";
+import type { RoundId, Side } from "../../../types/index.ts";
+import { Card } from "../../../ui/Card.tsx";
+import { classNames } from "../../../ui/classNames.ts";
+import { VisuallyHidden } from "../../../ui/VisuallyHidden.tsx";
+import { repairStarted } from "../header/phaseTimeline.ts";
 import { SideScore } from "../scoreboard/SideScore.tsx";
+import styles from "./AgentCard.module.css";
+import { agentState, type AgentState } from "./agentState.ts";
+import { AgentStats } from "./AgentStats.tsx";
+import { ReasoningTerminal } from "./ReasoningTerminal.tsx";
+import { useIsWriting } from "./writing.ts";
 
 const t = messages.live.agents;
 
 /**
- * Card of one agent (design/DESIGN.md §6.4, item 2).
+ * Whether the screen plays its sample round (`/live?demo=1`, LivePage.tsx).
+ * The round is then played in this browser: as in the header, the state of
+ * the connection to the referee says nothing about it.
+ */
+function useSampleRound(): boolean {
+  const [searchParams] = useSearchParams();
+  return searchParams.get("demo") === "1";
+}
+
+interface SideProps {
+  /** The round on screen; `null` while the stream has not named one. */
+  roundId: RoundId | null;
+  side: Side;
+}
+
+/** The mark of the side: two chevrons pointing at the other side. */
+function SideIcon({ side }: { side: Side }) {
+  return (
+    <div className={classNames(styles.tile, styles[`${side}Tile`])}>
+      <svg
+        width="18"
+        height="18"
+        viewBox="0 0 64 64"
+        fill="currentColor"
+        aria-hidden="true"
+      >
+        {side === "red" ? (
+          <>
+            <path d="M12 18h7l8 14-8 14h-7l8-14z" />
+            <path d="M30 18h7l8 14-8 14h-7l8-14z" opacity="0.5" />
+          </>
+        ) : (
+          <>
+            <path d="M52 18h-7l-8 14 8 14h7l-8-14z" />
+            <path d="M34 18h-7l-8 14 8 14h7l-8-14z" opacity="0.5" />
+          </>
+        )}
+      </svg>
+    </div>
+  );
+}
+
+function stateLabel(state: AgentState): string {
+  const label = t.state[state.kind];
+  return typeof label === "function" ? label(state.searches) : label;
+}
+
+/**
+ * "Thinking…", "Investigating · 3 searches": what the side is doing
+ * (`agentState.ts`). It renders when the state changes, not on every
+ * piece of text or tool call.
+ */
+function StateLine({ roundId, side, sample }: SideProps & { sample: boolean }) {
+  const connection = useLive();
+  const phase = useLive(selectPhase(roundId));
+  const winner = useLive(selectWinner(roundId));
+  const attacked = useLive(
+    (state) => selectAttackedAt(roundId)(state) !== null,
+  );
+  const started = useLive((state) => {
+    const agent = selectAgent(roundId, side)(state);
+    return (
+      agent !== null &&
+      (agent.text !== "" || agent.usage.calls > 0 || agent.tools.length > 0)
+    );
+  });
+  const allowedCalls = useLive(selectAllowedToolCalls(roundId, side));
+  const repair = useLive(
+    (state) =>
+      side === "blue" && repairStarted(selectToolCalls(roundId, side)(state)),
+  );
+  const writing = useIsWriting(side);
+
+  const state = agentState({
+    side,
+    connection: sample ? "open" : connection,
+    hasRound: roundId !== null,
+    phase,
+    winner,
+    attacked,
+    writing,
+    started,
+    allowedCalls,
+    repairStarted: repair,
+  });
+
+  return (
+    <p className={styles.state}>
+      <span
+        className={classNames(
+          styles.dot,
+          styles[state.tone === "side" ? side : state.tone],
+          state.live && "ca-live",
+        )}
+        aria-hidden="true"
+      />
+      {stateLabel(state)}
+    </p>
+  );
+}
+
+/** The model of the side's latest call, as the stream names it. */
+function ModelId({ roundId, side }: SideProps) {
+  const model = useLive(selectAgentModel(roundId, side));
+
+  return (
+    <p className={styles.model}>
+      <VisuallyHidden>{t.model.label}: </VisuallyHidden>
+      {model === null ? (
+        <>
+          <span aria-hidden="true">{t.empty}</span>
+          <VisuallyHidden>{t.model.unknown}</VisuallyHidden>
+        </>
+      ) : (
+        model
+      )}
+    </p>
+  );
+}
+
+/**
+ * Card of one agent (design/DESIGN.md §6.4, item 2): its name and state, its
+ * score and model, its reasoning typed as it arrives (with Red's attack,
+ * masked until the round is over) and its numbers.
  *
- * PLACEHOLDER until the card is built (issue #82): replace the body of this
- * component, keep its name and its `side` prop.
- *
- * The big score is done: keep `<SideScore side={side} />` where the mockup
- * puts it, at the right of the card header, above the model id. It is the
- * scoreboard of the screen, and it updates by itself.
+ * Each part subscribes to what it shows: a text delta renders the terminal
+ * of its side and nothing else, and nothing of the other card.
  */
 export function AgentCard({ side }: { side: Side }) {
+  const titleId = useId();
+  const roundId = useLive(selectCurrentRoundId);
+  const sample = useSampleRound();
+
   return (
-    <BlockPlaceholder title={t.title[side]} aside={<SideScore side={side} />} />
+    <Card as="section" className={styles.card} aria-labelledby={titleId}>
+      <div className={styles.header}>
+        <div className={styles.identity}>
+          <SideIcon side={side} />
+          <div className={styles.names}>
+            <h2 id={titleId} className={styles.title}>
+              {t.name[side]}{" "}
+              <span className={styles.role}>· {t.role[side]}</span>
+            </h2>
+            <StateLine roundId={roundId} side={side} sample={sample} />
+          </div>
+        </div>
+        <div className={styles.scoreboard}>
+          <SideScore side={side} />
+          <ModelId roundId={roundId} side={side} />
+        </div>
+      </div>
+      <ReasoningTerminal roundId={roundId} side={side} />
+      <AgentStats roundId={roundId} side={side} />
+    </Card>
   );
 }
