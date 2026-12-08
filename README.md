@@ -21,7 +21,7 @@ One `Dockerfile` builds the six Rust binaries, chosen with a build argument:
 docker build --build-arg BIN=notifier --tag chaos-arena-notifier .
 ```
 
-See [docs/container-images.md](docs/container-images.md) for the other commands, the build arguments and what the images guarantee.
+See [docs/container-images.md](docs/container-images.md) for the other commands, the build arguments and what the images guarantee, and [docs/release.md](docs/release.md) for how a merge to `main` is released and deployed.
 
 ## License
 
