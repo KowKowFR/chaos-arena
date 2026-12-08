@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { messages } from "../../../i18n/index.ts";
 import {
+  selectAgentCost,
   selectAgentUsage,
   selectAllowedToolCalls,
   selectAttackedAt,
@@ -10,7 +11,9 @@ import {
   useLive,
 } from "../../../live/index.ts";
 import type { RoundId, Side } from "../../../types/index.ts";
+import { Badge } from "../../../ui/Badge.tsx";
 import { classNames } from "../../../ui/classNames.ts";
+import { formatUsd } from "../../../ui/format.ts";
 import { VisuallyHidden } from "../../../ui/VisuallyHidden.tsx";
 import { attackStage } from "./attack.ts";
 import styles from "./AgentStats.module.css";
@@ -41,6 +44,18 @@ interface StatProps {
   title?: string;
 }
 
+/** A value, or a dash that says there is none yet. */
+function Value({ children }: { children: ReactNode | null }) {
+  return children === null ? (
+    <>
+      <span aria-hidden="true">{t.empty}</span>
+      <VisuallyHidden>{t.stats.none}</VisuallyHidden>
+    </>
+  ) : (
+    children
+  );
+}
+
 function Stat({ label, children, title }: StatProps) {
   return (
     <div className={styles.stat}>
@@ -53,14 +68,50 @@ function Stat({ label, children, title }: StatProps) {
         )}
         title={title}
       >
-        {children === null ? (
-          <>
-            <span aria-hidden="true">{t.empty}</span>
-            <VisuallyHidden>{t.stats.none}</VisuallyHidden>
-          </>
-        ) : (
-          children
+        <Value>{children}</Value>
+      </dd>
+    </div>
+  );
+}
+
+interface CostProps {
+  /** The round on screen; `null` while the stream has not named one. */
+  roundId: RoundId | null;
+  side: Side;
+}
+
+/**
+ * What the side's model calls of the round on screen cost, as the agents
+ * estimate them (`selectAgentCost`): a row of its own under the four
+ * numbers, marked as an estimate. It counts from $0.00 in each round,
+ * moves with every `llm.usage` event of the side, and renders then only.
+ *
+ * Red's cost is shown as it grows: it says how much Red's model is used,
+ * not what it plans.
+ */
+function Cost({ roundId, side }: CostProps) {
+  const cost = useLive(selectAgentCost(roundId, side));
+
+  return (
+    <div className={styles.cost}>
+      <dt className={styles.costLabel}>
+        <span aria-hidden="true">{t.cost.label}</span>
+        <span aria-hidden="true">
+          <Badge tone="amber" className={styles.estimate}>
+            {t.cost.estimate}
+          </Badge>
+        </span>
+        <VisuallyHidden>{t.cost.spoken(t.name[side])}</VisuallyHidden>
+      </dt>
+      <dd
+        className={classNames(
+          "tabular-nums",
+          styles.value,
+          styles.costValue,
+          cost === null && styles.empty,
         )}
+      >
+        <Value>{cost === null ? null : formatUsd(cost)}</Value>
       </dd>
     </div>
   );
@@ -89,7 +140,8 @@ interface AgentStatsProps {
 /**
  * The numbers under the terminal of an agent card (design/DESIGN.md §6.4,
  * item 2): input and output tokens, then Blue's tool calls and actions, or
- * Red's attacks and thinking time.
+ * Red's attacks and thinking time; under them, the estimated cost of the
+ * side's model calls in the round.
  *
  * They render when one of them changes, never on a text delta.
  */
@@ -166,6 +218,7 @@ export function AgentStats({
           </Stat>
         </>
       )}
+      <Cost roundId={roundId} side={side} />
     </dl>
   );
 }

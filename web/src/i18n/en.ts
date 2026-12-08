@@ -658,6 +658,17 @@ export const en = {
           `${minutes} min ${seconds} s`,
         none: "nothing yet",
       },
+
+      // Under the numbers: what the side's model calls of the round cost,
+      // as the agents estimate it. No secret, Red's included.
+      cost: {
+        label: "Cost this round",
+        // Amber badge next to the label.
+        estimate: "Estimate",
+        // What a screen reader hears in place of the label and its badge,
+        // before the amount.
+        spoken: (side: string) => `${side}, estimated cost this round`,
+      },
     },
 
     // Blue's searches terminal (src/screens/live/searches).
