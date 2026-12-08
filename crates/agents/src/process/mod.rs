@@ -32,19 +32,20 @@
 //!
 //! # While the referee lacks routes
 //!
-//! The agent API is served route by route. Until the tools, text and usage
-//! routes exist, the referee answers them `404 not_found`, and:
+//! The agent API is served route by route: a referee that does not serve a
+//! route yet answers it `404 not_found`, and none of it stops an agent.
 //!
-//! - **Blue** gives up the round at its first tool call (the referee did not
-//!   rule on it; logged at ERROR) and waits for the next round: one model
-//!   call per round, nothing sent twice;
-//! - **Red** plays normally, its attack does not need them; a chunk of its
-//!   text that is not delivered is logged at WARN;
-//! - **the usage records** are refused for good: each is logged at ERROR with
+//! - **Tools**: Blue gives up the round at its first tool call (the referee
+//!   did not rule on it; logged at ERROR) and waits for the next round: one
+//!   model call per round, nothing sent twice. Red calls no tool.
+//! - **Text**: a chunk that is not delivered is logged at WARN, and the
+//!   round goes on.
+//! - **Usage**: each record is refused for good, and logged at ERROR with
 //!   its idempotency key and its body, so that it can be replayed once the
 //!   route exists.
 //!
-//! None of these stops the agent.
+//! Red's turn needs the briefing and the attack only, and Blue's declaration
+//! goes through the tools route.
 //!
 //! # Logs
 //!
