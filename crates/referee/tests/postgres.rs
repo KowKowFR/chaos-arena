@@ -13,14 +13,20 @@ mod support;
 use std::collections::BTreeMap;
 use std::time::Duration;
 
+use common::agent_api::{IdempotencyKey, PastAttack};
+use common::read_api::{BluePlayer, RedPlayer, Tournament, TournamentConfig};
 use common::{
     AgentText, Attack, Diagnosis, DiagnosisOutcome, Event, EventPayload, FaultKind,
     GradedDiagnosis, LlmUsage, Phase, PhaseChange, RefusalReason, Round, RoundId, Score,
     ScoreUpdate, Service, Side, SloSample, Timestamp, ToolCall, ToolCallId, ToolKind, ToolName,
     ToolResult, ToolVerdict, TournamentId,
 };
+use referee::db::idempotency_keys::StoredAnswer;
+use referee::db::rounds::StoredRound;
+use referee::db::tool_calls::Used;
 use referee::db::{
-    self, attacks, diagnoses, events, llm_calls, rounds, tool_calls, tournaments, DbError,
+    self, attacks, diagnoses, events, idempotency_keys, injections, llm_calls, rounds, tool_calls,
+    tournaments, DbError,
 };
 use serde_json::{json, Value};
 use sqlx::types::Uuid;
@@ -213,6 +219,8 @@ async fn migrations_create_every_table_and_can_run_again() {
             "diagnoses",
             "event_seq",
             "events",
+            "idempotency_keys",
+            "injections",
             "llm_calls",
             "rounds",
             "tool_calls",
@@ -1606,6 +1614,631 @@ async fn deleting_a_tournament_deletes_everything_recorded_for_it() {
         .await
         .unwrap();
     assert_eq!(next.seq, 2);
+
+    pool.close().await;
+    test_db.drop().await;
+}
+
+// --- The round engine: phase start, tournaments as the engine runs them ----
+
+/// A tournament between the two baselines, as the engine stores it.
+fn engine_tournament(id: TournamentId, series: Option<&str>, created_at: &str) -> Tournament {
+    let config = TournamentConfig {
+        series: series.map(str::to_owned),
+        rounds: 3,
+        ..TournamentConfig::new(RedPlayer::Random { seed: Some(42) }, BluePlayer::Runbook)
+    };
+    Tournament::new(id, config, at(created_at), None, None)
+}
+
+#[tokio::test]
+async fn a_round_enters_its_first_phase_when_it_is_stored() {
+    let Some((test_db, pool)) = TestDb::migrated().await else {
+        return;
+    };
+    seed_tournament(&pool).await;
+    let open = round(1, Phase::Open);
+    let finished = round(2, Phase::Finished);
+    rounds::insert(&pool, &open).await.unwrap();
+    rounds::insert(&pool, &finished).await.unwrap();
+
+    assert_eq!(
+        rounds::find_stored(&pool, open.id).await.unwrap(),
+        Some(StoredRound {
+            round: open.clone(),
+            phase_since: open.opened_at,
+        })
+    );
+    assert_eq!(
+        rounds::find_stored(&pool, finished.id)
+            .await
+            .unwrap()
+            .unwrap()
+            .phase_since,
+        finished.finished_at.unwrap()
+    );
+    assert_eq!(rounds::find_stored(&pool, round_id(9)).await.unwrap(), None);
+
+    pool.close().await;
+    test_db.drop().await;
+}
+
+#[tokio::test]
+async fn a_round_moves_through_its_phases_and_ends_once() {
+    let Some((test_db, pool)) = TestDb::migrated().await else {
+        return;
+    };
+    seed_tournament(&pool).await;
+    let open = round(1, Phase::Open);
+    rounds::insert(&pool, &open).await.unwrap();
+    let attack_since = at("2026-12-07T14:45:12.5Z");
+
+    assert!(
+        rounds::set_phase(&pool, open.id, Phase::Attack, attack_since)
+            .await
+            .unwrap()
+    );
+    let stored = rounds::find_stored(&pool, open.id).await.unwrap().unwrap();
+    assert_eq!(stored.round.phase, Phase::Attack);
+    assert_eq!(stored.phase_since, attack_since);
+
+    let end = at("2026-12-07T14:50:12.5Z");
+    let score = Score { red: 0, blue: 0 };
+    assert!(rounds::finish(&pool, open.id, end, Some(Side::Red), score)
+        .await
+        .unwrap());
+    let stored = rounds::find_stored(&pool, open.id).await.unwrap().unwrap();
+    assert_eq!(stored.round.phase, Phase::Finished);
+    assert_eq!(stored.round.finished_at, Some(end));
+    assert_eq!(stored.round.winner, Some(Side::Red));
+    assert_eq!(stored.round.score, score);
+    assert_eq!(stored.phase_since, end);
+
+    // A finished round does not change any more, and an unknown one never.
+    assert!(!rounds::set_phase(&pool, open.id, Phase::Recovering, end)
+        .await
+        .unwrap());
+    assert!(!rounds::finish(&pool, open.id, end, None, score)
+        .await
+        .unwrap());
+    assert!(!rounds::set_phase(&pool, round_id(9), Phase::Attack, end)
+        .await
+        .unwrap());
+
+    pool.close().await;
+    test_db.drop().await;
+}
+
+#[tokio::test]
+async fn a_phase_cannot_start_before_its_round_nor_be_finished_without_an_end() {
+    let Some((test_db, pool)) = TestDb::migrated().await else {
+        return;
+    };
+    seed_rounds(&pool, 1).await;
+
+    let too_early = rounds::set_phase(
+        &pool,
+        round_id(1),
+        Phase::Attack,
+        at("2026-12-07T14:00:00Z"),
+    )
+    .await;
+    let finished_without_end = rounds::set_phase(
+        &pool,
+        round_id(1),
+        Phase::Finished,
+        at("2026-12-07T14:50:00Z"),
+    )
+    .await;
+
+    assert_eq!(violated(too_early), "rounds_phase_since_check");
+    assert_eq!(violated(finished_without_end), "rounds_finished_at_check");
+
+    pool.close().await;
+    test_db.drop().await;
+}
+
+#[tokio::test]
+async fn the_latest_round_and_the_last_round_of_a_tournament_are_found() {
+    let Some((test_db, pool)) = TestDb::migrated().await else {
+        return;
+    };
+    assert_eq!(rounds::latest(&pool).await.unwrap(), None);
+    seed_tournament(&pool).await;
+    let other = TournamentId(Uuid::from_u128(7));
+    tournaments::insert(&pool, other, &json!({})).await.unwrap();
+    assert_eq!(
+        rounds::last_of_tournament(&pool, other).await.unwrap(),
+        None
+    );
+
+    for number in 1..=3 {
+        let stored = Round {
+            opened_at: at("2026-12-07T14:45:00Z") + chrono::TimeDelta::minutes(i64::from(number)),
+            finished_at: None,
+            winner: None,
+            ..round(number, Phase::Open)
+        };
+        rounds::insert(&pool, &stored).await.unwrap();
+    }
+    let newest = Round {
+        id: round_id(10),
+        tournament_id: other,
+        number: 1,
+        opened_at: at("2026-12-07T15:00:00Z"),
+        ..round(1, Phase::Open)
+    };
+    rounds::insert(&pool, &newest).await.unwrap();
+
+    let latest = rounds::latest(&pool).await.unwrap().unwrap();
+    assert_eq!(latest.round.id, newest.id);
+    let last = rounds::last_of_tournament(&pool, TOURNAMENT)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(last.round.number, 3);
+
+    pool.close().await;
+    test_db.drop().await;
+}
+
+#[tokio::test]
+async fn a_tournament_round_trips_as_the_engine_runs_it_and_ends_once() {
+    let Some((test_db, pool)) = TestDb::migrated().await else {
+        return;
+    };
+    let tournament = engine_tournament(TOURNAMENT, Some("december-eval"), "2026-12-07T14:40:00.5Z");
+
+    tournaments::create(&pool, &tournament).await.unwrap();
+
+    assert_eq!(
+        tournaments::find(&pool, TOURNAMENT).await.unwrap(),
+        Some(tournament.clone())
+    );
+    assert_eq!(tournaments::running(&pool).await.unwrap(), [TOURNAMENT]);
+
+    let end = at("2026-12-07T15:40:00Z");
+    assert!(
+        tournaments::end(&pool, TOURNAMENT, end, Some("no green within 3 minutes"))
+            .await
+            .unwrap()
+    );
+    assert!(!tournaments::end(&pool, TOURNAMENT, end, None)
+        .await
+        .unwrap());
+    let ended = tournaments::find(&pool, TOURNAMENT).await.unwrap().unwrap();
+    assert_eq!(ended.ended_at, Some(end));
+    assert_eq!(
+        ended.stop_reason.as_deref(),
+        Some("no green within 3 minutes")
+    );
+    assert_eq!(ended.status, common::read_api::TournamentStatus::Stopped);
+    assert!(tournaments::running(&pool).await.unwrap().is_empty());
+    assert_eq!(
+        tournaments::find(&pool, TournamentId(Uuid::from_u128(9)))
+            .await
+            .unwrap(),
+        None
+    );
+
+    pool.close().await;
+    test_db.drop().await;
+}
+
+#[tokio::test]
+async fn running_tournaments_come_newest_first_and_series_are_counted() {
+    let Some((test_db, pool)) = TestDb::migrated().await else {
+        return;
+    };
+    let ids: Vec<TournamentId> = (1..=3).map(|n| TournamentId(Uuid::from_u128(n))).collect();
+    tournaments::create(
+        &pool,
+        &engine_tournament(ids[0], Some("a"), "2026-12-07T10:00:00Z"),
+    )
+    .await
+    .unwrap();
+    tournaments::create(
+        &pool,
+        &engine_tournament(ids[1], Some("a"), "2026-12-07T12:00:00Z"),
+    )
+    .await
+    .unwrap();
+    tournaments::create(
+        &pool,
+        &engine_tournament(ids[2], None, "2026-12-07T11:00:00Z"),
+    )
+    .await
+    .unwrap();
+    // A configuration of another shape is not counted, and does not fail.
+    tournaments::insert(
+        &pool,
+        TournamentId(Uuid::from_u128(4)),
+        &json!("not an object"),
+    )
+    .await
+    .unwrap();
+    tournaments::end(&pool, ids[1], at("2026-12-07T13:00:00Z"), None)
+        .await
+        .unwrap();
+
+    let running = tournaments::running(&pool).await.unwrap();
+
+    // The row stored with `now()` comes wherever the clock of the server
+    // puts it; the three others keep their order.
+    let ours: Vec<TournamentId> = running
+        .iter()
+        .copied()
+        .filter(|id| ids.contains(id))
+        .collect();
+    assert_eq!(ours, [ids[2], ids[0]]);
+    assert_eq!(running.len(), 3);
+    assert_eq!(tournaments::count_in_series(&pool, "a").await.unwrap(), 2);
+    assert_eq!(tournaments::count_in_series(&pool, "b").await.unwrap(), 0);
+
+    pool.close().await;
+    test_db.drop().await;
+}
+
+#[tokio::test]
+async fn a_tournament_whose_configuration_is_not_one_cannot_be_read() {
+    let Some((test_db, pool)) = TestDb::migrated().await else {
+        return;
+    };
+    tournaments::insert(&pool, TOURNAMENT, &json!({ "rounds": 3 }))
+        .await
+        .unwrap();
+
+    let error = tournaments::find(&pool, TOURNAMENT).await.unwrap_err();
+
+    assert!(
+        matches!(
+            &error,
+            DbError::InvalidStoredValue {
+                column: "tournaments.config",
+                ..
+            }
+        ),
+        "{error:?}"
+    );
+
+    pool.close().await;
+    test_db.drop().await;
+}
+
+// --- The round engine: Red's history ------------------------------------------
+
+#[tokio::test]
+async fn the_kind_of_a_round_and_red_s_history_are_read_from_finished_rounds() {
+    let Some((test_db, pool)) = TestDb::migrated().await else {
+        return;
+    };
+    seed_tournament(&pool).await;
+    // Round 1: Red's packet loss, Blue's last attempt correct, Blue wins.
+    // Round 2: no attack (it timed out in `attack`).
+    // Round 3: Red's pod kill, being played.
+    let first = Round {
+        winner: Some(Side::Blue),
+        ..round(1, Phase::Finished)
+    };
+    rounds::insert(&pool, &first).await.unwrap();
+    rounds::insert(&pool, &round(2, Phase::Finished))
+        .await
+        .unwrap();
+    rounds::insert(&pool, &round(3, Phase::InProgress))
+        .await
+        .unwrap();
+    let packet_loss = attack(FaultKind::PacketLoss, Service::Tasks);
+    attacks::insert(&pool, round_id(1), &packet_loss)
+        .await
+        .unwrap();
+    attacks::insert(
+        &pool,
+        round_id(3),
+        &attack(FaultKind::PodKill, Service::Tasks),
+    )
+    .await
+    .unwrap();
+    for (call, graded) in [
+        (1, graded(1, DiagnosisOutcome::Wrong)),
+        (2, graded(2, DiagnosisOutcome::Correct)),
+    ] {
+        tool_calls::insert(&pool, round_id(1), &allowed_call(call, ToolName::Declare))
+            .await
+            .unwrap();
+        tool_calls::record_result(
+            &pool,
+            &ToolResult {
+                call_id: call_id(call),
+                output: "graded".to_owned(),
+                is_error: false,
+                diagnosis: Some(graded),
+            },
+        )
+        .await
+        .unwrap();
+    }
+
+    assert_eq!(
+        attacks::kind_of_round(&pool, TOURNAMENT, 1).await.unwrap(),
+        Some(FaultKind::PacketLoss)
+    );
+    assert_eq!(
+        attacks::kind_of_round(&pool, TOURNAMENT, 2).await.unwrap(),
+        None
+    );
+    assert_eq!(
+        attacks::kind_of_round(&pool, TOURNAMENT, 9).await.unwrap(),
+        None
+    );
+    assert_eq!(
+        attacks::history(&pool, TOURNAMENT, 4).await.unwrap(),
+        [PastAttack {
+            round_number: 1,
+            attack: packet_loss,
+            diagnosis: Some(DiagnosisOutcome::Correct),
+            winner: Some(Side::Blue),
+        }]
+    );
+    assert!(attacks::history(&pool, TOURNAMENT, 1)
+        .await
+        .unwrap()
+        .is_empty());
+
+    pool.close().await;
+    test_db.drop().await;
+}
+
+// --- The round engine: faults, budgets, keys -------------------------------------
+
+fn injection_of(round: u32) -> referee::faults::Injection {
+    serde_json::from_value(json!({
+        "round": round_id(round),
+        "target": "tasks",
+        "kind": "scale_to_zero",
+        "previous_replicas": 2
+    }))
+    .unwrap()
+}
+
+#[tokio::test]
+async fn a_fault_is_pending_until_it_is_removed_and_a_round_has_one_pending_at_most() {
+    let Some((test_db, pool)) = TestDb::migrated().await else {
+        return;
+    };
+    seed_rounds(&pool, 2).await;
+    let first = injection_of(1);
+
+    injections::insert(&pool, &first).await.unwrap();
+    injections::insert(&pool, &injection_of(2)).await.unwrap();
+    let twice = injections::insert(&pool, &first).await;
+
+    assert_eq!(violated(twice), "injections_round_pending_key");
+    assert_eq!(
+        injections::pending(&pool).await.unwrap(),
+        [first.clone(), injection_of(2)]
+    );
+
+    assert!(
+        injections::mark_removed(&pool, round_id(1), at("2026-12-07T14:50:00Z"))
+            .await
+            .unwrap()
+    );
+    assert!(
+        !injections::mark_removed(&pool, round_id(1), at("2026-12-07T14:51:00Z"))
+            .await
+            .unwrap()
+    );
+    assert_eq!(injections::pending(&pool).await.unwrap(), [injection_of(2)]);
+    // The next attempt of the round adds its own row.
+    injections::insert(&pool, &first).await.unwrap();
+    assert_eq!(count(&pool, "SELECT count(*) FROM injections").await, 3);
+    assert_eq!(
+        violated_by(
+            &pool,
+            "INSERT INTO injections (round_id, injection) VALUES ($1, '[]')"
+        )
+        .await,
+        "injections_injection_check"
+    );
+
+    pool.close().await;
+    test_db.drop().await;
+}
+
+#[tokio::test]
+async fn the_budget_used_counts_what_the_contract_counts() {
+    let Some((test_db, pool)) = TestDb::migrated().await else {
+        return;
+    };
+    seed_rounds(&pool, 1).await;
+    let mut calls = vec![
+        allowed_call(1, ToolName::Pods),
+        allowed_call(2, ToolName::Restart),
+        refused_call(3, RefusalReason::OutOfBounds),
+        refused_call(4, RefusalReason::CallBudgetExhausted),
+        allowed_call(5, ToolName::Declare),
+    ];
+    calls.push(ToolCall {
+        side: Side::Red,
+        ..refused_call(6, RefusalReason::ToolNotAllowed)
+    });
+    for call in &calls {
+        tool_calls::insert(&pool, round_id(1), call).await.unwrap();
+    }
+    tool_calls::record_result(
+        &pool,
+        &ToolResult {
+            call_id: call_id(5),
+            output: "graded".to_owned(),
+            is_error: false,
+            diagnosis: Some(graded(1, DiagnosisOutcome::Partial)),
+        },
+    )
+    .await
+    .unwrap();
+
+    // Blue: every ruled call but the one refused for the budget; one allowed
+    // action (the refused `scale` is not one).
+    assert_eq!(
+        tool_calls::used(&pool, round_id(1), Side::Blue)
+            .await
+            .unwrap(),
+        Used {
+            calls: 4,
+            actions: 1
+        }
+    );
+    assert_eq!(
+        tool_calls::used(&pool, round_id(1), Side::Red)
+            .await
+            .unwrap(),
+        Used {
+            calls: 1,
+            actions: 0
+        }
+    );
+    assert_eq!(
+        diagnoses::count_for_round(&pool, round_id(1))
+            .await
+            .unwrap(),
+        1
+    );
+    assert_eq!(
+        tool_calls::used(&pool, round_id(9), Side::Blue)
+            .await
+            .unwrap(),
+        Used::default()
+    );
+
+    pool.close().await;
+    test_db.drop().await;
+}
+
+#[tokio::test]
+async fn an_idempotency_key_keeps_its_answer_once_per_side() {
+    let Some((test_db, pool)) = TestDb::migrated().await else {
+        return;
+    };
+    seed_rounds(&pool, 1).await;
+    let key = IdempotencyKey(Uuid::from_u128(0xC0FFEE));
+    let answer = StoredAnswer {
+        request: "POST /agents/rounds/1/attack {}".to_owned(),
+        status: 200,
+        body: Some(json!({ "verdict": { "status": "accepted" } })),
+    };
+    let no_body = StoredAnswer {
+        request: "POST /agents/usage {}".to_owned(),
+        status: 204,
+        body: None,
+    };
+
+    idempotency_keys::insert(&pool, Side::Red, key, round_id(1), &answer)
+        .await
+        .unwrap();
+    // The same key for the other side is another key.
+    idempotency_keys::insert(&pool, Side::Blue, key, round_id(1), &no_body)
+        .await
+        .unwrap();
+
+    assert_eq!(
+        idempotency_keys::find(&pool, Side::Red, key).await.unwrap(),
+        Some(answer.clone())
+    );
+    assert_eq!(
+        idempotency_keys::find(&pool, Side::Blue, key)
+            .await
+            .unwrap(),
+        Some(no_body)
+    );
+    let other = IdempotencyKey(Uuid::from_u128(1));
+    assert_eq!(
+        idempotency_keys::find(&pool, Side::Red, other)
+            .await
+            .unwrap(),
+        None
+    );
+    assert_eq!(
+        violated(idempotency_keys::insert(&pool, Side::Red, key, round_id(1), &answer).await),
+        "idempotency_keys_pkey"
+    );
+    let failure = StoredAnswer {
+        status: 500,
+        ..answer.clone()
+    };
+    assert_eq!(
+        violated(idempotency_keys::insert(&pool, Side::Red, other, round_id(1), &failure).await),
+        "idempotency_keys_status_check"
+    );
+    assert_eq!(
+        violated(idempotency_keys::insert(&pool, Side::Red, other, round_id(9), &answer).await),
+        "idempotency_keys_round_id_fkey"
+    );
+
+    pool.close().await;
+    test_db.drop().await;
+}
+
+#[tokio::test]
+async fn the_events_of_a_round_are_its_timeline() {
+    let Some((test_db, pool)) = TestDb::migrated().await else {
+        return;
+    };
+    seed_rounds(&pool, 2).await;
+    let first = events::append(&pool, round_id(1), at("2026-12-07T14:45:01Z"), text("a"))
+        .await
+        .unwrap();
+    events::append(&pool, round_id(2), at("2026-12-07T14:45:02Z"), text("b"))
+        .await
+        .unwrap();
+    let third = events::append(&pool, round_id(1), at("2026-12-07T14:45:03Z"), text("c"))
+        .await
+        .unwrap();
+
+    assert_eq!(
+        events::list_for_round(&pool, round_id(1)).await.unwrap(),
+        [first, third]
+    );
+    assert!(events::list_for_round(&pool, round_id(9))
+        .await
+        .unwrap()
+        .is_empty());
+
+    pool.close().await;
+    test_db.drop().await;
+}
+
+#[tokio::test]
+async fn the_engine_s_records_go_with_their_tournament() {
+    let Some((test_db, pool)) = TestDb::migrated().await else {
+        return;
+    };
+    seed_rounds(&pool, 1).await;
+    injections::insert(&pool, &injection_of(1)).await.unwrap();
+    idempotency_keys::insert(
+        &pool,
+        Side::Blue,
+        IdempotencyKey(Uuid::from_u128(5)),
+        round_id(1),
+        &StoredAnswer {
+            request: "x".to_owned(),
+            status: 200,
+            body: Some(json!({})),
+        },
+    )
+    .await
+    .unwrap();
+
+    sqlx::query("DELETE FROM tournaments WHERE id = $1")
+        .bind(TOURNAMENT.0)
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    assert_eq!(count(&pool, "SELECT count(*) FROM injections").await, 0);
+    assert_eq!(
+        count(&pool, "SELECT count(*) FROM idempotency_keys").await,
+        0
+    );
 
     pool.close().await;
     test_db.drop().await;

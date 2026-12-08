@@ -24,6 +24,15 @@ pub async fn list_for_round(
     rows.iter().map(from_row).collect()
 }
 
+/// How many diagnoses were graded in a round: the attempts Blue used.
+pub async fn count_for_round(db: impl PgExecutor<'_>, round_id: RoundId) -> Result<u32, DbError> {
+    let count: i64 = sqlx::query_scalar("SELECT count(*) FROM diagnoses WHERE round_id = $1")
+        .bind(round_id.0)
+        .fetch_one(db)
+        .await?;
+    from_stored("count", count)
+}
+
 /// Reads a graded diagnosis from the columns `service`, `kind`, `outcome`,
 /// `attempt` and `attempts_left` of a row.
 pub(super) fn from_row(row: &PgRow) -> Result<GradedDiagnosis, DbError> {
