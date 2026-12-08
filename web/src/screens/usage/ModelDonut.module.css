@@ -65,9 +65,25 @@
   white-space: nowrap;
 }
 
-.role {
+/* Under the name, 12 px: the sides that called the model, muted, as the
+   role line of the mockup, and at the right, under the share, what the
+   model cost in Geist Mono. */
+.detail {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
   margin-top: 2px;
   padding-left: 16px;
-  color: var(--mu);
   font-size: 12px;
+}
+
+.role {
+  min-width: 0;
+  color: var(--mu);
+  overflow-wrap: anywhere;
+}
+
+.cost {
+  font-family: var(--font-mono);
+  white-space: nowrap;
 }
