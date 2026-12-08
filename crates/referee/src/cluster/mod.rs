@@ -86,6 +86,7 @@ mod fake;
 mod real;
 mod request;
 mod types;
+mod unavailable;
 
 use std::collections::BTreeMap;
 
@@ -101,6 +102,7 @@ pub use self::types::{
     Description, EnvVar, Event, EventKind, LogQuery, MemoryLimit, ObjectRef, Pod, PodPhase,
     PodTemplate, Replicas, Resources, Revision, Rollback, Termination,
 };
+pub use self::unavailable::UnavailableCluster;
 
 /// The namespace of the target application, the only one the game touches.
 pub const ARENA_NAMESPACE: &str = "arena";

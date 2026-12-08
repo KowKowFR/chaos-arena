@@ -67,20 +67,31 @@ fn referee(vars: &[(&str, &str)]) -> Command {
     command
 }
 
+/// The side keys the tests give the referee.
+const RED_KEY: &str = "red-0123456789abcdef0123456789abcdef0123456789";
+const BLUE_KEY: &str = "blue-0123456789abcdef0123456789abcdef012345678";
+
 /// A running referee whose JSON log lines are collected. Killed on drop so a
 /// failed assertion never leaves a process behind.
 struct Running {
     child: Child,
     logs: Receiver<Value>,
+    /// Where the agent API listens.
+    agents: SocketAddr,
 }
 
 impl Running {
-    /// Starts the referee on a free local port, against the schema of the
+    /// Starts the referee on free local ports, against the schema of the
     /// test, and waits until it listens.
     fn start(test_db: &TestDb) -> (Self, SocketAddr) {
         let mut child = referee(&[
             ("DATABASE_URL", test_db.url()),
             ("LISTEN_ADDR", "127.0.0.1:0"),
+            ("AGENTS_LISTEN_ADDR", "127.0.0.1:0"),
+            ("RED_AGENT_KEY", RED_KEY),
+            ("BLUE_AGENT_KEY", BLUE_KEY),
+            // Nothing listens there: no reading of the SLOs, quickly.
+            ("PROMETHEUS_URL", "http://127.0.0.1:9"),
             ("LOG_FORMAT", "json"),
         ])
         .stdout(Stdio::piped())
@@ -98,11 +109,21 @@ impl Running {
             }
         });
 
-        let running = Self { child, logs };
+        let mut running = Self {
+            child,
+            logs,
+            agents: "127.0.0.1:0".parse().unwrap(),
+        };
         running.wait_for_log("database migrations applied");
         let listening = running.wait_for_log("listening");
-        let addr = listening["fields"]["addr"].as_str().unwrap();
-        (running, addr.parse().unwrap())
+        let addr = listening["fields"]["addr"]
+            .as_str()
+            .unwrap()
+            .parse()
+            .unwrap();
+        let agents = running.wait_for_log("agent API listening");
+        running.agents = agents["fields"]["addr"].as_str().unwrap().parse().unwrap();
+        (running, addr)
     }
 
     /// Returns the next log entry with this message.
@@ -149,11 +170,17 @@ impl Drop for Running {
 
 /// Sends one `GET` over a fresh connection and returns the raw response.
 fn http_get(addr: SocketAddr, path: &str) -> String {
+    http_get_with(addr, path, "")
+}
+
+/// Sends one `GET` with extra header lines (each ending with `\r\n`) and
+/// returns the raw response.
+fn http_get_with(addr: SocketAddr, path: &str, headers: &str) -> String {
     let mut stream = TcpStream::connect_timeout(&addr, DEADLINE).unwrap();
     stream.set_read_timeout(Some(DEADLINE)).unwrap();
     write!(
         stream,
-        "GET {path} HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\n\r\n"
+        "GET {path} HTTP/1.1\r\nHost: {addr}\r\n{headers}Connection: close\r\n\r\n"
     )
     .unwrap();
 
@@ -289,6 +316,51 @@ fn replays_the_stored_events_then_ends_the_open_streams_on_sigterm() {
     block_on(test_db.drop());
 }
 
+/// The agent API has a port of its own, with the side keys, and neither port
+/// serves the other's paths: a network policy can then keep the agents away
+/// from the live stream.
+#[test]
+fn serves_the_agent_api_on_its_own_port_and_nothing_else_there() {
+    let Some(test_db) = test_db() else {
+        return;
+    };
+    let (running, addr) = Running::start(&test_db);
+    let agents = running.agents;
+    assert_ne!(agents, addr);
+
+    let red = http_get_with(
+        agents,
+        "/agents/rounds/current",
+        &format!("Authorization: Bearer {RED_KEY}\r\n"),
+    );
+    assert!(red.starts_with("HTTP/1.1 200 OK\r\n"), "{red}");
+    assert!(red.contains(r#""cursor":"idle","side":"red""#), "{red}");
+    assert!(red.ends_with(r#""status":null}"#), "{red}");
+
+    let anonymous = http_get(agents, "/agents/rounds/current");
+    assert!(anonymous.starts_with("HTTP/1.1 401 "), "{anonymous}");
+    assert!(
+        anonymous.contains(r#""code":"unauthorized""#),
+        "{anonymous}"
+    );
+    assert!(!anonymous.contains(RED_KEY));
+
+    for (port, path) in [
+        (agents, "/api/live"),
+        (agents, "/healthz"),
+        (addr, "/agents/rounds/current"),
+    ] {
+        let response = http_get(port, path);
+        assert!(
+            response.starts_with("HTTP/1.1 404 Not Found\r\n"),
+            "{path}: {response}"
+        );
+    }
+
+    drop(running);
+    block_on(test_db.drop());
+}
+
 #[test]
 fn unknown_route_returns_a_json_404() {
     let Some(test_db) = test_db() else {
@@ -361,6 +433,7 @@ fn refuses_to_start_when_a_migration_fails() {
     let (output, stderr) = run_to_failure(&[
         ("DATABASE_URL", test_db.url()),
         ("LISTEN_ADDR", "127.0.0.1:0"),
+        ("AGENTS_LISTEN_ADDR", "127.0.0.1:0"),
     ]);
 
     assert!(!output.status.success());
@@ -424,6 +497,7 @@ fn refuses_to_start_when_the_database_is_unreachable() {
     let (output, stderr) = run_to_failure(&[
         ("DATABASE_URL", &database_url),
         ("LISTEN_ADDR", "127.0.0.1:0"),
+        ("AGENTS_LISTEN_ADDR", "127.0.0.1:0"),
     ]);
 
     assert!(!output.status.success());
@@ -441,6 +515,7 @@ fn refuses_to_start_when_the_address_is_taken() {
     let (output, stderr) = run_to_failure(&[
         ("DATABASE_URL", DATABASE_URL),
         ("LISTEN_ADDR", &addr.to_string()),
+        ("AGENTS_LISTEN_ADDR", "127.0.0.1:0"),
     ]);
 
     assert!(!output.status.success());
@@ -448,4 +523,35 @@ fn refuses_to_start_when_the_address_is_taken() {
         stderr.contains(&format!("failed to listen on {addr}")),
         "{stderr}"
     );
+}
+
+#[test]
+fn refuses_to_start_when_the_address_of_the_agent_api_is_taken() {
+    let taken = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = taken.local_addr().unwrap();
+
+    let (output, stderr) = run_to_failure(&[
+        ("DATABASE_URL", DATABASE_URL),
+        ("LISTEN_ADDR", "127.0.0.1:0"),
+        ("AGENTS_LISTEN_ADDR", &addr.to_string()),
+    ]);
+
+    assert!(!output.status.success());
+    assert!(
+        stderr.contains(&format!("failed to listen on {addr}")),
+        "{stderr}"
+    );
+}
+
+#[test]
+fn refuses_to_start_with_only_one_side_key() {
+    let (output, stderr) =
+        run_to_failure(&[("DATABASE_URL", DATABASE_URL), ("RED_AGENT_KEY", RED_KEY)]);
+
+    assert!(!output.status.success());
+    assert!(
+        stderr.contains("BLUE_AGENT_KEY is required but not set"),
+        "{stderr}"
+    );
+    assert!(!stderr.contains(RED_KEY), "{stderr}");
 }

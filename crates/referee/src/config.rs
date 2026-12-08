@@ -1,21 +1,39 @@
 //! Configuration, read from environment variables and validated at startup.
 //!
-//! | Variable               | Required | Default        | Accepted values                               |
-//! |------------------------|----------|----------------|-----------------------------------------------|
-//! | `LISTEN_ADDR`          | no       | `0.0.0.0:8080` | IP address and port                           |
-//! | `LOG_FORMAT`           | no       | `text`         | `text`, `json`                                |
-//! | `LOG_LEVEL`            | no       | `info`         | `trace`, `debug`, `info`, `warn`, `error`     |
-//! | `DATABASE_URL`         | yes      |                | `postgres://user:password@host:port/database` |
-//! | `TEXT_BATCH_WINDOW_MS` | no       | `100`          | milliseconds, `0` to `10000`                  |
-//! | `PROMETHEUS_URL`       | no       | in-cluster     | `http` or `https` URL                         |
+//! | Variable                 | Required | Default        | Accepted values                               |
+//! |--------------------------|----------|----------------|-----------------------------------------------|
+//! | `LISTEN_ADDR`            | no       | `0.0.0.0:8080` | IP address and port                           |
+//! | `AGENTS_LISTEN_ADDR`     | no       | `0.0.0.0:8081` | IP address and port                           |
+//! | `LOG_FORMAT`             | no       | `text`         | `text`, `json`                                |
+//! | `LOG_LEVEL`              | no       | `info`         | `trace`, `debug`, `info`, `warn`, `error`     |
+//! | `DATABASE_URL`           | yes      |                | `postgres://user:password@host:port/database` |
+//! | `TEXT_BATCH_WINDOW_MS`   | no       | `100`          | milliseconds, `0` to `10000`                  |
+//! | `PROMETHEUS_URL`         | no       | in-cluster     | `http` or `https` URL                         |
+//! | `RED_AGENT_KEY`          | no       |                | at least 32 printable ASCII characters        |
+//! | `BLUE_AGENT_KEY`         | no       |                | the same, and not Red's                       |
+//! | `SLO_MAX_ERROR_RATE`     | no       | `0.01`         | ratio, `0` to `1`                             |
+//! | `SLO_MAX_LATENCY_P95_MS` | no       | `150`          | milliseconds, greater than `0`                |
 //!
 //! `TEXT_BATCH_WINDOW_MS` is how long the reasoning text of an agent is
 //! collected before it is stored and streamed as one `agent.text` event
 //! (see [`crate::bus`]); `0` stores every piece as it comes.
 //!
+//! `LISTEN_ADDR` serves `/healthz` and `/api`, the live stream included;
+//! `AGENTS_LISTEN_ADDR` serves `/agents` and nothing else. They are two
+//! ports because a network policy tells ports apart, not paths: the agents
+//! may reach the second one only, and never the stream, which shows Red's
+//! attack.
+//!
 //! `PROMETHEUS_URL` is the base URL of the Prometheus the `promql` tool and
 //! the SLO readings query ([`crate::tools::prometheus`]). The default,
 //! [`DEFAULT_PROMETHEUS_URL`], is its Service inside the cluster.
+//!
+//! `RED_AGENT_KEY` and `BLUE_AGENT_KEY` are the keys the agents present
+//! (see [`crate::auth`]): both or neither. Without them the referee starts,
+//! and the agent API refuses every request.
+//!
+//! `SLO_MAX_ERROR_RATE` and `SLO_MAX_LATENCY_P95_MS` are the thresholds of
+//! green, provisional (see [`crate::engine::slo`]).
 //!
 //! A variable that is set to an empty value counts as not set.
 //!
@@ -29,19 +47,33 @@ use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::str::FromStr;
 use std::time::Duration;
 
+use common::Side;
 use tracing::Level;
 use url::Url;
 
+use crate::auth::AgentKeys;
+use crate::engine::SloThresholds;
+
 const LISTEN_ADDR: &str = "LISTEN_ADDR";
+const AGENTS_LISTEN_ADDR: &str = "AGENTS_LISTEN_ADDR";
 const LOG_FORMAT: &str = "LOG_FORMAT";
 const LOG_LEVEL: &str = "LOG_LEVEL";
 const DATABASE_URL: &str = "DATABASE_URL";
 const TEXT_BATCH_WINDOW_MS: &str = "TEXT_BATCH_WINDOW_MS";
 const PROMETHEUS_URL: &str = "PROMETHEUS_URL";
+const RED_AGENT_KEY: &str = "RED_AGENT_KEY";
+const BLUE_AGENT_KEY: &str = "BLUE_AGENT_KEY";
+const SLO_MAX_ERROR_RATE: &str = "SLO_MAX_ERROR_RATE";
+const SLO_MAX_LATENCY_P95_MS: &str = "SLO_MAX_LATENCY_P95_MS";
 
 /// Address the server binds when `LISTEN_ADDR` is not set.
 pub const DEFAULT_LISTEN_ADDR: SocketAddr =
     SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), 8080);
+
+/// Address the agent API binds when `AGENTS_LISTEN_ADDR` is not set: the
+/// port the network policies of `arena-deploy` open to the agents.
+pub const DEFAULT_AGENTS_LISTEN_ADDR: SocketAddr =
+    SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), 8081);
 
 /// Longest text window `TEXT_BATCH_WINDOW_MS` accepts: beyond that the
 /// reasoning would no longer look live.
@@ -54,10 +86,12 @@ pub const DEFAULT_PROMETHEUS_URL: &str =
     "http://kube-prometheus-stack-prometheus.monitoring.svc.cluster.local:9090";
 
 /// Everything the referee reads from its environment.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Config {
-    /// Address the HTTP server binds.
+    /// Address the HTTP server binds: `/healthz` and `/api`.
     pub listen_addr: SocketAddr,
+    /// Address the agent API binds: `/agents` and nothing else.
+    pub agents_listen_addr: SocketAddr,
     /// Log output settings.
     pub log: LogConfig,
     /// PostgreSQL connection string.
@@ -66,6 +100,11 @@ pub struct Config {
     pub text_batch_window: Duration,
     /// Base URL of Prometheus.
     pub prometheus_url: Url,
+    /// The keys of the two sides; `None` when neither is set, and the agent
+    /// API then refuses every request.
+    pub agent_keys: Option<AgentKeys>,
+    /// What green is.
+    pub slo_thresholds: SloThresholds,
 }
 
 impl Config {
@@ -102,13 +141,35 @@ impl Config {
         let prometheus_url = parse_prometheus_url(
             &read(&lookup, PROMETHEUS_URL)?.unwrap_or_else(|| DEFAULT_PROMETHEUS_URL.to_owned()),
         )?;
+        let agents_listen_addr = match read(&lookup, AGENTS_LISTEN_ADDR)? {
+            Some(value) => parse_addr(AGENTS_LISTEN_ADDR, &value, DEFAULT_AGENTS_LISTEN_ADDR)?,
+            None => DEFAULT_AGENTS_LISTEN_ADDR,
+        };
+        let agent_keys = parse_agent_keys(
+            read(&lookup, RED_AGENT_KEY)?,
+            read(&lookup, BLUE_AGENT_KEY)?,
+        )?;
+        let defaults = SloThresholds::default();
+        let slo_thresholds = SloThresholds {
+            max_error_rate: match read(&lookup, SLO_MAX_ERROR_RATE)? {
+                Some(value) => parse_ratio(SLO_MAX_ERROR_RATE, &value)?,
+                None => defaults.max_error_rate,
+            },
+            max_latency_p95_ms: match read(&lookup, SLO_MAX_LATENCY_P95_MS)? {
+                Some(value) => parse_milliseconds(SLO_MAX_LATENCY_P95_MS, &value)?,
+                None => defaults.max_latency_p95_ms,
+            },
+        };
 
         Ok(Self {
             listen_addr,
+            agents_listen_addr,
             log: LogConfig { format, level },
             database_url,
             text_batch_window,
             prometheus_url,
+            agent_keys,
+            slo_thresholds,
         })
     }
 }
@@ -237,10 +298,67 @@ where
 }
 
 fn parse_listen_addr(value: &str) -> Result<SocketAddr, ConfigError> {
+    parse_addr(LISTEN_ADDR, value, DEFAULT_LISTEN_ADDR)
+}
+
+fn parse_addr(
+    name: &'static str,
+    value: &str,
+    example: SocketAddr,
+) -> Result<SocketAddr, ConfigError> {
     value.parse().map_err(|_| ConfigError::Invalid {
-        name: LISTEN_ADDR,
-        reason: format!("{value:?} is not an IP address and port such as {DEFAULT_LISTEN_ADDR}"),
+        name,
+        reason: format!("{value:?} is not an IP address and port such as {example}"),
     })
+}
+
+/// Both keys or neither; a key is never repeated in an error.
+fn parse_agent_keys(
+    red: Option<String>,
+    blue: Option<String>,
+) -> Result<Option<AgentKeys>, ConfigError> {
+    match (red, blue) {
+        (None, None) => Ok(None),
+        (Some(_), None) => Err(ConfigError::Missing {
+            name: BLUE_AGENT_KEY,
+        }),
+        (None, Some(_)) => Err(ConfigError::Missing {
+            name: RED_AGENT_KEY,
+        }),
+        (Some(red), Some(blue)) => {
+            AgentKeys::new(red, blue)
+                .map(Some)
+                .map_err(|error| ConfigError::Invalid {
+                    name: match error.side() {
+                        Some(Side::Blue) => BLUE_AGENT_KEY,
+                        Some(Side::Red) | None => RED_AGENT_KEY,
+                    },
+                    reason: error.to_string(),
+                })
+        }
+    }
+}
+
+fn parse_ratio(name: &'static str, value: &str) -> Result<f64, ConfigError> {
+    value
+        .parse::<f64>()
+        .ok()
+        .filter(|ratio| (0.0..=1.0).contains(ratio))
+        .ok_or_else(|| ConfigError::Invalid {
+            name,
+            reason: format!("{value:?} is not a ratio between 0 and 1"),
+        })
+}
+
+fn parse_milliseconds(name: &'static str, value: &str) -> Result<f64, ConfigError> {
+    value
+        .parse::<f64>()
+        .ok()
+        .filter(|millis| millis.is_finite() && *millis > 0.0)
+        .ok_or_else(|| ConfigError::Invalid {
+            name,
+            reason: format!("{value:?} is not a number of milliseconds greater than 0"),
+        })
 }
 
 fn parse_log_level(value: &str) -> Result<Level, ConfigError> {
@@ -293,6 +411,7 @@ mod tests {
     use std::ffi::OsString;
 
     use super::*;
+    use crate::engine::SloThresholds;
 
     const URL: &str = "postgres://arena:s3cret@127.0.0.1:5432/arena";
 
@@ -322,10 +441,124 @@ mod tests {
         assert_eq!(config.log.level, Level::INFO);
         assert_eq!(config.database_url.connection_string(), URL);
         assert_eq!(config.text_batch_window, Duration::from_millis(100));
+        assert_eq!(config.agents_listen_addr, "0.0.0.0:8081".parse().unwrap());
+        assert_eq!(config.agent_keys, None);
         assert_eq!(
             config.prometheus_url.as_str(),
             "http://kube-prometheus-stack-prometheus.monitoring.svc.cluster.local:9090/"
         );
+        assert_eq!(config.slo_thresholds, SloThresholds::default());
+    }
+
+    const RED_KEY: &str = "0123456789abcdef0123456789abcdef0123456789abcdef";
+    const BLUE_KEY: &str = "fedcba9876543210fedcba9876543210fedcba9876543210";
+
+    #[test]
+    fn the_agent_api_has_its_own_address_and_keys() {
+        let config = load(&[
+            ("DATABASE_URL", URL),
+            ("AGENTS_LISTEN_ADDR", "127.0.0.1:9001"),
+            ("RED_AGENT_KEY", RED_KEY),
+            ("BLUE_AGENT_KEY", BLUE_KEY),
+        ])
+        .unwrap();
+
+        assert_eq!(config.agents_listen_addr, "127.0.0.1:9001".parse().unwrap());
+        let keys = config.agent_keys.unwrap();
+        assert_eq!(keys.side_of(RED_KEY), Some(common::Side::Red));
+        assert_eq!(keys.side_of(BLUE_KEY), Some(common::Side::Blue));
+    }
+
+    #[test]
+    fn the_keys_come_in_pairs() {
+        assert_eq!(
+            load(&[("DATABASE_URL", URL), ("RED_AGENT_KEY", RED_KEY)]).unwrap_err(),
+            ConfigError::Missing {
+                name: "BLUE_AGENT_KEY"
+            }
+        );
+        assert_eq!(
+            load(&[("DATABASE_URL", URL), ("BLUE_AGENT_KEY", BLUE_KEY)]).unwrap_err(),
+            ConfigError::Missing {
+                name: "RED_AGENT_KEY"
+            }
+        );
+    }
+
+    #[test]
+    fn weak_keys_are_refused_without_being_repeated() {
+        let short = load(&[
+            ("DATABASE_URL", URL),
+            ("RED_AGENT_KEY", RED_KEY),
+            ("BLUE_AGENT_KEY", "blue"),
+        ]);
+        let same = load(&[
+            ("DATABASE_URL", URL),
+            ("RED_AGENT_KEY", RED_KEY),
+            ("BLUE_AGENT_KEY", RED_KEY),
+        ]);
+
+        let short = short.unwrap_err();
+        assert_eq!(
+            short.to_string(),
+            "BLUE_AGENT_KEY is invalid: the key of blue must hold at least 32 characters"
+        );
+        let same = same.unwrap_err().to_string();
+        assert_eq!(
+            same,
+            "RED_AGENT_KEY is invalid: the keys of red and blue must differ"
+        );
+        assert!(!same.contains(RED_KEY));
+    }
+
+    #[test]
+    fn the_thresholds_of_green_can_be_set() {
+        let config = load(&[
+            ("DATABASE_URL", URL),
+            ("SLO_MAX_ERROR_RATE", "0.02"),
+            ("SLO_MAX_LATENCY_P95_MS", "250"),
+        ])
+        .unwrap();
+
+        assert_eq!(
+            config.slo_thresholds,
+            SloThresholds {
+                max_error_rate: 0.02,
+                max_latency_p95_ms: 250.0,
+            }
+        );
+    }
+
+    #[test]
+    fn invalid_thresholds_are_rejected() {
+        let cases = [
+            (
+                "SLO_MAX_ERROR_RATE",
+                "1.5",
+                "\"1.5\" is not a ratio between 0 and 1",
+            ),
+            (
+                "SLO_MAX_ERROR_RATE",
+                "NaN",
+                "\"NaN\" is not a ratio between 0 and 1",
+            ),
+            (
+                "SLO_MAX_LATENCY_P95_MS",
+                "0",
+                "\"0\" is not a number of milliseconds greater than 0",
+            ),
+            (
+                "SLO_MAX_LATENCY_P95_MS",
+                "inf",
+                "\"inf\" is not a number of milliseconds greater than 0",
+            ),
+        ];
+
+        for (name, value, reason) in cases {
+            let result = load(&[("DATABASE_URL", URL), (name, value)]);
+
+            assert_eq!(invalid_reason(result, name), reason, "{name}={value}");
+        }
     }
 
     #[test]

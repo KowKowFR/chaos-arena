@@ -1,19 +1,46 @@
 //! Queries on the `rounds` table.
 
-use common::{Round, RoundId, Score, Timestamp, TournamentId};
+use common::{Phase, Round, RoundId, Score, Side, Timestamp, TournamentId};
 use sqlx::postgres::PgRow;
 use sqlx::types::Uuid;
 use sqlx::{PgExecutor, Row};
 
 use super::{from_stored, parse_name, DbError};
 
+/// `SELECT` of every column [`from_row`] reads, followed by the rest of the
+/// query. SQL must be a literal for `sqlx`, so the shared part is a macro.
+macro_rules! select {
+    ($rest:literal) => {
+        concat!(
+            "SELECT id, tournament_id, number, phase, red_score, blue_score, winner, \
+                    opened_at, finished_at, phase_since \
+             FROM rounds ",
+            $rest
+        )
+    };
+}
+
+/// A round with the instant it entered its current phase, which the timeout
+/// of the phase runs from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StoredRound {
+    /// The round.
+    pub round: Round,
+    /// When the round entered `round.phase`: its opening for a round in
+    /// `open`, its end for a finished round.
+    pub phase_since: Timestamp,
+}
+
 /// Stores a new round.
+///
+/// The round enters its phase when it is stored: `phase_since` is its end
+/// when it is stored finished, its opening otherwise.
 pub async fn insert(db: impl PgExecutor<'_>, round: &Round) -> Result<(), DbError> {
     sqlx::query(
         "INSERT INTO rounds \
              (id, tournament_id, number, phase, red_score, blue_score, winner, \
-              opened_at, finished_at) \
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
+              opened_at, finished_at, phase_since) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, COALESCE($9, $8))",
     )
     .bind(round.id.0)
     .bind(round.tournament_id.0)
@@ -31,21 +58,100 @@ pub async fn insert(db: impl PgExecutor<'_>, round: &Round) -> Result<(), DbErro
 
 /// Returns a round, or `None` when it does not exist.
 pub async fn find(db: impl PgExecutor<'_>, id: RoundId) -> Result<Option<Round>, DbError> {
-    let row = sqlx::query(
-        "SELECT id, tournament_id, number, phase, red_score, blue_score, winner, \
-                opened_at, finished_at \
-         FROM rounds WHERE id = $1",
-    )
-    .bind(id.0)
+    Ok(find_stored(db, id).await?.map(|stored| stored.round))
+}
+
+/// Returns a round with the start of its phase, or `None` when it does not
+/// exist.
+pub async fn find_stored(
+    db: impl PgExecutor<'_>,
+    id: RoundId,
+) -> Result<Option<StoredRound>, DbError> {
+    let row = sqlx::query(select!("WHERE id = $1"))
+        .bind(id.0)
+        .fetch_optional(db)
+        .await?;
+    row.as_ref().map(from_row).transpose()
+}
+
+/// Returns the most recently opened round of any tournament, or `None` when
+/// no round was ever opened.
+pub async fn latest(db: impl PgExecutor<'_>) -> Result<Option<StoredRound>, DbError> {
+    let row = sqlx::query(select!("ORDER BY opened_at DESC, number DESC LIMIT 1"))
+        .fetch_optional(db)
+        .await?;
+    row.as_ref().map(from_row).transpose()
+}
+
+/// Returns the round of `tournament` with the highest number, or `None` when
+/// the tournament has no round yet.
+pub async fn last_of_tournament(
+    db: impl PgExecutor<'_>,
+    tournament: TournamentId,
+) -> Result<Option<StoredRound>, DbError> {
+    let row = sqlx::query(select!(
+        "WHERE tournament_id = $1 ORDER BY number DESC LIMIT 1"
+    ))
+    .bind(tournament.0)
     .fetch_optional(db)
     .await?;
     row.as_ref().map(from_row).transpose()
 }
 
-fn from_row(row: &PgRow) -> Result<Round, DbError> {
+/// Moves a round that is not finished to `phase`, entered at `since`.
+///
+/// Returns `false`, and changes nothing, when the round does not exist or is
+/// already finished. Finishing a round is [`finish`]: `phase` must not be
+/// [`Phase::Finished`], or the update fails with `rounds_finished_at_check`.
+pub async fn set_phase(
+    db: impl PgExecutor<'_>,
+    id: RoundId,
+    phase: Phase,
+    since: Timestamp,
+) -> Result<bool, DbError> {
+    let updated = sqlx::query(
+        "UPDATE rounds SET phase = $2, phase_since = $3 \
+         WHERE id = $1 AND phase <> 'finished'",
+    )
+    .bind(id.0)
+    .bind(phase.as_str())
+    .bind(since)
+    .execute(db)
+    .await?;
+    Ok(updated.rows_affected() == 1)
+}
+
+/// Finishes a round at `finished_at`, with its winner and its final score.
+///
+/// Returns `false`, and changes nothing, when the round does not exist or is
+/// already finished.
+pub async fn finish(
+    db: impl PgExecutor<'_>,
+    id: RoundId,
+    finished_at: Timestamp,
+    winner: Option<Side>,
+    score: Score,
+) -> Result<bool, DbError> {
+    let updated = sqlx::query(
+        "UPDATE rounds \
+         SET phase = 'finished', finished_at = $2, phase_since = $2, winner = $3, \
+             red_score = $4, blue_score = $5 \
+         WHERE id = $1 AND phase <> 'finished'",
+    )
+    .bind(id.0)
+    .bind(finished_at)
+    .bind(winner.map(Side::as_str))
+    .bind(score.red)
+    .bind(score.blue)
+    .execute(db)
+    .await?;
+    Ok(updated.rows_affected() == 1)
+}
+
+fn from_row(row: &PgRow) -> Result<StoredRound, DbError> {
     let winner: Option<String> = row.try_get("winner")?;
 
-    Ok(Round {
+    let round = Round {
         id: RoundId(row.try_get::<Uuid, _>("id")?),
         tournament_id: TournamentId(row.try_get::<Uuid, _>("tournament_id")?),
         number: from_stored("rounds.number", row.try_get::<i64, _>("number")?)?,
@@ -59,5 +165,9 @@ fn from_row(row: &PgRow) -> Result<Round, DbError> {
             .transpose()?,
         opened_at: row.try_get::<Timestamp, _>("opened_at")?,
         finished_at: row.try_get::<Option<Timestamp>, _>("finished_at")?,
+    };
+    Ok(StoredRound {
+        round,
+        phase_since: row.try_get::<Timestamp, _>("phase_since")?,
     })
 }

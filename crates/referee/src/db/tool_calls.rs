@@ -2,14 +2,14 @@
 //! what the allowed ones returned.
 
 use common::{
-    RefusalReason, RoundId, ToolCall, ToolCallId, ToolKind, ToolName, ToolResult, ToolVerdict,
+    RefusalReason, RoundId, Side, ToolCall, ToolCallId, ToolKind, ToolName, ToolResult, ToolVerdict,
 };
 use serde_json::{Map, Value};
 use sqlx::postgres::PgRow;
 use sqlx::types::{Json, Uuid};
 use sqlx::{PgExecutor, Row};
 
-use super::{diagnoses, parse_name, DbError};
+use super::{diagnoses, from_stored, parse_name, DbError};
 
 const ALLOWED: &str = "allowed";
 const REFUSED: &str = "refused";
@@ -121,6 +121,37 @@ pub async fn find_result(
     .fetch_optional(db)
     .await?;
     row.as_ref().map(result_from_row).transpose()
+}
+
+/// What a side has used of its budget in a round, as the contract counts it
+/// (`docs/agent-api.md`, "Guardrails").
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Used {
+    /// Every call the referee ruled on, allowed or refused, except those
+    /// refused because the call budget was spent.
+    pub calls: u32,
+    /// Action tools that were allowed.
+    pub actions: u32,
+}
+
+/// Counts what `side` has used in `round`.
+pub async fn used(db: impl PgExecutor<'_>, round: RoundId, side: Side) -> Result<Used, DbError> {
+    let row = sqlx::query(
+        "SELECT \
+             count(*) FILTER (WHERE refusal_reason IS DISTINCT FROM 'call_budget_exhausted') \
+                 AS calls, \
+             count(*) FILTER (WHERE kind = 'action' AND verdict = 'allowed') AS actions \
+         FROM tool_calls WHERE round_id = $1 AND side = $2",
+    )
+    .bind(round.0)
+    .bind(side.as_str())
+    .fetch_one(db)
+    .await?;
+
+    Ok(Used {
+        calls: from_stored("calls", row.try_get::<i64, _>("calls")?)?,
+        actions: from_stored("actions", row.try_get::<i64, _>("actions")?)?,
+    })
 }
 
 fn call_from_row(row: &PgRow) -> Result<ToolCall, DbError> {
