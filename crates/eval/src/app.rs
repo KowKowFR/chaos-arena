@@ -239,16 +239,21 @@ pub async fn prepare(
                 ),
             );
         }
-        match (state.step(index), &catalogue) {
-            (Some(step), Some(catalogue)) if step.needs_creation() => say(
+        let Some(step) = state.step(index) else {
+            continue;
+        };
+        if !matches!(step, Step::Pending) {
+            // A creation in doubt is said as such: it is checked first.
+            say(out, &format!("    {}", step.describe()));
+        }
+        if let (true, Some(catalogue)) = (step.needs_creation(), &catalogue) {
+            say(
                 out,
                 &format!(
                     "    to create; estimate of the referee: {}",
                     estimate_phrase(catalogue, &file.config)
                 ),
-            ),
-            (Some(step), _) => say(out, &format!("    {}", step.describe())),
-            (None, _) => {}
+            );
         }
     }
 
@@ -889,6 +894,41 @@ mod tests {
         };
         assert!(refused(setup.prepare_with(&unknown, Some(true)).await)
             .contains("`9-other` is not a matchup of this run"));
+    }
+
+    #[tokio::test]
+    async fn a_creation_in_doubt_is_shown_in_the_plan() {
+        let mut setup = Setup::new("app-plan-doubt");
+        let configs = setup.two_matchups();
+        let creating = Step::Creating {
+            requested_at: at("21:00:00"),
+            latest_before: None,
+        };
+        with_step(&setup, &configs, 1, creating.clone());
+        let options = Options {
+            dry_run: true,
+            ..setup.options(configs)
+        };
+
+        assert_eq!(
+            done(setup.prepare_with(&options, None).await),
+            Outcome::Checked
+        );
+
+        let output = setup.output();
+        assert!(
+            output.contains("(resuming the run started 2026-12-07 21:00Z)"),
+            "{output}"
+        );
+        assert!(
+            output.contains(
+                "  2-runbook: Red claude-sonnet-5-5 (API credits) vs Blue runbook, 20 rounds\n    \
+                 creation sent at 2026-12-07 21:00Z without an answer: to be checked before \
+                 anything else\n    to create; estimate of the referee:"
+            ),
+            "{output}"
+        );
+        assert_eq!(saved_step(&setup.out_dir(), 1), creating);
     }
 
     #[tokio::test]
