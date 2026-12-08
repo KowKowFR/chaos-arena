@@ -160,7 +160,7 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
           FORCE: ${{ inputs.force }}
-          IMAGES: ${{ github.event_name == 'pull_request' && 'notifier,gateway' || inputs.images }}
+          IMAGES: ${{ github.event_name == 'pull_request' && 'notifier' || inputs.images }}
           DEPLOY_TOKEN_SET: ${{ secrets.ARENA_DEPLOY_TOKEN != '' }}
           # The toolchain of the runner: `cargo metadata` compiles nothing.
           RUSTUP_TOOLCHAIN: stable
