@@ -1,4 +1,5 @@
 import { createContext, use } from "react";
+import type { ModelCatalogue } from "../../types/index.ts";
 import type { MatchForm } from "./matchForm.ts";
 
 export interface MatchFormStore {
@@ -6,6 +7,11 @@ export interface MatchFormStore {
   form: MatchForm;
   /** Replaces the form with the result of `change`, a pure function of the current form. */
   update: (change: (form: MatchForm) => MatchForm) => void;
+  /**
+   * The model catalogue, as last loaded: the models and connections that
+   * exist and are available, and the numbers of the estimate.
+   */
+  catalogue: ModelCatalogue;
 }
 
 export const MatchFormContext = createContext<MatchFormStore | null>(null);
