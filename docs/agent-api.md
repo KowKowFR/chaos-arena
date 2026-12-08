@@ -328,9 +328,25 @@ Response, `TextAck`: `{ "last_seq": 3 }`, the highest `seq` accepted from this s
 
 The usage of one model call (M3-14, M4-05). Both sides, at any time. The body is an `LlmUsage`; the response is `204` with no body.
 
-- **Exactly once**: the `Idempotency-Key` identifies the model call. The agent draws it when it makes the call and keeps it for every attempt to report it, in this process or after a restart. The referee stores a key once: a repeat with the same body is answered `204` and stores nothing, so the totals of a round are the sum of its calls.
-- **After the round**: accepted in every phase, `finished` included. A model call that was running when the round ended still cost its tokens.
+```json
+{ "round_id": "0193a0c2-7d1e-7b3a-9c4f-5e6a7b8c9d01", "side": "blue", "model": "claude-opus-5-5", "input_tokens": 3120, "output_tokens": 240, "cache_creation_input_tokens": 0, "cache_read_input_tokens": 1800, "duration_ms": 2150, "cost_micro_usd": 17640 }
+```
+
+- **Exactly once**: the `Idempotency-Key` identifies the model call. The agent draws it when it makes the call and keeps it for every attempt to report it, in this process or after a restart. The referee stores a key once: a repeat with the same body is answered `204` and stores nothing, so the totals of a round are the sum of its calls. The key is stored with the record (`llm_calls.idempotency_key`, one row per key and side) and with its answer (`idempotency_keys`, `204` without a body), in one transaction; a key already used by the same side for any other request, a tool call or an attack included, is `422 idempotency_key_reused`.
+- **After the round**: accepted in every phase, `finished` included, and for any round the referee knows, of a tournament that has ended too. A model call that was running when the round ended still cost its tokens: see [Usage reported after its round](#usage-reported-after-its-round).
 - `side` in the body must be the side of the key (`403 wrong_side`), and `round_id` must be a round the referee knows (`404 round_not_found`).
+- **Calls without counts**: a call the provider said nothing about (an error status, a stream cut before its first event, a cancelled call) is reported like any other, with zero tokens and a zero cost (M4-05). It is stored and counted in `calls`.
+- **The cost is the agent's**: `cost_micro_usd` is the estimate of the agents' price table, stored as it comes. The referee prices nothing.
+- **What cannot be stored**: a count, a duration or a cost above 2^63 − 1 (9,223,372,036,854,775,807), the largest the database holds, and a `model` that contains the character U+0000, are refused with `400 invalid_request`. No real call comes near them, and refused as a server error they would be sent again without end: the agents retry `5xx` until an answer comes.
+- **What is published**: once the record is committed, the referee emits it as the `llm.usage` event of `round_id`, dated when the referee received it, exactly as the agent sent it. A repeat emits nothing. An event the bus cannot store is logged and lost for the spectators, never for the totals, which are read from the records.
+
+### Usage reported after its round
+
+A report reaches the referee after its round when the model call was still running at the end of the round (the agent then gets `409 round_finished` on its next request and reports what it spent, as [above](#when-the-round-ends-in-the-middle-of-an-agents-work) says), or when the agent's queue was held up. The referee:
+
+- counts it in the round it names, `round_id`, never in the round being played when it arrives: the totals of a round are the calls made for it, so they can still grow after the round finished;
+- emits its `llm.usage` event after the `round.finished` of that round, possibly while the next round is played. The event carries the round of the call in its envelope and in its payload; the live state of the web app already accounts usage to the round its payload names, and nothing of the game depends on usage;
+- counts it in the month it was received (`llm_calls.created_at`), for `GET /api/usage?period=month`, which is about the calls the referee received in the month.
 
 ## Errors
 
@@ -439,7 +455,7 @@ It has no clock, no scoring and no simulated cluster. It does not serve HTTP: te
 
 ## In the referee
 
-The round engine (`crates/referee/src/engine/`) implements `GET /agents/rounds/current`, the briefing, the attack and the diagnosis; the tools, the text and the usage endpoints answer `not_found` until their issues. Where this contract leaves a choice to the referee, it made these, all in one place of the code:
+The round engine (`crates/referee/src/engine/`) implements `GET /agents/rounds/current`, the briefing, the attack, the diagnosis and the usage; the tools and the text endpoints answer `not_found` until their issues. Where this contract leaves a choice to the referee, it made these, all in one place of the code:
 
 | Point | The referee's choice | Where |
 | --- | --- | --- |
@@ -452,6 +468,9 @@ The round engine (`crates/referee/src/engine/`) implements `GET /agents/rounds/c
 | Same kind twice | Refused (`kind_unavailable`), unless the tournament allows a single kind of fault: it is then played every round | `engine::rules::AttackRules` |
 | A request at the deadline | Ruled on with the referee's clock when the engine takes it; from the deadline of the phase on it gets `round_finished`. The transitions a request causes are dated at that instant | `engine/actor.rs` |
 | A correct diagnosis whose fault cannot be lifted | `500`, nothing recorded, the attempt not used: the same request can be sent again | `engine/actor.rs` |
+| Usage | Served by the engine like the other keyed requests, one at a time, without looking at the phase: the round must exist, then the key is looked up, then the record and its answer are stored together and the event is published | `engine/actor.rs` |
+| Usage reported after its round | Counted in the round it names, its event published after the end of that round; received in a month, counted in that month | `engine/actor.rs`, `db::llm_calls` |
+| Usage the database cannot hold | `400 invalid_request`, never `500`: a number above 2^63 − 1, a model name with U+0000 | `routes/agents/usage.rs` |
 
 What each side can learn:
 
@@ -461,6 +480,7 @@ What each side can learn:
 | Briefing | The catalogue with what it may choose, the replicas of each service and the last SLO reading, its attacks in the finished rounds of the tournament with Blue's last grade and the winner | Nothing: `wrong_side` |
 | Attack | Its verdict | Nothing: `wrong_side` |
 | Diagnosis | Nothing: `wrong_side` | The verdict, the grade (`correct`, `partial`, `wrong`) and its budget |
+| Usage | Nothing: `204`, whatever the phase | The same |
 | Errors | The phase and the round number, never anything about the attack | The same |
 
 Nothing an agent can call reads the answer sheet, the faults the referee applied, the events or the SLO samples of the stream.
@@ -484,3 +504,5 @@ Nothing below is decided by the roadmap; the [referee's choices](#in-the-referee
 13. **Defaults of `logs`.** How many lines when `lines` is left out, and which pod when `pod` is left out, are the referee's choice (M3-07).
 14. **Key distribution and rotation** (M3-09, M4-13). The contract says one bearer key per side; how the keys reach the referee and the agents, and whether they change per tournament, is not decided.
 15. **An HTTP fake referee.** Left out: nothing needs it yet. If an end-to-end script wants to run the agents binary without a cluster, it is a thin HTTP layer over the same in-memory referee.
+16. **What a cost rests on.** An `LlmUsage` cannot say that its cost was priced at the fallback rates (a Claude model missing from the agents' price table, priced at the highest rate of each kind of token) or that the provider reported no token counts (zero tokens and a zero cost for a call that was made). The agents know both for every call (`PricedCall::basis` and `PricedCall::counted`) and log them; the referee, the read API and the UI cannot tell. Proposal: an optional `cost_basis` field of `LlmUsage`, `"table"`, `"fallback"`, `"local"` or `"uncounted"`, `null` for an agent that does not send it, stored in a column of `llm_calls` and re-emitted in `llm.usage`, so that the screens can mark an estimate as an upper bound or a call as uncounted. A field of `LlmUsage` changes every place that builds one, the agents' price table first: it is one change of `common`, the agents (M4-05) and the referee together, not part of M3-14, which stores what the agents send today.
+17. **One-hour cache writes.** The agents price every cache write at the five-minute rate, 1.25 times the input rate. A write to the one-hour cache costs twice the input rate, so its cost would be 1.6 times too low, and `claude::Usage` does not tell the two apart (the Messages API does, in `cache_creation.ephemeral_5m_input_tokens` and `ephemeral_1h_input_tokens`). The referee stores the estimate as the agent computed it and `cache_creation_input_tokens` stays right whatever the duration, so the fix belongs to the `claude` crate and the agents' price table, before prompt caching (M4-15) asks for the one-hour duration. Until then the agents must keep the default five-minute cache.
