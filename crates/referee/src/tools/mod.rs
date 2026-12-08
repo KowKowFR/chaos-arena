@@ -1,5 +1,5 @@
-//! Blue's tools: the six observation tools, executed by the referee on
-//! Blue's behalf (roadmap M3-07).
+//! Blue's tools: the six observation tools and the four actions, executed by
+//! the referee on Blue's behalf (roadmap M3-07 and M3-08).
 //!
 //! [`execute`] takes the arguments of one call, already read with
 //! [`ToolArgs::parse`], and a [`ToolContext`] holding the cluster and
@@ -54,13 +54,15 @@
 //!
 //! # Refused, failed or answered
 //!
-//! The endpoint counts the three cases differently against the budgets, so
+//! The endpoint counts the three cases differently against the budgets
+//! (allowed actions count against the four actions, refused ones do not), so
 //! the line between them is a rule:
 //!
 //! - **Refused** ([`ToolOutcome::Refused`], verdict `refused`, no result):
 //!   the referee rejects what was asked, before anything is changed.
-//!   - `out_of_bounds`: `logs` with `lines: 0`, a PromQL expression longer
-//!     than 2,000 characters or naming something outside the target
+//!   - `out_of_bounds`: `scale` outside 1 to 5 replicas, `set_memory_limit`
+//!     outside 1 to 1,024 MiB, `logs` with `lines: 0`, a PromQL expression
+//!     longer than 2,000 characters or naming something outside the target
 //!     application (Chaos Mesh, the referee, `arena-system`).
 //!   - `invalid_arguments`: a name that designates nothing Blue may look at:
 //!     a pod name Kubernetes would not accept, a pod that is not in the
@@ -68,8 +70,7 @@
 //!     deployment other than the three services, an empty PromQL expression
 //!     or one holding control characters.
 //!   - `tool_not_allowed`: `declare`, which is graded by the referee and
-//!     never executed here, and the four actions, which are not available
-//!     yet.
+//!     never executed here.
 //!
 //!   A refusal is decided from the arguments, plus, for a pod, from whether
 //!   it exists: that is read before anything else, and a pod that is hidden
@@ -78,10 +79,12 @@
 //! - **Failed** ([`ToolOutcome::Ran`] with [`ToolOutput::is_error`], verdict
 //!   `allowed`): the call passed the rules, was sent to Kubernetes or
 //!   Prometheus, and they failed or answered with an error: unreachable,
-//!   forbidden, timeout, a missing deployment, and an invalid PromQL
-//!   expression (the referee does not parse PromQL: Prometheus does, and its
-//!   message is what the model needs to fix the query). The text is
-//!   `<tool> failed: <cause>`.
+//!   forbidden, timeout, a memory limit below the memory request, no previous
+//!   revision to roll back to, a paused deployment, a missing deployment, and
+//!   an invalid PromQL expression (the referee does not parse PromQL:
+//!   Prometheus does, and its message is what the model needs to fix the
+//!   query). The text is `<tool> failed: <cause>`. An action that failed
+//!   this way was allowed, and counts as one.
 //! - **Answered** (verdict `allowed`, `is_error: false`): everything else,
 //!   including an empty answer: no pod, no event, no series, no previous run.
 //!
@@ -208,6 +211,13 @@
 //! {service="tasks"} 0.4568
 //! ```
 //!
+//! The actions answer in one line: `deployment tasks scaled to 3 replicas`,
+//! `deployment gateway restarted: its pods are being replaced by a new
+//! revision`, `deployment notifier rolled back from revision 2 to the pod
+//! template of revision 1, which comes back as a new revision`, `memory
+//! limit of deployment tasks set to 512Mi: its pods are being replaced by a
+//! new revision`.
+//!
 //! # Contract for the runbook baseline (M4-11)
 //!
 //! The rule-based Blue reads its four signals from two outputs whose format
@@ -251,6 +261,7 @@
 //! arguments that never holds a whole free-text argument; a failed call at
 //! `warn` (`tool call failed`), any other at `debug`.
 
+mod actions;
 mod describe;
 mod events;
 mod history;
@@ -266,6 +277,7 @@ mod testing;
 mod text;
 
 use std::fmt;
+use std::ops::RangeInclusive;
 
 use common::agent_api::ToolArgs;
 use common::{
@@ -280,6 +292,12 @@ pub const MAX_OUTPUT_CHARS: usize = 2_000;
 
 /// Longest refusal message, in characters.
 pub const MAX_MESSAGE_CHARS: usize = 300;
+
+/// The numbers of replicas `scale` accepts.
+pub const REPLICAS: RangeInclusive<u32> = 1..=5;
+
+/// The memory limits `set_memory_limit` accepts, in MiB: up to 1 GiB.
+pub const MEMORY_LIMIT_MIB: RangeInclusive<u32> = 1..=1_024;
 
 /// Log lines `logs` reads when `lines` is left out.
 pub const DEFAULT_LOG_LINES: u32 = 100;
@@ -505,8 +523,8 @@ async fn read_deployment(cluster: &dyn Cluster, service: Service) -> Result<Depl
 }
 
 /// Checks the arguments of a call against the rules of the referee, without
-/// reading or changing anything: the bounds of `logs`, the names of pods
-/// and deployments, the PromQL expression.
+/// reading or changing anything: the bounds of `scale`, `set_memory_limit`
+/// and `logs`, the names of pods and deployments, the PromQL expression.
 ///
 /// [`execute`] runs it first. A caller that applies the guardrails of the
 /// agent API in their documented order (bounds before the limit of
@@ -521,13 +539,13 @@ pub fn check(context: &ToolContext<'_>, args: &ToolArgs) -> Result<(), Refusal> 
         ToolArgs::Promql(args) => promql::check(args),
         ToolArgs::Logs(args) => logs::check(args),
         ToolArgs::Describe(args) => describe::check(args),
+        ToolArgs::Scale(args) => actions::check_scale(args),
+        ToolArgs::SetMemoryLimit(args) => actions::check_memory_limit(args),
         ToolArgs::Pods(_)
         | ToolArgs::Events(_)
         | ToolArgs::RolloutHistory(_)
         | ToolArgs::Restart(_)
-        | ToolArgs::Scale(_)
         | ToolArgs::Rollback(_)
-        | ToolArgs::SetMemoryLimit(_)
         | ToolArgs::Declare(_) => Ok(()),
     };
     if let Err(refusal) = &checked {
@@ -536,7 +554,8 @@ pub fn check(context: &ToolContext<'_>, args: &ToolArgs) -> Result<(), Refusal> 
     checked
 }
 
-/// Executes one tool call of Blue: one of the six observation tools.
+/// Executes one tool call of Blue: one of the six observation tools or one
+/// of the four action tools.
 ///
 /// The call is first [`check`]ed. A call that passes runs against the
 /// cluster or Prometheus of `context` and gives [`ToolOutcome::Ran`], with
@@ -560,13 +579,10 @@ pub async fn execute(context: &ToolContext<'_>, args: &ToolArgs) -> ToolOutcome 
         ToolArgs::Events(args) => events::run(context, args).await,
         ToolArgs::Describe(args) => describe::run(context, args).await,
         ToolArgs::RolloutHistory(args) => history::run(context, args).await,
-        ToolArgs::Restart(_)
-        | ToolArgs::Scale(_)
-        | ToolArgs::Rollback(_)
-        | ToolArgs::SetMemoryLimit(_) => Err(Failure::Refused(Refusal::new(
-            RefusalReason::ToolNotAllowed,
-            "the actions are not available yet",
-        ))),
+        ToolArgs::Restart(args) => actions::restart(context, args).await,
+        ToolArgs::Scale(args) => actions::scale(context, args).await,
+        ToolArgs::Rollback(args) => actions::rollback(context, args).await,
+        ToolArgs::SetMemoryLimit(args) => actions::set_memory_limit(context, args).await,
         ToolArgs::Declare(_) => Err(Failure::Refused(Refusal::new(
             RefusalReason::ToolNotAllowed,
             "declare is graded by the referee, it is not run as a tool",
