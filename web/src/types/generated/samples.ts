@@ -9,6 +9,7 @@ import type {
   BluePlayer,
   Connection,
   ConnectionInfo,
+  CreditBalance,
   CreditBudget,
   DefenceStats,
   Diagnosis,
@@ -176,20 +177,61 @@ export const samples = {
       "available": false
     },
   ],
+  CreditBalance: [
+    {
+      "since": "2026-12-08T00:00:00Z",
+      "amount_micro_usd": 200000000,
+      "used_micro_usd": 610000,
+      "left_micro_usd": 199390000,
+      "used_per_day_micro_usd": 1830000,
+      "rounds_finished": 6,
+      "used_per_round_micro_usd": 90000,
+      "rounds_left": 2215
+    },
+    {
+      "since": "2026-12-08T00:00:00Z",
+      "amount_micro_usd": 200000000,
+      "used_micro_usd": 0,
+      "left_micro_usd": 200000000,
+      "used_per_day_micro_usd": null,
+      "rounds_finished": 0,
+      "used_per_round_micro_usd": null,
+      "rounds_left": null
+    },
+  ],
   CreditBudget: [
     {
       "period_start": "2026-12-01T00:00:00Z",
       "period_end": "2027-01-01T00:00:00Z",
       "used_micro_usd": 307650,
       "included_micro_usd": 100000000,
-      "projected_micro_usd": 1438514
+      "projected_micro_usd": 1438514,
+      "balance": null
     },
     {
       "period_start": "2026-12-01T00:00:00Z",
       "period_end": "2027-01-01T00:00:00Z",
       "used_micro_usd": 0,
       "included_micro_usd": null,
-      "projected_micro_usd": 0
+      "projected_micro_usd": 0,
+      "balance": null
+    },
+    {
+      "period_start": "2026-12-01T00:00:00Z",
+      "period_end": "2027-01-01T00:00:00Z",
+      "used_micro_usd": 1760000,
+      "included_micro_usd": null,
+      "projected_micro_usd": 7440000,
+      "balance": {
+        "since": "2026-12-08T00:00:00Z",
+        "amount_micro_usd": 200000000,
+        "used_micro_usd": 610000,
+        "left_micro_usd": 199390000,
+        "used_per_day_micro_usd": 1830000,
+        "rounds_finished": 6,
+        "used_per_round_micro_usd": 90000,
+        "rounds_left": 2215
+      }
     },
   ],
   DefenceStats: [
@@ -248,6 +290,7 @@ export const samples = {
     "round_not_found",
     "method_not_allowed",
     "tournament_running",
+    "tournament_not_running",
     "series_full",
     "invalid_config",
     "internal",
@@ -1734,6 +1777,7 @@ export const samples = {
     "attack_timed_out",
     "in_progress_timed_out",
     "recovering_timed_out",
+    "stopped",
   ],
   RoundStep: [
     {
@@ -3907,7 +3951,8 @@ export const samples = {
         "period_end": "2027-01-01T00:00:00Z",
         "used_micro_usd": 307650,
         "included_micro_usd": 100000000,
-        "projected_micro_usd": 1438514
+        "projected_micro_usd": 1438514,
+        "balance": null
       },
       "recent_calls": [
         {
@@ -4231,7 +4276,8 @@ export const samples = {
         "period_end": "2027-01-01T00:00:00Z",
         "used_micro_usd": 307650,
         "included_micro_usd": 100000000,
-        "projected_micro_usd": 1438514
+        "projected_micro_usd": 1438514,
+        "balance": null
       },
       "recent_calls": [
         {
@@ -4707,7 +4753,8 @@ export const samples = {
         "period_end": "2027-01-01T00:00:00Z",
         "used_micro_usd": 0,
         "included_micro_usd": null,
-        "projected_micro_usd": 0
+        "projected_micro_usd": 0,
+        "balance": null
       },
       "recent_calls": [],
       "rounds": []
@@ -4867,6 +4914,7 @@ export const samples = {
   BluePlayer: BluePlayer[];
   Connection: Connection[];
   ConnectionInfo: ConnectionInfo[];
+  CreditBalance: CreditBalance[];
   CreditBudget: CreditBudget[];
   DefenceStats: DefenceStats[];
   Diagnosis: Diagnosis[];

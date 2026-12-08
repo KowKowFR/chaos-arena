@@ -28,6 +28,11 @@
 //!   that its tournament plays on the API credits
 //!   ([`Connection::ApiCredits`]); the usage record does not say which
 //!   connection it used, the configuration does.
+//! - **Prepaid credits** ([`ApiCredits`], when the referee is told them):
+//!   the same rule from the instant they start, whatever the month. The
+//!   average cost of a round is taken over the finished rounds with calls
+//!   among those, from the cost of those calls: a round played without the
+//!   credits does not lower it.
 //! - **Blue's efficiency**: the rounds of the period that are finished with
 //!   an attack applied, each counted for the model its tournament gives
 //!   Blue; one entry per model Blue plays in the tournament of the report or
@@ -43,13 +48,13 @@
 //! `seq`: a client that follows the stream counts it twice until its next
 //! report. The window is the time between the two writes.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use chrono::{Datelike, NaiveDate, TimeDelta};
 use common::read_api::{
-    tokens_per_resolved_round, Connection, CreditBudget, ModelEfficiency, ModelUsage, Tournament,
-    TournamentConfig, UsageBucket, UsageBySide, UsageCall, UsageOverview, UsagePeriod, UsagePoint,
-    UsageQuery, UsageReport, UsageSeries, UsageTotals,
+    tokens_per_resolved_round, Connection, CreditBalance, CreditBudget, ModelEfficiency,
+    ModelUsage, Tournament, TournamentConfig, UsageBucket, UsageBySide, UsageCall, UsageOverview,
+    UsagePeriod, UsagePoint, UsageQuery, UsageReport, UsageSeries, UsageTotals,
 };
 use common::{RoundId, Side, Timestamp, TournamentId};
 use sqlx::PgPool;
@@ -58,6 +63,33 @@ use super::rounds::RoundRecord;
 use super::ReadError;
 use crate::db::read_api::{self as queries, CallScope, RoundScope};
 use crate::db::{events, rounds, tournaments, DbError};
+
+/// Prepaid API credits, as the referee is told them (`API_CREDITS_USD` and
+/// `API_CREDITS_SINCE`, see [`crate::config`]): an amount that does not
+/// reset, and the instant from which the calls count against it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ApiCredits {
+    /// The credits bought, in millionths of a US dollar. Never zero.
+    pub amount_micro_usd: u64,
+    /// The instant from which the calls count against them.
+    pub since: Timestamp,
+}
+
+/// The cost of the calls one side made for one round, among those the
+/// referee received since the prepaid credits start.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SideCost {
+    /// The round the calls were made for.
+    pub round: RoundId,
+    /// The tournament of the round.
+    pub tournament: TournamentId,
+    /// The side whose agent made the calls.
+    pub side: Side,
+    /// Whether the round is finished.
+    pub finished: bool,
+    /// What the calls cost, in millionths of a US dollar.
+    pub cost_micro_usd: u64,
+}
 
 /// The model calls of one round, one side and one model, added up.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -108,8 +140,15 @@ pub struct UsageInputs {
     pub period_calls: Vec<CallGroup>,
     /// The calls received in the month, whatever the period.
     pub month_calls: Vec<CallGroup>,
+    /// The prepaid credits the referee is told; `None` when it is told
+    /// none.
+    pub credits: Option<ApiCredits>,
+    /// The calls received since `credits` start, by round and side; empty
+    /// without credits.
+    pub credit_costs: Vec<SideCost>,
     /// The configuration of `tournament`, of the tournament of every round
-    /// of the period and of every call received in the month.
+    /// of the period and of every call received in the month or counted
+    /// against the credits.
     pub configs: HashMap<TournamentId, TournamentConfig>,
     /// The tokens of the period by bucket: by slice of the round for
     /// `round`, by day for `month`; unused for `tournament`.
@@ -217,6 +256,7 @@ impl UsageInputs {
                     period_end,
                     self.now,
                 ),
+                balance: self.credits.map(|credits| self.balance(credits)),
             },
             recent_calls: self
                 .recent_calls
@@ -240,6 +280,36 @@ impl UsageInputs {
             .get(&tournament)
             .and_then(|config| config.ai(side))
             .is_some_and(|player| player.connection == Connection::ApiCredits)
+    }
+
+    /// The prepaid credits: the calls received since they start from a side
+    /// played on the API credits, and among their rounds the finished ones,
+    /// whose average cost is the cost of those calls divided by their
+    /// number.
+    fn balance(&self, credits: ApiCredits) -> CreditBalance {
+        let mut used_micro_usd: u64 = 0;
+        let mut finished: HashSet<RoundId> = HashSet::new();
+        let mut finished_cost: u64 = 0;
+        for cost in self
+            .credit_costs
+            .iter()
+            .filter(|cost| self.on_api_credits(cost.tournament, cost.side))
+        {
+            used_micro_usd = used_micro_usd.saturating_add(cost.cost_micro_usd);
+            if cost.finished {
+                finished.insert(cost.round);
+                finished_cost = finished_cost.saturating_add(cost.cost_micro_usd);
+            }
+        }
+
+        CreditBalance::new(
+            credits.since,
+            credits.amount_micro_usd,
+            used_micro_usd,
+            count(finished.iter()),
+            finished_cost,
+            self.now,
+        )
     }
 
     /// The round of `overview.round`: the round of the report, or the
@@ -462,7 +532,8 @@ fn dense_points(
 }
 
 /// Reads the record of the period of `query` in one snapshot, as of `now`,
-/// and computes its report.
+/// and computes its report, with the balance of `credits` when the referee
+/// is told prepaid credits.
 ///
 /// # Errors
 ///
@@ -473,8 +544,9 @@ pub async fn report(
     db: &PgPool,
     query: UsageQuery,
     now: Timestamp,
+    credits: Option<ApiCredits>,
 ) -> Result<UsageReport, ReadError> {
-    let inputs = load(db, query, now).await?;
+    let inputs = load(db, query, now, credits).await?;
     Ok(inputs.report())
 }
 
@@ -487,6 +559,7 @@ pub async fn load(
     db: &PgPool,
     query: UsageQuery,
     now: Timestamp,
+    credits: Option<ApiCredits>,
 ) -> Result<UsageInputs, ReadError> {
     let (month_start, month_end) = month_of(now);
     let mut tx = super::snapshot(db).await?;
@@ -606,6 +679,10 @@ pub async fn load(
         UsagePeriod::Round | UsagePeriod::Tournament => u32::from(tournament.is_some()),
     };
     let last_seq = events::newest_seq(&mut *tx).await?;
+    let credit_costs = match credits {
+        Some(credits) => queries::costs_since(&mut *tx, credits.since).await?,
+        None => Vec::new(),
+    };
 
     // The configurations the credits and the efficiency need.
     let mut configs: HashMap<TournamentId, TournamentConfig> = HashMap::new();
@@ -620,6 +697,7 @@ pub async fn load(
                 .iter()
                 .map(|record| record.round.tournament_id),
         )
+        .chain(credit_costs.iter().map(|cost| cost.tournament))
         .filter(|id| !configs.contains_key(id))
         .collect();
     for id in others {
@@ -639,6 +717,8 @@ pub async fn load(
         period_rounds,
         period_calls,
         month_calls,
+        credits,
+        credit_costs,
         configs,
         buckets,
         recent_calls,
@@ -672,8 +752,8 @@ pub(crate) mod tests {
     use sqlx::types::Uuid;
 
     use super::{
-        by_model, dense_points, last_bucket, month_of, time_bucket_ms, BucketTokens, CallGroup,
-        UsageInputs,
+        by_model, dense_points, last_bucket, month_of, time_bucket_ms, ApiCredits, BucketTokens,
+        CallGroup, SideCost, UsageInputs,
     };
     use crate::read_api::rounds::tests::{at, attacked, graded, round};
     use crate::read_api::rounds::RoundRecord;
@@ -787,6 +867,8 @@ pub(crate) mod tests {
             period_rounds: records,
             period_calls: groups.clone(),
             month_calls: groups,
+            credits: None,
+            credit_costs: Vec::new(),
             buckets: Vec::new(),
             recent_calls: Vec::new(),
             tournament_count: 1,
@@ -803,11 +885,56 @@ pub(crate) mod tests {
             period_rounds: Vec::new(),
             period_calls: Vec::new(),
             month_calls: Vec::new(),
+            credits: None,
+            credit_costs: Vec::new(),
             configs: HashMap::new(),
             buckets: Vec::new(),
             recent_calls: Vec::new(),
             tournament_count: 0,
         }
+    }
+
+    /// One dollar of prepaid credits from the opening of the tournament of
+    /// [`rounds`], 27 minutes before its reports.
+    fn credits() -> ApiCredits {
+        ApiCredits {
+            amount_micro_usd: 1_000_000,
+            since: at("2026-12-07T14:40:00Z"),
+        }
+    }
+
+    /// `groups` by round and side, as `costs_since` reads them, each round
+    /// finished as `records` say.
+    fn costs(groups: &[CallGroup], records: &[RoundRecord]) -> Vec<SideCost> {
+        let mut costs: Vec<SideCost> = Vec::new();
+        for group in groups {
+            let finished = records.iter().any(|record| {
+                record.round.id == group.round && record.round.phase == Phase::Finished
+            });
+            match costs
+                .iter_mut()
+                .find(|cost| cost.round == group.round && cost.side == group.side)
+            {
+                Some(cost) => cost.cost_micro_usd += group.totals.cost_micro_usd,
+                None => costs.push(SideCost {
+                    round: group.round,
+                    tournament: group.tournament,
+                    side: group.side,
+                    finished,
+                    cost_micro_usd: group.totals.cost_micro_usd,
+                }),
+            }
+        }
+        costs
+    }
+
+    /// [`tournament_inputs`] with the prepaid credits of [`credits`]: every
+    /// call of the tournament counts against them.
+    pub(crate) fn credited_inputs() -> UsageInputs {
+        let mut inputs = tournament_inputs();
+        inputs.credits = Some(credits());
+        inputs.credit_costs = costs(&inputs.month_calls, &inputs.tournament_rounds);
+        inputs
     }
 
     #[test]
@@ -1116,6 +1243,8 @@ pub(crate) mod tests {
         // The `claude -p` session uses no credits.
         assert_eq!(report.budget.used_micro_usd, 10 * 10_100);
         assert_eq!(report.budget.included_micro_usd, None);
+        // No prepaid credits: the month alone.
+        assert_eq!(report.budget.balance, None);
         assert_eq!(report.budget.period_start, at("2026-12-01T00:00:00Z"));
         assert_eq!(report.budget.period_end, at("2027-01-01T00:00:00Z"));
         assert_eq!(
@@ -1138,6 +1267,93 @@ pub(crate) mod tests {
         assert_eq!(report.blue_efficiency[0].rounds, 2);
         // The rounds of the table are those of the tournament in scope.
         assert_eq!(report.rounds.len(), 3);
+    }
+
+    /// A finished round of a second tournament, whose Red plays on a
+    /// `claude -p` session, with its call: no credits.
+    fn session_round(inputs: &mut UsageInputs) -> CallGroup {
+        let other = TournamentId(Uuid::from_u128(2000));
+        let mut record = RoundRecord::new(round(1, Phase::Finished, Some(Side::Red)));
+        record.round.tournament_id = other;
+        record.round.id = common::RoundId(Uuid::from_u128(2001));
+        inputs.configs.insert(
+            other,
+            TournamentConfig::new(
+                RedPlayer::Ai(AiPlayer {
+                    model: SONNET.to_owned(),
+                    connection: Connection::ClaudeCodeSession,
+                }),
+                BluePlayer::Runbook,
+            ),
+        );
+        let session = CallGroup {
+            round: record.round.id,
+            tournament: other,
+            side: Side::Red,
+            model: SONNET.to_owned(),
+            totals: totals(700),
+        };
+        inputs
+            .credit_costs
+            .extend(costs(std::slice::from_ref(&session), &[record]));
+        session
+    }
+
+    #[test]
+    fn the_balance_counts_the_calls_on_the_api_credits_since_they_start() {
+        let mut inputs = credited_inputs();
+        session_round(&mut inputs);
+
+        let report = inputs.report();
+
+        let balance = report.budget.balance.unwrap();
+        assert_eq!(balance.since, credits().since);
+        assert_eq!(balance.amount_micro_usd, 1_000_000);
+        // Every call of the tournament, the round being played included;
+        // the `claude -p` session uses no credits.
+        assert_eq!(balance.used_micro_usd, 10 * 10_100);
+        assert_eq!(balance.left_micro_usd, 1_000_000 - 101_000);
+        // 101,000 in 27 minutes.
+        assert_eq!(balance.used_per_day_micro_usd, Some(5_386_666));
+        // The won and the lost rounds, 31,000 and 27,000: the round being
+        // played is not finished, the session round used no credits.
+        assert_eq!(balance.rounds_finished, 2);
+        assert_eq!(balance.used_per_round_micro_usd, Some(29_000));
+        assert_eq!(balance.rounds_left, Some(31));
+        // The month goes on next to the balance.
+        assert_eq!(report.budget.used_micro_usd, 10 * 10_100);
+        assert_eq!(report.budget.included_micro_usd, None);
+    }
+
+    #[test]
+    fn the_balance_has_no_average_before_a_round_on_the_credits_is_finished() {
+        let mut inputs = credited_inputs();
+        let running = inputs.tournament_rounds[2].round.id;
+        inputs.credit_costs.retain(|cost| cost.round == running);
+        session_round(&mut inputs);
+
+        let balance = inputs.report().budget.balance.unwrap();
+
+        assert_eq!(balance.used_micro_usd, 43_000);
+        assert_eq!(balance.left_micro_usd, 957_000);
+        assert!(balance.used_per_day_micro_usd.is_some());
+        assert_eq!(balance.rounds_finished, 0);
+        assert_eq!(balance.used_per_round_micro_usd, None);
+        assert_eq!(balance.rounds_left, None);
+    }
+
+    #[test]
+    fn the_balance_is_the_same_whatever_the_period() {
+        let tournament = credited_inputs().report().budget;
+        let mut round = credited_inputs();
+        round.period = UsagePeriod::Round;
+        round.period_rounds.truncate(1);
+        let mut month = credited_inputs();
+        month.period = UsagePeriod::Month;
+
+        assert!(tournament.balance.is_some());
+        assert_eq!(round.report().budget, tournament);
+        assert_eq!(month.report().budget, tournament);
     }
 
     #[test]
@@ -1204,6 +1420,21 @@ pub(crate) mod tests {
             assert!(report.rounds.is_empty());
             assert_eq!(report.budget.used_micro_usd, 0);
             assert_eq!(report.budget.projected_micro_usd, Some(0));
+            assert_eq!(report.budget.balance, None);
+
+            // With prepaid credits, all of them are left.
+            let credited = UsageInputs {
+                credits: Some(credits()),
+                ..empty_inputs(period)
+            };
+            let balance = credited.report().budget.balance.unwrap();
+            assert_eq!(
+                (balance.used_micro_usd, balance.left_micro_usd),
+                (0, 1_000_000)
+            );
+            assert_eq!(balance.used_per_day_micro_usd, Some(0));
+            assert_eq!(balance.rounds_finished, 0);
+            assert_eq!(balance.rounds_left, None);
         }
 
         let round = empty_inputs(UsagePeriod::Round).report().series;

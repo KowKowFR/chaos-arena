@@ -44,6 +44,10 @@ function heading(running: boolean, winner: unknown, outcome: unknown): string {
   if (running) {
     return t.headings.running;
   }
+  // A stopped round has no winner: it was cut short, neither won nor lost.
+  if (outcome === "stopped") {
+    return t.headings.stopped;
+  }
   switch (winner) {
     case "red":
       return t.headings.lost;
@@ -99,6 +103,7 @@ export function isRunning(summary: RoundSummary): boolean {
  * | won by Blue, `recovered` | How Blue won this round | Won by Blue | the attack |
  * | won by Blue, `attack_timed_out` | Why Red forfeited this round | Won by Blue | No attack applied |
  * | no winner (`open_timed_out`) | Why this round had no winner | No winner | No attack applied |
+ * | `stopped` (no winner) | This round was stopped | No winner | the attack, or No attack applied |
  */
 export function replayHeader(summary: RoundSummary): ReplayHeader {
   const round = objectOf(summary.round);

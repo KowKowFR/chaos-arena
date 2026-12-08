@@ -19,9 +19,11 @@ pub enum TournamentStatus {
     Running,
     /// Every round of the configuration was played.
     Finished,
-    /// The tournament ended before its last round: the referee gave up on it
-    /// (the target did not come back to green between two rounds) and it
-    /// will not resume. Its results cover the rounds that were played, and
+    /// The tournament ended before its last round and will not resume:
+    /// the operator stopped it (`POST /api/tournaments/{id}/stop`, the
+    /// reason is [`Tournament::OPERATOR_STOP_REASON`]), or the referee gave
+    /// up on it (the target did not come back to green between two rounds).
+    /// Its results cover the rounds that were played, and
     /// [`Tournament::stop_reason`] says why.
     Stopped,
 }
@@ -92,12 +94,18 @@ pub struct Tournament {
         schema(value_type = Option<String>, format = DateTime)
     )]
     pub ended_at: Option<Timestamp>,
-    /// Why the referee stopped the tournament before its last round, for
-    /// people. `null` unless the status is `stopped`.
+    /// Why the tournament was stopped before its last round, for people:
+    /// [`Tournament::OPERATOR_STOP_REASON`] when the operator stopped it,
+    /// the referee's own reason otherwise. `null` unless the status is
+    /// `stopped`.
     pub stop_reason: Option<String>,
 }
 
 impl Tournament {
+    /// The [`stop_reason`](Self::stop_reason) of a tournament the operator
+    /// stopped.
+    pub const OPERATOR_STOP_REASON: &'static str = "stopped by the operator";
+
     /// A tournament, with the status that goes with its end.
     #[must_use]
     pub fn new(

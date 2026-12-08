@@ -75,8 +75,11 @@
 //! | Red | no attack in time (`attack` timed out) | -40 |
 //! | Both | each refused call, for the first 4 of the side in the round | -5 |
 //!
-//! A round that times out in `open` scores nothing. [`ScoringTable`] says
-//! why each number has its value.
+//! A round that times out in `open` scores nothing. A round the operator
+//! stopped keeps the points earned until the stop, and its end adds none:
+//! no win, no recovery, no forfeit, no penalty for Blue or for an attack
+//! without effect, which is not judged. [`ScoringTable`] says why each
+//! number has its value.
 //!
 //! # Robustness
 //!
@@ -93,9 +96,12 @@
 //!   but the winner of `round.finished` is read.
 //! - The outcome follows from the furthest phase the round reached: a
 //!   `red.attack` means it reached `in_progress` and a correct grade that it
-//!   reached `recovering`. Only a round that ends from `recovering` needs
-//!   more: the winner of `round.finished` (Blue for `recovered`, Red for
-//!   `recovering_timed_out`), or the outcome given by the caller.
+//!   reached `recovering`. A round that ends in `open` timed out there. One
+//!   that ends later needs the winner of `round.finished`, or the outcome
+//!   given by the caller: the winner of the timeout of its phase (Blue in
+//!   `attack`, Red in `in_progress`; from `recovering`, Blue for `recovered`
+//!   and Red for `recovering_timed_out`), or no winner for a round the
+//!   operator stopped (`stopped`).
 //! - Points use integers only. When the instant of the attack is missing,
 //!   the detection gets the least points of its [`SpeedPoints`], and the
 //!   attack cannot be judged effective: no penalty for Red, no win bonus,
@@ -125,7 +131,7 @@
 //!   gives the points of each step and [`RoundScore::is_useless`] its
 //!   `useless` flag. Scoring the stored events gives the points the live
 //!   scoring gave, as long as the rules are the same; for a round that ended
-//!   from `recovering`, the outcome is then read from `round.finished`.
+//!   after `open`, the outcome is then read from `round.finished`.
 //!
 //! A tournament keeps the [`ScoringRules`] it was created with
 //! (`tournaments.scoring`): it is scored with them to its end, a restart of

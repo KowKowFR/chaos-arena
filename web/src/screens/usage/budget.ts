@@ -1,14 +1,22 @@
 /**
- * The budget card: the monthly API credits of the report (`budget`), which
- * always describe the current UTC month whatever the period shown.
+ * The budget card: the API credits of the report (`budget`), whatever the
+ * period shown. Two cases:
  *
- * Every amount is the referee's: `used_micro_usd` (the estimated cost of
- * the calls of players on API credits), `included_micro_usd` (`null` until
- * the referee is told the allowance) and `projected_micro_usd` (the used
- * amount extended at the same pace to the whole month, `null` at its very
- * start). The card only compares them, as shares of a ring and of a bar.
+ * - **Prepaid credits** (`budget.balance`), when the referee is told them:
+ *   an amount bought once, counted from a day, which does not reset. The
+ *   referee serves what is used and left of it, the spending per day and
+ *   the rounds left at the average cost of a finished round.
+ * - **The month** otherwise: `used_micro_usd` (the estimated cost of the
+ *   calls of players on API credits in the current UTC month),
+ *   `included_micro_usd` (the allowance of a plan with monthly credits,
+ *   `null` as the referee has no setting for one) and `projected_micro_usd`
+ *   (the used amount extended at the same pace to the whole month, `null`
+ *   at its very start).
+ *
+ * Every amount is the referee's, and an estimate. The card only compares
+ * them, as shares of a ring and of a bar.
  */
-import type { CreditBudget } from "../../types/index.ts";
+import type { CreditBalance, CreditBudget } from "../../types/index.ts";
 
 export type BudgetView = {
   used: number;
@@ -35,8 +43,8 @@ function percentOf(part: number, whole: number): number {
 }
 
 /**
- * What the card draws of `budget`. An allowance of zero is treated as no
- * allowance: there is no share of nothing to show.
+ * What the card draws of the month of `budget`. An allowance of zero is
+ * treated as no allowance: there is no share of nothing to show.
  */
 export function budgetView(budget: CreditBudget): BudgetView {
   const used = budget.used_micro_usd;
@@ -69,5 +77,45 @@ export function budgetView(budget: CreditBudget): BudgetView {
     projectedBar: projected === null ? 0 : percentOf(projected, included),
     usedUp: used >= included,
     overPace: used < included && projected !== null && projected > included,
+  };
+}
+
+export type BalanceView = {
+  /** The credits bought. */
+  amount: number;
+  used: number;
+  left: number;
+  /** The instant from which the calls count against the credits. */
+  since: string;
+  /** The share of the ring filled, from 0 to 1: the share used. */
+  ring: number;
+  /** The spending per day; `null` until the credits have started. */
+  perDay: number | null;
+  /** The finished rounds the average cost of a round is taken over. */
+  roundsFinished: number;
+  /** The average cost of a round; `null` before a round is finished. */
+  perRound: number | null;
+  /** The rounds left at that average; `null` without one. */
+  roundsLeft: number | null;
+  /** Nothing is left, by the estimate. */
+  usedUp: boolean;
+};
+
+/** What the card draws of the prepaid credits of the report. */
+export function balanceView(balance: CreditBalance): BalanceView {
+  const amount = balance.amount_micro_usd;
+  const used = balance.used_micro_usd;
+
+  return {
+    amount,
+    used,
+    left: balance.left_micro_usd,
+    since: balance.since,
+    ring: amount > 0 ? Math.min(1, used / amount) : 1,
+    perDay: balance.used_per_day_micro_usd,
+    roundsFinished: balance.rounds_finished,
+    perRound: balance.used_per_round_micro_usd,
+    roundsLeft: balance.rounds_left,
+    usedUp: balance.left_micro_usd === 0,
   };
 }

@@ -191,6 +191,34 @@ pub async fn tournament_score(
     })
 }
 
+/// Marks a finished round as stopped: the operator stopped its tournament
+/// while it was played (migration `0005`). Written in the transaction that
+/// finishes it.
+///
+/// Returns `false`, and changes nothing, when the round does not exist, is
+/// not finished, or has a winner.
+pub async fn mark_stopped(db: impl PgExecutor<'_>, id: RoundId) -> Result<bool, DbError> {
+    let updated = sqlx::query(
+        "UPDATE rounds SET stopped = true \
+         WHERE id = $1 AND phase = 'finished' AND winner IS NULL",
+    )
+    .bind(id.0)
+    .execute(db)
+    .await?;
+    Ok(updated.rows_affected() == 1)
+}
+
+/// Whether a round ended because its tournament was stopped, or `None` when
+/// it does not exist.
+pub async fn find_stopped(db: impl PgExecutor<'_>, id: RoundId) -> Result<Option<bool>, DbError> {
+    Ok(
+        sqlx::query_scalar("SELECT stopped FROM rounds WHERE id = $1")
+            .bind(id.0)
+            .fetch_optional(db)
+            .await?,
+    )
+}
+
 /// What the scoring decided about a finished round (migration `0003`).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct ScoringFacts {

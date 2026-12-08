@@ -8,6 +8,7 @@ export type { BlueBudget } from "./BlueBudget.ts";
 export type { BluePlayer } from "./BluePlayer.ts";
 export type { Connection } from "./Connection.ts";
 export type { ConnectionInfo } from "./ConnectionInfo.ts";
+export type { CreditBalance } from "./CreditBalance.ts";
 export type { CreditBudget } from "./CreditBudget.ts";
 export type { DefenceStats } from "./DefenceStats.ts";
 export type { Diagnosis } from "./Diagnosis.ts";

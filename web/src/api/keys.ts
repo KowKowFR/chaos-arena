@@ -15,7 +15,8 @@ import { usageScopeId, type UsageScope } from "./paths.ts";
  * ["api", "log", roundId]
  * ["api", "usage"]                        every usage report
  * ["api", "usage", period, id]            id: null for the latest, and for the month
- * ["api", "create-tournament"]            the mutation
+ * ["api", "create-tournament"]            the mutations
+ * ["api", "stop-tournament"]
  * ```
  *
  * To refresh after an event of the live stream, invalidate the narrowest
@@ -39,4 +40,5 @@ export const apiKeys = {
     ["api", "usage", scope.period, usageScopeId(scope)] as const,
 
   createTournament: () => ["api", "create-tournament"] as const,
+  stopTournament: () => ["api", "stop-tournament"] as const,
 };

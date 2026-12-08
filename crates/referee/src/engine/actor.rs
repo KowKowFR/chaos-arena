@@ -22,7 +22,7 @@ use common::agent_api::{
     paths, side_to_move, AttackResponse, AttackVerdict, Budget, IdempotencyKey, RedBriefing,
     ToolRequest, ToolResponse,
 };
-use common::read_api::{RedPlayer, Tournament, TournamentConfig};
+use common::read_api::{RedPlayer, Tournament, TournamentConfig, TournamentStatus};
 use common::{
     Attack, EventPayload, FaultKind, LlmUsage, PhaseChange, Round, RoundId, Score, ScoreUpdate,
     Side, SloSample, Timestamp, ToolCall, ToolCallId, ToolName, ToolResult, ToolVerdict,
@@ -48,7 +48,7 @@ use super::store::{
     AcceptedAttack, KeyedAnswer, RecordedCall, RecordedUsage, StoreError, StoredAnswer,
     StoredRound, Used,
 };
-use super::{CreateError, Deps, RequestError, Snapshot};
+use super::{CreateError, Deps, RequestError, Snapshot, StopError};
 use crate::cluster::{Cluster, Description, ObjectRef};
 use crate::db::DbError;
 use crate::faults::{self, Injection};
@@ -104,6 +104,11 @@ pub(super) enum Command {
         usage: LlmUsage,
         reply: oneshot::Sender<Result<(), RequestError>>,
     },
+    /// The operator stops a tournament.
+    Stop {
+        tournament: TournamentId,
+        reply: oneshot::Sender<Result<Tournament, StopError>>,
+    },
     Shutdown {
         reply: oneshot::Sender<()>,
     },
@@ -111,11 +116,15 @@ pub(super) enum Command {
 
 /// The running tournament.
 struct Run {
+    /// As recorded: `stopped` once the operator stopped it.
     tournament: Tournament,
     round_config: RoundConfig,
     /// How its rounds are scored: with the rules recorded with it.
     scoring: Arc<dyn Scoring>,
     stage: Stage,
+    /// The operator stopped it and its end is recorded: the cleanup of its
+    /// round, if one is being cleaned up, is the last thing it does.
+    stopped: bool,
 }
 
 /// Where the running tournament stands.
@@ -222,6 +231,15 @@ pub(super) struct Actor {
     /// What the tool calls gave once they ran.
     returned: mpsc::Receiver<Returned>,
     returned_tx: mpsc::Sender<Returned>,
+}
+
+/// Why the end of a round was not recorded. Nothing was.
+#[derive(Debug, thiserror::Error)]
+enum EndError {
+    #[error("the timeline of the round could not be read for its final score: {0}")]
+    Timeline(StoreError),
+    #[error("the end of the round could not be recorded: {0}")]
+    Record(StoreError),
 }
 
 /// What wakes the task up.
@@ -433,6 +451,7 @@ impl Actor {
             round_config: config,
             scoring,
             stage,
+            stopped: false,
         })
     }
 
@@ -824,15 +843,34 @@ impl Actor {
     }
 
     /// Records the end of the round with its final score, publishes it, then
-    /// starts its cleanup.
+    /// starts its cleanup. A failure is tried again a little later.
     async fn finish(&mut self, transition: Transition, now: Timestamp) {
+        let Some(round) = self.live().map(|live| live.round.id) else {
+            return;
+        };
+        if let Err(error) = self.end_round(transition, now, None).await {
+            tracing::error!(%error, round_id = %round, "the end of the round will be tried again");
+            self.retry_later(now);
+        }
+    }
+
+    /// Records the end of the round being played, with its final score, then
+    /// publishes it and starts its cleanup. With `stop_reason`, the operator
+    /// stopped the tournament: the round is recorded as stopped and the end
+    /// of the tournament with it, in the same change.
+    async fn end_round(
+        &mut self,
+        transition: Transition,
+        now: Timestamp,
+        stop_reason: Option<&str>,
+    ) -> Result<(), EndError> {
         let Some(Run {
             stage: Stage::Playing(live),
             scoring,
             ..
         }) = &self.run
         else {
-            return;
+            return Ok(());
         };
         let outcome = transition.outcome.unwrap_or(Outcome::Recovered);
         let scoring = Arc::clone(scoring);
@@ -843,27 +881,21 @@ impl Actor {
 
         // The score is final before anything is recorded or published: the
         // timeline is everything published so far, the end comes after.
-        let timeline = match self.deps.store.round_events(round.id).await {
-            Ok(timeline) => timeline,
-            Err(error) => {
-                tracing::error!(%error, round_id = %round.id, "the timeline of the round could not be read for its final score; trying again");
-                self.retry_later(now);
-                return;
-            }
-        };
+        let timeline = self
+            .deps
+            .store
+            .round_events(round.id)
+            .await
+            .map_err(EndError::Timeline)?;
         let final_score = scoring.final_score(&round, outcome, &timeline);
         round.score = final_score.score;
 
-        if let Err(error) = self
-            .deps
-            .store
-            .finish_round(&round, &final_score.facts)
-            .await
-        {
-            tracing::error!(%error, round_id = %round.id, "the end of the round could not be recorded; trying again");
-            self.retry_later(now);
-            return;
+        let store = &self.deps.store;
+        match stop_reason {
+            None => store.finish_round(&round, &final_score.facts).await,
+            Some(reason) => store.stop_round(&round, &final_score.facts, reason).await,
         }
+        .map_err(EndError::Record)?;
         tracing::info!(
             round_id = %round.id,
             number = round.number,
@@ -873,8 +905,12 @@ impl Actor {
         );
 
         let Some(run) = &mut self.run else {
-            return;
+            return Ok(());
         };
+        if let Some(reason) = stop_reason {
+            run.tournament = stopped_at(&run.tournament, transition.at, reason);
+            run.stopped = true;
+        }
         let injection = match std::mem::replace(
             &mut run.stage,
             Stage::Cleaning(Cleaning {
@@ -903,6 +939,7 @@ impl Actor {
         self.shown.round = Some(round);
         self.shown.phase_deadline = None;
         self.send_shown();
+        Ok(())
     }
 
     // --- The score ------------------------------------------------------------
@@ -977,6 +1014,7 @@ impl Actor {
         let Some(Run {
             tournament,
             stage: Stage::Cleaning(cleaning),
+            stopped,
             ..
         }) = &self.run
         else {
@@ -985,6 +1023,7 @@ impl Actor {
         let round = cleaning.round.clone();
         let started_at = cleaning.started_at;
         let last = round.number >= tournament.config.rounds;
+        let stopped = *stopped;
         let cluster = Arc::clone(&self.deps.cluster);
 
         let removed =
@@ -1004,6 +1043,11 @@ impl Actor {
                     tracing::warn!(%error, round_id = %round.id, "cleanup goes on without the sync");
                 }
                 tracing::info!(round_id = %round.id, "round cleaned up");
+                if stopped {
+                    // Its end is recorded: the stopped tournament is over.
+                    self.close();
+                    return;
+                }
                 let settings = self.deps.settings;
                 if let Some(run) = &mut self.run {
                     run.stage = if last {
@@ -1025,7 +1069,12 @@ impl Actor {
             Err(error) => {
                 tracing::error!(%error, round_id = %round.id, "the fault of the round could not be removed");
                 let timeout = self.deps.settings.green_timeout;
-                if now >= after(started_at, timeout) {
+                if now >= after(started_at, timeout) && stopped {
+                    // Its end is recorded already: the sweep takes over.
+                    self.sweep.needed = true;
+                    tracing::error!(round_id = %round.id, "the fault of the last round of the stopped tournament is left to the sweep");
+                    self.close();
+                } else if now >= after(started_at, timeout) {
                     self.sweep.needed = true;
                     let reason = format!(
                         "the fault of round {} could not be removed within {} s of its end: {error}",
@@ -1077,9 +1126,108 @@ impl Actor {
             Some(reason) => tracing::warn!(tournament_id = %id, %reason, "tournament stopped"),
             None => tracing::info!(tournament_id = %id, "tournament finished"),
         }
+        self.close();
+    }
+
+    /// The running tournament is over and its end recorded: the engine plays
+    /// nothing until the next one is created.
+    fn close(&mut self) {
         self.run = None;
         self.stop_sampler();
         self.send_shown();
+    }
+
+    // --- The operator's stop ------------------------------------------------------
+
+    /// Stops the tournament `id`: see "Stopping a tournament" in the
+    /// documentation of the engine. Nothing changes when it fails.
+    async fn stop(&mut self, id: TournamentId, now: Timestamp) -> Result<Tournament, StopError> {
+        let Some(run) = self.run.as_ref().filter(|run| run.tournament.id == id) else {
+            return self.stop_recorded(id, now).await;
+        };
+        if run.stopped {
+            return Ok(run.tournament.clone());
+        }
+        let last = run.tournament.config.rounds;
+        match &run.stage {
+            Stage::Playing(live) => {
+                // The phase has not passed its deadline: `catch_up` timed the
+                // round out before the command when it had, unless a failed
+                // step made everything wait; the stop is then refused.
+                let step = live
+                    .state
+                    .apply(Input::Stop, now, &run.round_config)
+                    .map_err(|error| StopError::Internal(error.into()))?;
+                let Some(transition) = step.transition else {
+                    return Err(StopError::Internal(
+                        "the state machine did not end the round".into(),
+                    ));
+                };
+                let round = live.round.id;
+                self.end_round(transition, now, Some(Tournament::OPERATOR_STOP_REASON))
+                    .await
+                    .map_err(|error| StopError::Internal(error.into()))?;
+                tracing::warn!(tournament_id = %id, round_id = %round, "tournament stopped by the operator in the middle of a round; the round is being cleaned up");
+            }
+            Stage::Cleaning(cleaning) if cleaning.round.number >= last => {
+                return Err(StopError::Ending(id));
+            }
+            Stage::Ending { .. } => return Err(StopError::Ending(id)),
+            Stage::Waiting(_) | Stage::Cleaning(_) => {
+                self.deps
+                    .store
+                    .end_tournament(id, now, Some(Tournament::OPERATOR_STOP_REASON))
+                    .await
+                    .map_err(|error| StopError::Internal(error.into()))?;
+                tracing::warn!(tournament_id = %id, "tournament stopped by the operator between two rounds");
+                let Some(run) = &mut self.run else {
+                    return Err(StopError::Internal("the tournament is gone".into()));
+                };
+                run.tournament = stopped_at(&run.tournament, now, Tournament::OPERATOR_STOP_REASON);
+                run.stopped = true;
+                let tournament = run.tournament.clone();
+                // Nothing to clean up while waiting for the next round; a
+                // fault being removed is removed first.
+                if matches!(run.stage, Stage::Waiting(_)) {
+                    self.close();
+                }
+                return Ok(tournament);
+            }
+        }
+        self.run
+            .as_ref()
+            .map(|run| run.tournament.clone())
+            .ok_or_else(|| StopError::Internal("the tournament is gone".into()))
+    }
+
+    /// Stops a tournament the engine does not play: as its record says.
+    async fn stop_recorded(
+        &mut self,
+        id: TournamentId,
+        now: Timestamp,
+    ) -> Result<Tournament, StopError> {
+        let store = Arc::clone(&self.deps.store);
+        let recorded = store
+            .tournament(id)
+            .await
+            .map_err(|error| StopError::Internal(error.into()))?
+            .ok_or(StopError::NotFound(id))?;
+        match recorded.status {
+            // Stopped already, by the operator or by the referee: harmless.
+            TournamentStatus::Stopped => Ok(recorded),
+            TournamentStatus::Finished => Err(StopError::Finished(id)),
+            // Recorded as running, but nobody plays it: it ends here, and
+            // the sweep removes what it may have left in the cluster.
+            TournamentStatus::Running => {
+                store
+                    .end_tournament(id, now, Some(Tournament::OPERATOR_STOP_REASON))
+                    .await
+                    .map_err(|error| StopError::Internal(error.into()))?;
+                tracing::warn!(tournament_id = %id, "a tournament recorded as running but not played was stopped by the operator");
+                self.sweep.needed = true;
+                Ok(stopped_at(&recorded, now, Tournament::OPERATOR_STOP_REASON))
+            }
+        }
     }
 
     // --- The sweep -----------------------------------------------------------
@@ -1206,6 +1354,9 @@ impl Actor {
             } => {
                 let _ = reply.send(self.usage(side, key, usage, now).await);
             }
+            Command::Stop { tournament, reply } => {
+                let _ = reply.send(self.stop(tournament, now).await);
+            }
             Command::Shutdown { reply } => {
                 let _ = reply.send(());
             }
@@ -1218,7 +1369,11 @@ impl Actor {
         now: Timestamp,
     ) -> Result<Tournament, CreateError> {
         if let Some(run) = &self.run {
-            return Err(CreateError::TournamentRunning(run.tournament.id));
+            return Err(if run.stopped {
+                CreateError::Stopping(run.tournament.id)
+            } else {
+                CreateError::TournamentRunning(run.tournament.id)
+            });
         }
         let problems = config.problems();
         if !problems.is_empty() {
@@ -1272,6 +1427,7 @@ impl Actor {
                 problem: WaitProblem::NothingYet,
             }),
             tournament: tournament.clone(),
+            stopped: false,
         });
         self.start_sampler();
         Ok(tournament)
@@ -1894,6 +2050,18 @@ fn keyed(
             body: Some(serde_json::to_value(response).map_err(internal)?),
         },
     })
+}
+
+/// `tournament`, stopped at `at` for `reason`: what its record says once
+/// its end is recorded.
+fn stopped_at(tournament: &Tournament, at: Timestamp, reason: &str) -> Tournament {
+    Tournament::new(
+        tournament.id,
+        tournament.config.clone(),
+        tournament.created_at,
+        Some(at),
+        Some(reason.to_owned()),
+    )
 }
 
 /// A seed for a random Red that was given none.

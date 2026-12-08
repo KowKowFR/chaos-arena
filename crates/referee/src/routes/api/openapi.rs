@@ -47,13 +47,17 @@ use crate::state::AppState;
     paths(
         super::models::catalogue,
         super::tournaments::create,
+        super::tournaments::stop,
         super::results::tournament_results,
         super::log::round_log,
         super::usage::report,
     ),
     tags(
         (name = "models", description = "The models a tournament can be played with."),
-        (name = "tournaments", description = "Creating a tournament and reading its results."),
+        (
+            name = "tournaments",
+            description = "Creating a tournament, stopping it and reading its results.",
+        ),
         (name = "rounds", description = "One round, step by step."),
         (name = "usage", description = "The tokens and the credits the agents spent."),
     )
@@ -258,6 +262,11 @@ mod tests {
                 &["201", "400", "409", "422", "500"],
             ),
             (
+                "/api/tournaments/{id}/stop",
+                "post",
+                &["200", "400", "404", "409", "500"],
+            ),
+            (
                 "/api/tournaments/{id}/results",
                 "get",
                 &["200", "400", "404", "500"],
@@ -332,6 +341,10 @@ mod tests {
                 serde_json::to_value(usage_tests::tournament_inputs().report()),
             ),
             ("UsageReport", serde_json::to_value(month.report())),
+            (
+                "UsageReport",
+                serde_json::to_value(usage_tests::credited_inputs().report()),
+            ),
             ("TournamentResults", serde_json::to_value(&results)),
             ("RoundLog", serde_json::to_value(&finished_log)),
             ("RoundLog", serde_json::to_value(&running_log)),

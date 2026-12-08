@@ -31,6 +31,9 @@ describe("apiPaths, against common::read_api::paths", () => {
     expect(apiPaths.log(ROUND)).toBe(
       "/api/rounds/0193a0c2-7d1e-7b3a-9c4f-5e6a7b8c9d01/log",
     );
+    expect(apiPaths.stop(TOURNAMENT)).toBe(
+      "/api/tournaments/0193a0c2-7d1e-7b3a-9c4f-5e6a7b8c9d00/stop",
+    );
   });
 
   it("keeps an id taken from a URL inside its path segment", () => {
@@ -38,6 +41,7 @@ describe("apiPaths, against common::read_api::paths", () => {
       "/api/tournaments/a%2Fb%3Fc/results",
     );
     expect(apiPaths.log("../models")).toBe("/api/rounds/..%2Fmodels/log");
+    expect(apiPaths.stop("t/1")).toBe("/api/tournaments/t%2F1/stop");
   });
 
   it("names the query parameters of /api/usage as the Rust constants do", () => {

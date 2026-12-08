@@ -20,6 +20,7 @@ use serde::{Deserialize, Serialize};
 /// | `round_not_found` | 404 | The round id of the path or of the query is unknown |
 /// | `method_not_allowed` | 405 | The route does not accept the method |
 /// | `tournament_running` | 409 | A tournament cannot be created while another one is running |
+/// | `tournament_not_running` | 409 | The tournament to stop has played its last round: it is finished, or ending |
 /// | `series_full` | 409 | The series of the configuration already holds its maximum of tournaments |
 /// | `invalid_config` | 422 | The body is a configuration, but it breaks a rule; the message names the rule |
 /// | `internal` | 500 | The referee failed; the cause is logged, never sent |
@@ -47,6 +48,8 @@ pub enum ErrorCode {
     MethodNotAllowed,
     /// Another tournament is running.
     TournamentRunning,
+    /// The tournament has played its last round: there is nothing to stop.
+    TournamentNotRunning,
     /// The series cannot take another tournament.
     SeriesFull,
     /// The configuration breaks a rule.
@@ -60,13 +63,14 @@ pub enum ErrorCode {
 
 impl ErrorCode {
     /// Every code of the contract, in the order of the table above.
-    pub const KNOWN: [Self; 9] = [
+    pub const KNOWN: [Self; 10] = [
         Self::InvalidRequest,
         Self::NotFound,
         Self::TournamentNotFound,
         Self::RoundNotFound,
         Self::MethodNotAllowed,
         Self::TournamentRunning,
+        Self::TournamentNotRunning,
         Self::SeriesFull,
         Self::InvalidConfig,
         Self::Internal,
@@ -82,6 +86,7 @@ impl ErrorCode {
             Self::RoundNotFound => "round_not_found",
             Self::MethodNotAllowed => "method_not_allowed",
             Self::TournamentRunning => "tournament_running",
+            Self::TournamentNotRunning => "tournament_not_running",
             Self::SeriesFull => "series_full",
             Self::InvalidConfig => "invalid_config",
             Self::Internal => "internal",
@@ -97,7 +102,7 @@ impl ErrorCode {
             Self::InvalidRequest => Some(400),
             Self::NotFound | Self::TournamentNotFound | Self::RoundNotFound => Some(404),
             Self::MethodNotAllowed => Some(405),
-            Self::TournamentRunning | Self::SeriesFull => Some(409),
+            Self::TournamentRunning | Self::TournamentNotRunning | Self::SeriesFull => Some(409),
             Self::InvalidConfig => Some(422),
             Self::Internal => Some(500),
             Self::Other(_) => None,
@@ -145,8 +150,9 @@ impl utoipa::PartialSchema for ErrorCode {
             "Why the referee did not serve a request: a stable identifier, meant for \
              programs. Each code of the contract has one HTTP status: `invalid_request` 400, \
              `not_found` 404, `tournament_not_found` 404, `round_not_found` 404, \
-             `method_not_allowed` 405, `tournament_running` 409, `series_full` 409, \
-             `invalid_config` 422, `internal` 500. The vocabulary is open: a client must \
+             `method_not_allowed` 405, `tournament_running` 409, \
+             `tournament_not_running` 409, `series_full` 409, `invalid_config` 422, \
+             `internal` 500. The vocabulary is open: a client must \
              accept a code it does not know and falls back on the HTTP status.",
             Self::KNOWN.iter().map(Self::as_str),
         )
@@ -206,13 +212,14 @@ mod tests {
     use crate::read_api::ConfigError;
     use crate::testing::assert_json;
 
-    const KNOWN: [(&str, u16); 9] = [
+    const KNOWN: [(&str, u16); 10] = [
         ("invalid_request", 400),
         ("not_found", 404),
         ("tournament_not_found", 404),
         ("round_not_found", 404),
         ("method_not_allowed", 405),
         ("tournament_running", 409),
+        ("tournament_not_running", 409),
         ("series_full", 409),
         ("invalid_config", 422),
         ("internal", 500),

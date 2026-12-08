@@ -31,11 +31,12 @@ pub fn median(values: impl IntoIterator<Item = u64>) -> Option<u64> {
 ///
 /// # Which rounds count
 ///
-/// Only rounds that are **finished** and in which **an attack was applied**
-/// (see [`RoundOutcome::had_attack`](super::RoundOutcome::had_attack)).
-/// A round that is still being played counts for nothing, so the statistics
-/// never give away the fault of the current round. `rounds` is that number,
-/// and the denominator of every rate below.
+/// Only rounds that are **finished**, in which **an attack was applied**,
+/// and that were **played to their end** (see
+/// [`RoundOutcome::counts`](super::RoundOutcome::counts)). A round that is
+/// still being played counts for nothing, so the statistics never give away
+/// the fault of the current round; neither does a round that was stopped.
+/// `rounds` is that number, and the denominator of every rate below.
 ///
 /// # Rates
 ///
@@ -96,8 +97,8 @@ pub struct DefenceStats {
 }
 
 impl DefenceStats {
-    /// The statistics of `rounds`. Rounds that are not finished, or that
-    /// ended before an attack was applied, are skipped.
+    /// The statistics of `rounds`. Rounds that are not finished, that ended
+    /// before an attack was applied, or that were stopped, are skipped.
     #[must_use]
     pub fn from_rounds<'a>(rounds: impl IntoIterator<Item = &'a RoundSummary>) -> Self {
         let mut stats = Self::default();
@@ -165,9 +166,10 @@ impl DefenceStats {
     }
 }
 
-/// Whether a round counts in the statistics: finished, with an attack.
+/// Whether a round counts in the statistics: finished, with an attack,
+/// played to its end.
 fn counts(round: &RoundSummary) -> bool {
-    round.is_finished() && round.outcome.is_some_and(|outcome| outcome.had_attack())
+    round.is_finished() && round.outcome.is_some_and(|outcome| outcome.counts())
 }
 
 fn rate(count: u32, total: u32) -> Option<f64> {
@@ -427,7 +429,7 @@ mod tests {
     use super::{median, AttackStats, DefenceStats, FaultStats, MatchupResults, RoundsWon};
     use crate::read_api::{samples, RoundOutcome, RoundSummary, TournamentStatus};
     use crate::testing::{assert_json, tournament_id, TOURNAMENT_ID};
-    use crate::{FaultKind, Phase, Score, Service, Side};
+    use crate::{FaultKind, Phase, Round, Score, Service, Side};
 
     fn stats(resolved: u32, rounds: u32) -> DefenceStats {
         DefenceStats {
@@ -564,6 +566,40 @@ mod tests {
         assert_eq!(
             AttackStats::from_rounds([&forfeited]),
             AttackStats::default()
+        );
+    }
+
+    #[test]
+    fn a_stopped_round_counts_for_nothing_but_a_round_without_a_winner() {
+        // Stopped while Blue was investigating: the attack is known once the
+        // round is over, and the round is finished without a winner.
+        let stopped = RoundSummary {
+            round: Round {
+                phase: Phase::Finished,
+                winner: None,
+                finished_at: Some(samples::running_round().round.opened_at),
+                ..samples::running_round().round
+            },
+            outcome: Some(RoundOutcome::Stopped),
+            attack: samples::lost_round().attack,
+            attack_effective: None,
+            ..samples::running_round()
+        };
+
+        assert_eq!(
+            DefenceStats::from_rounds([&stopped]),
+            DefenceStats::default()
+        );
+        assert_eq!(AttackStats::from_rounds([&stopped]), AttackStats::default());
+        let matchup = MatchupResults::new(samples::stopped_tournament(), [stopped]);
+        assert_eq!(matchup.rounds_finished, 1);
+        assert_eq!(
+            matchup.rounds_won,
+            RoundsWon {
+                red: 0,
+                blue: 0,
+                none: 1
+            }
         );
     }
 

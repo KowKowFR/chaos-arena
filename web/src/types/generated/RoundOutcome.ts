@@ -3,7 +3,7 @@
 /**
  * How a round ended.
  *
- * In JSON each outcome is its snake_case name. The five values are the five
+ * In JSON each outcome is its snake_case name. The six values are the six
  * ways the referee's round state machine reaches `finished`:
  *
  * | JSON | The round ended because | Winner |
@@ -13,8 +13,9 @@
  * | `"attack_timed_out"` | Red applied no attack in time | Blue |
  * | `"in_progress_timed_out"` | Blue gave no correct diagnosis in time | Red |
  * | `"recovering_timed_out"` | the diagnosis was correct but the SLOs stayed red | Red |
+ * | `"stopped"` | the operator stopped the tournament while the round was played | none |
  *
  * The winner column is the referee's rule and travels in
  * [`Round::winner`]; it is repeated here for readers only.
  */
-export type RoundOutcome = "recovered" | "open_timed_out" | "attack_timed_out" | "in_progress_timed_out" | "recovering_timed_out";
+export type RoundOutcome = "recovered" | "open_timed_out" | "attack_timed_out" | "in_progress_timed_out" | "recovering_timed_out" | "stopped";

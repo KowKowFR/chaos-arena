@@ -2895,3 +2895,93 @@ async fn the_facts_of_the_scoring_reject_impossible_values() {
     pool.close().await;
     test_db.drop().await;
 }
+
+// --- The operator's stop (migration 0005) ------------------------------------------
+
+#[tokio::test]
+async fn a_stopped_round_ends_its_tournament_in_the_same_change() {
+    let Some((test_db, pool)) = TestDb::migrated().await else {
+        return;
+    };
+    seed_rounds(&pool, 2).await;
+    let store = PgGameStore::new(pool.clone());
+    let reason = Tournament::OPERATOR_STOP_REASON;
+    let end = at("2026-12-07T14:50:00.5Z");
+    let stopped = Round {
+        phase: Phase::Finished,
+        winner: None,
+        finished_at: Some(end),
+        score: Score { red: 4, blue: -10 },
+        ..round(1, Phase::InProgress)
+    };
+    let facts = referee::engine::RoundFacts::default();
+
+    // A round with a winner is not a stopped round: nothing changes.
+    let with_winner = Round {
+        winner: Some(Side::Red),
+        ..stopped.clone()
+    };
+    let refused = store.stop_round(&with_winner, &facts, reason).await;
+    assert!(
+        matches!(refused, Err(StoreError::Conflict(_))),
+        "{refused:?}"
+    );
+    assert_eq!(
+        rounds::find(&pool, round_id(1))
+            .await
+            .unwrap()
+            .unwrap()
+            .phase,
+        Phase::InProgress
+    );
+    assert_eq!(tournaments::running(&pool).await.unwrap(), [TOURNAMENT]);
+
+    store.stop_round(&stopped, &facts, reason).await.unwrap();
+
+    assert_eq!(
+        rounds::find(&pool, round_id(1)).await.unwrap(),
+        Some(stopped.clone())
+    );
+    assert_eq!(
+        rounds::find_stopped(&pool, round_id(1)).await.unwrap(),
+        Some(true)
+    );
+    assert_eq!(
+        rounds::find_stopped(&pool, round_id(2)).await.unwrap(),
+        Some(false)
+    );
+    assert_eq!(
+        rounds::find_stopped(&pool, round_id(9)).await.unwrap(),
+        None
+    );
+    assert!(tournaments::running(&pool).await.unwrap().is_empty());
+    let (ended_at, stop_reason): (Option<Timestamp>, Option<String>) =
+        sqlx::query_as("SELECT ended_at, stop_reason FROM tournaments")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(ended_at, Some(end));
+    assert_eq!(stop_reason.as_deref(), Some(reason));
+
+    // Once over, neither can be stopped again.
+    let again = store.stop_round(&stopped, &facts, reason).await;
+    assert!(matches!(again, Err(StoreError::Conflict(_))), "{again:?}");
+    // A round being played is never marked stopped, and a stopped round
+    // never gets a winner.
+    assert!(!rounds::mark_stopped(&pool, round_id(2)).await.unwrap());
+    let playing = sqlx::query("UPDATE rounds SET stopped = true WHERE id = $1")
+        .bind(round_id(2).0)
+        .execute(&pool)
+        .await;
+    assert_eq!(
+        violated(playing.map_err(DbError::from)),
+        "rounds_stopped_check"
+    );
+    assert_eq!(
+        violated_by(&pool, "UPDATE rounds SET winner = 'blue' WHERE id = $1").await,
+        "rounds_stopped_check"
+    );
+
+    pool.close().await;
+    test_db.drop().await;
+}

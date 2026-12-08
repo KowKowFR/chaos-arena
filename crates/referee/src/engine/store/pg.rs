@@ -135,19 +135,28 @@ impl GameStore for PgGameStore {
     }
 
     async fn finish_round(&self, round: &Round, facts: &RoundFacts) -> Result<(), StoreError> {
-        let finished_at = round
-            .finished_at
-            .ok_or_else(|| conflict("a finished round needs its end"))?;
         let mut tx = self.pool.begin().await.map_err(DbError::from)?;
-        if !rounds::finish(&mut *tx, round.id, finished_at, round.winner, round.score).await? {
-            return Err(conflict("the round does not exist or is already finished"));
+        finish_in(&mut tx, round, facts).await?;
+        tx.commit().await.map_err(DbError::from)?;
+        Ok(())
+    }
+
+    async fn stop_round(
+        &self,
+        round: &Round,
+        facts: &RoundFacts,
+        reason: &str,
+    ) -> Result<(), StoreError> {
+        let mut tx = self.pool.begin().await.map_err(DbError::from)?;
+        let finished_at = finish_in(&mut tx, round, facts).await?;
+        if !rounds::mark_stopped(&mut *tx, round.id).await? {
+            return Err(conflict("a stopped round has no winner"));
         }
-        let scoring = ScoringFacts {
-            detected_at: facts.detected_at,
-            attack_effective: facts.attack_effective,
-        };
-        rounds::record_facts(&mut *tx, round.id, scoring).await?;
-        tool_calls::mark_useless(&mut *tx, round.id, &facts.useless_calls).await?;
+        if !tournaments::end(&mut *tx, round.tournament_id, finished_at, Some(reason)).await? {
+            return Err(conflict(
+                "the tournament does not exist or has already ended",
+            ));
+        }
         tx.commit().await.map_err(DbError::from)?;
         Ok(())
     }
@@ -287,6 +296,27 @@ impl GameStore for PgGameStore {
     async fn round_events(&self, round: RoundId) -> Result<Vec<Event>, StoreError> {
         Ok(events::list_for_round(&self.pool, round).await?)
     }
+}
+
+/// Finishes `round` with the facts of its scoring, in `tx`; returns its end.
+async fn finish_in(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    round: &Round,
+    facts: &RoundFacts,
+) -> Result<Timestamp, StoreError> {
+    let finished_at = round
+        .finished_at
+        .ok_or_else(|| conflict("a finished round needs its end"))?;
+    if !rounds::finish(&mut **tx, round.id, finished_at, round.winner, round.score).await? {
+        return Err(conflict("the round does not exist or is already finished"));
+    }
+    let scoring = ScoringFacts {
+        detected_at: facts.detected_at,
+        attack_effective: facts.attack_effective,
+    };
+    rounds::record_facts(&mut **tx, round.id, scoring).await?;
+    tool_calls::mark_useless(&mut **tx, round.id, &facts.useless_calls).await?;
+    Ok(finished_at)
 }
 
 async fn insert_answer(

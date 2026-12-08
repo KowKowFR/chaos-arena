@@ -15,6 +15,7 @@ describe("fakeApi, routing", () => {
       method: "POST",
       body: '{"rounds":5}',
     });
+    await api.fetch("/api/tournaments/t%2F1/stop", { method: "POST" });
     await api.fetch("/api/tournaments/t%2F1/results", { method: "GET" });
     await api.fetch("/api/rounds/r1/log", { method: "GET" });
     await api.fetch("/api/usage?period=round&round_id=r1", { method: "GET" });
@@ -33,6 +34,12 @@ describe("fakeApi, routing", () => {
         method: "POST",
         id: null,
         body: { rounds: 5 },
+      },
+      {
+        endpoint: "stopTournament",
+        method: "POST",
+        id: "t/1",
+        body: undefined,
       },
       { endpoint: "results", method: "GET", id: "t/1", body: undefined },
       { endpoint: "log", method: "GET", id: "r1", body: undefined },

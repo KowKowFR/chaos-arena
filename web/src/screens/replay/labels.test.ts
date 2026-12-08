@@ -57,7 +57,7 @@ describe("labels", () => {
     ]);
   });
 
-  it("names the five outcomes", () => {
+  it("names the six outcomes", () => {
     expect(
       [
         "recovered",
@@ -65,6 +65,7 @@ describe("labels", () => {
         "attack_timed_out",
         "in_progress_timed_out",
         "recovering_timed_out",
+        "stopped",
       ].map(outcomeLabel),
     ).toEqual([
       "Back to green",
@@ -72,6 +73,7 @@ describe("labels", () => {
       "No attack in time",
       "No correct diagnosis in time",
       "SLOs stayed red",
+      "Stopped",
     ]);
   });
 
