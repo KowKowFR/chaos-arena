@@ -135,6 +135,20 @@ export function usage(
   roundId: RoundId = ROUND_7,
   envelope?: Envelope,
 ) {
+  return pricedUsage(seq, side, 5000, roundId, envelope);
+}
+
+/**
+ * A model call as {@link usage}, that its agent priced `costMicroUsd`
+ * millionths of a US dollar.
+ */
+export function pricedUsage(
+  seq: number,
+  side: Side,
+  costMicroUsd: number,
+  roundId: RoundId = ROUND_7,
+  envelope?: Envelope,
+) {
   return event(
     seq,
     {
@@ -148,7 +162,7 @@ export function usage(
         cache_creation_input_tokens: 10,
         cache_read_input_tokens: 500,
         duration_ms: 2000,
-        cost_micro_usd: 5000,
+        cost_micro_usd: costMicroUsd,
       },
     },
     envelope ?? { roundId },

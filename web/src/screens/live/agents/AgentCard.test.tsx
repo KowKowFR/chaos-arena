@@ -13,6 +13,7 @@ import {
   event,
   finished,
   opened,
+  pricedUsage,
   slo,
   text,
   toolCall,
@@ -125,6 +126,25 @@ const announced = (side: Side) =>
 const stat = (side: Side, label: string) =>
   card(side).getByText(label, { selector: "dt" }).nextElementSibling;
 
+/** The label of the cost of the round, found by what it says to everyone. */
+const costTerm = (side: Side) =>
+  card(side).getByText("Cost this round").closest("dt") as HTMLElement;
+/** The cost of the round, as on screen. */
+const costOf = (side: Side) => costTerm(side).nextElementSibling;
+
+/** The text of `element` a screen reader reads: without what it hides. */
+function spoken(element: Element | null): string {
+  const copy = element?.cloneNode(true) as Element | undefined;
+  copy?.querySelectorAll('[aria-hidden="true"]').forEach((node) => {
+    node.remove();
+  });
+  return copy?.textContent ?? "";
+}
+
+/** The cost of the round as a screen reader reads it: the term, the value. */
+const heard = (side: Side) =>
+  `${spoken(costTerm(side))}, ${spoken(costOf(side))}`;
+
 beforeEach(() => {
   installFakeEventSource();
   liveStore.setState(initialLiveState(), true);
@@ -145,7 +165,9 @@ describe("AgentCard, before a round", () => {
         within(terminal(side)).getByText("No round in progress."),
       ).toBeInTheDocument();
       expect(card(side).getByText("not known yet")).toBeInTheDocument();
-      expect(card(side).getAllByText("nothing yet")).toHaveLength(4);
+      // Four numbers and the cost of the round.
+      expect(card(side).getAllByText("nothing yet")).toHaveLength(5);
+      expect(costOf(side)).toHaveTextContent("–nothing yet");
       expect(terminal(side).querySelector(".ca-caret")).toBeNull();
     }
     expect(card("red").queryByText("attack", { selector: "dt" })).toBeNull();
@@ -876,6 +898,140 @@ describe("AgentCard, the numbers", () => {
     expect(stat("blue", "Input tokens")).toHaveTextContent(/^0$/);
     expect(stat("blue", "Tool calls")).toHaveTextContent(/^0$/);
     expect(stat("red", "Thinking")).toHaveTextContent("0.0 s");
+    expect(costOf("red")).toHaveTextContent(/^\$0\.00$/);
+    expect(costOf("blue")).toHaveTextContent(/^\$0\.00$/);
+  });
+});
+
+describe("AgentCard, the cost of the round", () => {
+  it("shows what each side's model calls cost, marked as an estimate", async () => {
+    await openLive();
+    connect();
+
+    receive(
+      opened(1),
+      pricedUsage(2, "red", 120_000),
+      pricedUsage(3, "blue", 250_000),
+      pricedUsage(4, "blue", 170_000),
+    );
+
+    expect(costOf("red")).toHaveTextContent(/^\$0\.12$/);
+    expect(costOf("blue")).toHaveTextContent(/^\$0\.42$/);
+    expect(costOf("blue")).toHaveClass("tabular-nums");
+    for (const side of ["red", "blue"] as const) {
+      const badge = within(costTerm(side)).getByText("Estimate");
+      expect(badge.className).toMatch(/amber/);
+    }
+  });
+
+  it("is read as one phrase: the side, an estimated cost, the amount", async () => {
+    await openLive();
+    connect();
+
+    receive(opened(1), pricedUsage(2, "red", 420_000));
+
+    expect(heard("red")).toBe("Red, estimated cost this round, $0.42");
+    expect(heard("blue")).toBe("Blue, estimated cost this round, $0.00");
+  });
+
+  it("moves with every call of its side, as the stream delivers them", async () => {
+    await openLive();
+    connect();
+    receive(opened(1));
+
+    receive(pricedUsage(2, "blue", 250_000));
+    expect(costOf("blue")).toHaveTextContent(/^\$0\.25$/);
+
+    receive(pricedUsage(3, "blue", 170_000), text(4, "blue", "Still slow."));
+    expect(costOf("blue")).toHaveTextContent(/^\$0\.42$/);
+    expect(costOf("red")).toHaveTextContent(/^\$0\.00$/);
+  });
+
+  it("starts again from $0.00 in the next round, and counts late reports in their own", async () => {
+    await openLive();
+    connect();
+    receive(
+      opened(1),
+      pricedUsage(2, "red", 120_000),
+      pricedUsage(3, "blue", 420_000),
+      finished(4),
+    );
+    // The round is over: its cost stays until the next one opens.
+    expect(costOf("blue")).toHaveTextContent(/^\$0\.42$/);
+
+    receive(opened(5, ROUND_8, 8));
+    expect(costOf("red")).toHaveTextContent(/^\$0\.00$/);
+    expect(costOf("blue")).toHaveTextContent(/^\$0\.00$/);
+
+    // A call made for round 7, reported once round 8 is under way.
+    receive(pricedUsage(6, "blue", 30_000, ROUND_7, { roundId: ROUND_8 }));
+    expect(costOf("blue")).toHaveTextContent(/^\$0\.00$/);
+
+    receive(pricedUsage(7, "blue", 9000, ROUND_8));
+    expect(costOf("blue")).toHaveTextContent(/^\$0\.01$/);
+  });
+
+  it("rounds to the cent as every amount, and never shows a cost as $0.00", async () => {
+    await openLive();
+    connect();
+
+    receive(
+      opened(1),
+      pricedUsage(2, "red", 4999),
+      pricedUsage(3, "blue", 5000),
+    );
+    expect(costOf("red")).toHaveTextContent(/^<\$0\.01$/);
+    expect(costOf("blue")).toHaveTextContent(/^\$0\.01$/);
+
+    receive(pricedUsage(4, "blue", 1_234_560));
+    expect(costOf("blue")).toHaveTextContent(/^\$1\.24$/);
+  });
+
+  it("shows Red's cost while its reasoning is masked: it is no secret", async () => {
+    await openLive();
+    connect();
+
+    receive(
+      opened(1),
+      phase(2, "attack"),
+      pricedUsage(3, "red", 120_000),
+      text(4, "red", "Choice: network_latency on notifier, 600 ms.\n"),
+    );
+
+    expect(costOf("red")).toHaveTextContent(/^\$0\.12$/);
+    expect(cardOf("red")).not.toHaveTextContent("network_latency");
+  });
+
+  it("plays in the sample round, and starts over with the next one", () => {
+    vi.useFakeTimers({ now: Date.UTC(2026, 11, 7, 14, 45, 0) });
+    render(
+      <MemoryRouter initialEntries={["/live?demo=1"]}>
+        <AgentCard side="red" />
+        <AgentCard side="blue" />
+      </MemoryRouter>,
+    );
+    let stop: () => void = () => {};
+    act(() => {
+      stop = playSampleMatch(liveStore);
+    });
+    expect(costOf("red")).toHaveTextContent(/^\$0\.00$/);
+    expect(costOf("blue")).toHaveTextContent(/^\$0\.00$/);
+
+    // Blue's first call, one second in (demo/sampleRound.ts).
+    advance(1000);
+    expect(costOf("blue")).toHaveTextContent(/^\$0\.01$/);
+    expect(costOf("red")).toHaveTextContent(/^\$0\.00$/);
+
+    // Every call of the round is in.
+    advance(SAMPLE_ROUND_MS - 1000);
+    expect(costOf("red")).toHaveTextContent(/^\$0\.03$/);
+    expect(costOf("blue")).toHaveTextContent(/^\$0\.07$/);
+    expect(heard("blue")).toBe("Blue, estimated cost this round, $0.07");
+
+    advance(SAMPLE_PAUSE_MS);
+    expect(costOf("red")).toHaveTextContent(/^\$0\.00$/);
+    expect(costOf("blue")).toHaveTextContent(/^\$0\.00$/);
+    act(() => stop());
   });
 });
 
@@ -921,6 +1077,9 @@ describe("AgentCard, rendering", () => {
     expect(renders.red).not.toHaveBeenCalled();
     expect(renders.blue).not.toHaveBeenCalled();
     receive(blueCall(5, "logs"));
+    expect(renders.red).not.toHaveBeenCalled();
+    // A call of Blue's model moves Blue's tokens and cost only.
+    receive(usage(6, "blue"));
     expect(renders.red).not.toHaveBeenCalled();
   });
 

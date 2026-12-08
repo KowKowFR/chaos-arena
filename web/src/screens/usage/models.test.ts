@@ -11,10 +11,13 @@ import type {
 import {
   efficiencyNote,
   modelColors,
+  modelCostLine,
   modelNames,
   modelRole,
   modelSlices,
   niceCeiling,
+  type ModelRole,
+  type ModelSlice,
 } from "./models.ts";
 
 const [, tournamentReport] = samples.UsageReport as UsageReport[];
@@ -124,6 +127,85 @@ describe("modelSlices", () => {
     };
 
     expect(modelSlices(report)[0].share).toBe(0);
+  });
+
+  it("carries what each model cost, side by side and in all", () => {
+    const slices = modelSlices(tournamentReport);
+
+    expect(slices.map((slice) => slice.cost)).toEqual([
+      { red: 0, blue: 223_900, total: 223_900 },
+      { red: 50_250, blue: 0, total: 50_250 },
+    ]);
+  });
+});
+
+describe("modelCostLine", () => {
+  /** A model of `role` whose calls cost `red` and `blue` micro-dollars. */
+  function priced(
+    role: ModelRole | null,
+    red: number,
+    blue: number,
+  ): ModelSlice {
+    return {
+      model: "claude-opus-5-5",
+      tokens: 1000,
+      share: 1,
+      role,
+      cost: { red, blue, total: red + blue },
+    };
+  }
+
+  it("names the one side that called a model, and what the model cost", () => {
+    const [opus, sonnet] = modelSlices(tournamentReport);
+
+    expect(modelCostLine(opus)).toEqual({
+      sides: "Blue",
+      total: "$0.22",
+      spoken: "Blue, estimated cost $0.22.",
+    });
+    expect(modelCostLine(sonnet)).toEqual({
+      sides: "Red",
+      total: "$0.05",
+      spoken: "Red, estimated cost $0.05.",
+    });
+  });
+
+  it("splits the cost of a model both sides called", () => {
+    expect(modelCostLine(priced("both", 50_250, 223_900))).toEqual({
+      sides: "Red $0.05 · Blue $0.22",
+      total: "$0.27",
+      spoken: "Red and Blue, estimated cost $0.27: Red $0.05, Blue $0.22.",
+    });
+  });
+
+  it("rounds each amount to the cent on its own, half a cent up", () => {
+    const halves = modelCostLine(priced("both", 15_000, 15_000));
+    // $0.015 each is $0.02, and $0.03 in all: the parts are not summed.
+    expect(halves?.sides).toBe("Red $0.02 · Blue $0.02");
+    expect(halves?.total).toBe("$0.03");
+
+    expect(modelCostLine(priced("blue", 0, 1_234_567))?.total).toBe("$1.23");
+    expect(modelCostLine(priced("blue", 0, 1_235_000))?.total).toBe("$1.24");
+  });
+
+  it("never writes a cost that is not zero as $0.00", () => {
+    const slivers = modelCostLine(priced("both", 4000, 4000));
+
+    expect(slivers?.sides).toBe("Red <$0.01 · Blue <$0.01");
+    expect(slivers?.total).toBe("$0.01");
+    expect(modelCostLine(priced("red", 1, 0))?.total).toBe("<$0.01");
+  });
+
+  it("writes $0.00 for a model whose calls cost nothing, a local one", () => {
+    expect(modelCostLine(priced("red", 0, 0))).toEqual({
+      sides: "Red",
+      total: "$0.00",
+      spoken: "Red, estimated cost $0.00.",
+    });
+  });
+
+  it("has no line for a model no side called", () => {
+    expect(modelCostLine(priced(null, 0, 0))).toBeNull();
   });
 });
 

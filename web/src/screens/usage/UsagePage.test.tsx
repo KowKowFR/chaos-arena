@@ -11,7 +11,7 @@ import {
   FakeEventSource,
   installFakeEventSource,
 } from "../../live/fakeEventSource.ts";
-import { TOURNAMENT, opened, usage } from "../../live/fixtures.ts";
+import { TOURNAMENT, event, opened, usage } from "../../live/fixtures.ts";
 import { ingest, liveStore, type LiveEvent } from "../../live/index.ts";
 import { initialLiveState } from "../../live/store.ts";
 import {
@@ -420,7 +420,7 @@ describe("UsagePage, live calls", () => {
       name: "Latest model calls, newest first",
     });
     expect(within(list).getAllByRole("listitem")[0]).toHaveTextContent(
-      /^Red, claude-red, 1,610 tokens, at /,
+      /^Red, claude-red, 1,610 tokens, estimated cost \$0\.01, at /,
     );
   });
 });
@@ -486,9 +486,65 @@ describe("UsagePage, the model donut", () => {
       }),
     ).toBeInTheDocument();
     const [opus, sonnet] = donut.getAllByRole("listitem");
-    expect(opus).toHaveTextContent(/^Claude Opus 5\.5.*82%.*Blue$/);
-    expect(sonnet).toHaveTextContent(/^Claude Sonnet 5\.5.*18%.*Red$/);
+    expect(opus).toHaveTextContent(/^Claude Opus 5\.5.*82%.*Blue/);
+    expect(sonnet).toHaveTextContent(/^Claude Sonnet 5\.5.*18%.*Red/);
     expect(donut.getByText("57K")).toBeInTheDocument();
+  });
+
+  it("says what each model cost, under its share, as an estimate", async () => {
+    await openReport();
+
+    const donut = region("Breakdown by model");
+    expect(donut.getByText("Estimate").className).toMatch(/amber/);
+    const [opus, sonnet] = donut.getAllByRole("listitem");
+    // On screen: the side that called it, and what it cost at the right.
+    expect(within(opus).getByText("Blue")).toBeVisible();
+    expect(within(opus).getByText("$0.22")).toHaveClass("tabular-nums");
+    expect(within(sonnet).getByText("Red")).toBeVisible();
+    expect(within(sonnet).getByText("$0.05")).toBeVisible();
+    // Read aloud as a sentence, in place of the line.
+    expect(
+      within(opus).getByText("Blue, estimated cost $0.22."),
+    ).toBeInTheDocument();
+    expect(within(opus).getByText("$0.22")).toHaveAttribute(
+      "aria-hidden",
+      "true",
+    );
+  });
+
+  it("splits the cost of a model between the sides that called it, live", async () => {
+    await openReport();
+
+    // Red calls Opus too, after the report: $0.012 more for the model.
+    receive(
+      event(
+        317,
+        {
+          type: "llm.usage",
+          data: {
+            round_id: ROUND_3,
+            side: "red",
+            model: "claude-opus-5-5",
+            input_tokens: 1000,
+            output_tokens: 100,
+            cache_creation_input_tokens: 0,
+            cache_read_input_tokens: 0,
+            duration_ms: 1500,
+            cost_micro_usd: 12_000,
+          },
+        },
+        { roundId: ROUND_3 },
+      ),
+    );
+
+    const [opus] = region("Breakdown by model").getAllByRole("listitem");
+    expect(within(opus).getByText("Red $0.01 · Blue $0.22")).toBeVisible();
+    expect(within(opus).getByText("$0.24")).toBeVisible();
+    expect(
+      within(opus).getByText(
+        "Red and Blue, estimated cost $0.24: Red $0.01, Blue $0.22.",
+      ),
+    ).toBeInTheDocument();
   });
 
   it("shows a model by its id when the catalogue does not name it", async () => {
@@ -515,6 +571,8 @@ describe("UsagePage, the model donut", () => {
     expect(
       donut.getByRole("img", { name: "Tokens by model: no model call" }),
     ).toBeInTheDocument();
+    // No cost to qualify.
+    expect(donut.queryByText("Estimate")).not.toBeInTheDocument();
   });
 });
 
@@ -674,8 +732,8 @@ describe("UsagePage, recent calls", () => {
       (list) => list.getAttribute("aria-hidden") === "true",
     );
     expect(rotating?.querySelectorAll("li")).toHaveLength(6);
-    expect(rotating?.querySelector("li")).toHaveTextContent(
-      "Blue · Claude Opus 5.54,570 tok",
+    expect(rotating?.querySelector("li")?.textContent).toBe(
+      "Blue · Claude Opus 5.54,570 tok$0.02",
     );
 
     const full = card.getByRole("list", {
@@ -684,9 +742,27 @@ describe("UsagePage, recent calls", () => {
     const items = within(full).getAllByRole("listitem");
     expect(items).toHaveLength(13);
     expect(items[0]).toHaveTextContent(
-      "Blue, Claude Opus 5.5, 4,570 tokens, at 15:06:35 UTC",
+      "Blue, Claude Opus 5.5, 4,570 tokens, estimated cost $0.02, at 15:06:35 UTC",
     );
     expect(full.closest("[aria-live]")).toBeNull();
+  });
+
+  it("gives what each call cost, as an estimate", async () => {
+    fakeReducedMotion(true);
+    await openReport();
+
+    const card = region("Recent calls");
+    expect(card.getByText("Estimate").className).toMatch(/amber/);
+    const rotating = card
+      .getAllByRole("list", { hidden: true })
+      .find((list) => list.getAttribute("aria-hidden") === "true");
+    // $0.02185, $0.0205, $0.01675, $0.0259, $0.02455, $0.0232.
+    expect(
+      Array.from(
+        rotating?.querySelectorAll("li > :last-child") ?? [],
+        (cost) => cost.textContent,
+      ),
+    ).toEqual(["$0.02", "$0.02", "$0.02", "$0.03", "$0.02", "$0.02"]);
   });
 
   it("moves on by one call every 1.2 s, only while on screen", async () => {
@@ -705,9 +781,9 @@ describe("UsagePage, recent calls", () => {
 
     observer.show();
     advance(1200);
-    expect(first()).toBe("Blue · Claude Opus 5.54,340 tok");
+    expect(first()).toBe("Blue · Claude Opus 5.54,340 tok$0.02");
     advance(1200);
-    expect(first()).toBe("Red · Claude Sonnet 5.53,310 tok");
+    expect(first()).toBe("Red · Claude Sonnet 5.53,310 tok$0.02");
   });
 
   it("does not move under reduced motion", async () => {
@@ -733,6 +809,9 @@ describe("UsagePage, recent calls", () => {
     expect(
       region("Recent calls").getByText("No model call in this period yet."),
     ).toBeVisible();
+    expect(
+      region("Recent calls").queryByText("Estimate"),
+    ).not.toBeInTheDocument();
   });
 });
 

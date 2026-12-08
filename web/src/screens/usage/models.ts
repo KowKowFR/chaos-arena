@@ -1,7 +1,7 @@
 /**
  * The models of the report: their names, the sides that used them, their
- * color and their share of the tokens (the donut), and Blue's efficiency
- * with each (the bars).
+ * color, their share of the tokens and what they cost (the donut), and
+ * Blue's efficiency with each (the bars).
  *
  * Names come from the model catalogue (`GET /api/models`); a model the
  * catalogue does not list, or any model while it is not loaded, is shown by
@@ -21,6 +21,7 @@ import type {
   UsageBySide,
   UsageReport,
 } from "../../types/index.ts";
+import { formatUsd } from "../../ui/format.ts";
 
 const t = messages.usage;
 
@@ -94,6 +95,18 @@ export function modelColors(
   return colors;
 }
 
+/**
+ * What the calls a model answered cost over the period, as the agents
+ * estimated them, in millionths of a US dollar: the `cost_micro_usd` of
+ * its `usage`, the sides and their sum.
+ */
+export type ModelCost = {
+  red: number;
+  blue: number;
+  /** Both sides: `red` plus `blue`, as the report sends it. */
+  total: number;
+};
+
 /** One slice of the donut. */
 export type ModelSlice = {
   model: string;
@@ -101,6 +114,7 @@ export type ModelSlice = {
   /** `tokens` over all the tokens of the period, from 0 to 1. */
   share: number;
   role: ModelRole | null;
+  cost: ModelCost;
 };
 
 /**
@@ -114,7 +128,55 @@ export function modelSlices(report: UsageReport): ModelSlice[] {
     tokens: entry.usage.total.total_tokens,
     share: total > 0 ? entry.usage.total.total_tokens / total : 0,
     role: modelRole(entry.usage),
+    cost: {
+      red: entry.usage.red.cost_micro_usd,
+      blue: entry.usage.blue.cost_micro_usd,
+      total: entry.usage.total.cost_micro_usd,
+    },
   }));
+}
+
+/** The line under a model in the legend of the donut. */
+export type ModelCostLine = {
+  /**
+   * The sides that called the model: "Blue" alone, or each side with what
+   * it spent when both did ("Red $0.05 · Blue $0.22").
+   */
+  sides: string;
+  /** What the model cost, both sides together: "$0.27". */
+  total: string;
+  /** The whole line as a screen reader says it. */
+  spoken: string;
+};
+
+/**
+ * Who called a model and what it cost: the line under its name in the
+ * legend of the donut. `null` for a model no side called.
+ *
+ * Each amount is the exact sum the report serves, rounded to the cent on
+ * its own as every amount of the screen (`formatUsd`): the sides of a
+ * model both used may add up to a cent more or less than its total.
+ */
+export function modelCostLine(slice: ModelSlice): ModelCostLine | null {
+  const { role, cost } = slice;
+  if (role === null) {
+    return null;
+  }
+  const total = formatUsd(cost.total);
+  if (role === "both") {
+    const red = formatUsd(cost.red);
+    const blue = formatUsd(cost.blue);
+    return {
+      sides: t.models.sideCosts(red, blue),
+      total,
+      spoken: t.models.spokenCosts(total, red, blue),
+    };
+  }
+  return {
+    sides: t.sides[role],
+    total,
+    spoken: t.models.spokenCost(t.sides[role], total),
+  };
 }
 
 /**
