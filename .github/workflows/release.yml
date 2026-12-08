@@ -129,6 +129,7 @@ jobs:
         && github.event.workflow_run.head_repository.full_name == github.repository
         && vars.RELEASE_HOLD == '')
       || (github.event_name == 'workflow_dispatch' && (!inputs.publish || vars.RELEASE_HOLD == ''))
+      || github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     # A few seconds, or about 6 minutes when it compiles the dependency layer.
     timeout-minutes: 20
@@ -159,7 +160,7 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
           FORCE: ${{ inputs.force }}
-          IMAGES: ${{ inputs.images }}
+          IMAGES: ${{ github.event_name == 'pull_request' && 'notifier,gateway' || inputs.images }}
           DEPLOY_TOKEN_SET: ${{ secrets.ARENA_DEPLOY_TOKEN != '' }}
           # The toolchain of the runner: `cargo metadata` compiles nothing.
           RUSTUP_TOOLCHAIN: stable
