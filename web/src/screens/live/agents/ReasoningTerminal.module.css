@@ -55,6 +55,12 @@
   color: var(--mu);
 }
 
+/* Red's reasoning while its round is played: fixed blocks in the muted
+   color of its masked attack, between its prompt and its caret. */
+.masked {
+  color: var(--mu);
+}
+
 .redPrompt {
   color: var(--re);
 }
@@ -106,7 +112,8 @@
 }
 
 /* Blur reveal (design/DESIGN.md §5): from blur(7px) and opacity .6 to sharp
-   over 0.6 s, when the attack replaces the blocks that stood for it. */
+   over 0.6 s, when the attack replaces the blocks that stood for it, and on
+   the lines of Red's reasoning when they replace the masked line. */
 .revealed {
   animation: reveal 0.6s ease both;
 }

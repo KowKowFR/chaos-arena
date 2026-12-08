@@ -1,9 +1,20 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { ROUND_8, opened, text } from "../../../live/fixtures.ts";
-import { ingest } from "../../../live/index.ts";
+import {
+  ROUND_8,
+  event,
+  finished,
+  opened,
+  text,
+} from "../../../live/fixtures.ts";
+import { ingest, type LiveEvent } from "../../../live/index.ts";
 import { createLiveStore, type LiveStore } from "../../../live/store.ts";
+import type { Phase } from "../../../types/index.ts";
 import { TICK_MS, type Reasoning } from "./reasoning.ts";
 import { createReasoningFeed } from "./reasoningFeed.ts";
+
+function phase(seq: number, name: Phase): LiveEvent {
+  return event(seq, { type: "round.phase", data: { phase: name } });
+}
 
 /** What the terminal shows: the typed lines, the current one cut. */
 function shown(state: Reasoning): string[] {
@@ -163,6 +174,122 @@ describe("createReasoningFeed", () => {
 
     expect(feed.getSnapshot().lines).toEqual([]);
     expect(vi.getTimerCount()).toBe(0);
+    stop();
+  });
+});
+
+describe("createReasoningFeed, Red's reasoning", () => {
+  const PLAN = "Target: notifier.\nFault: network_latency.";
+
+  it("gets nothing of it while the round is played, and neither ticks nor tells", () => {
+    const feed = createReasoningFeed("red", store);
+    const listener = vi.fn();
+    const stop = feed.subscribe(listener);
+
+    ingest(store, [text(2, "red", "Target: notifier.\n"), phase(3, "attack")]);
+    ingest(store, [text(4, "red", "Fault: network_latency.")]);
+    ingest(store, [phase(5, "in_progress"), phase(6, "recovering")]);
+    vi.advanceTimersByTime(20 * TICK_MS);
+
+    expect(feed.getSnapshot().source).toBe("");
+    expect(feed.getSnapshot().lines).toEqual([]);
+    expect(listener).not.toHaveBeenCalled();
+    expect(vi.getTimerCount()).toBe(0);
+    stop();
+  });
+
+  it("shows it whole and at once when the round is finished", () => {
+    const feed = createReasoningFeed("red", store);
+    const listener = vi.fn();
+    const stop = feed.subscribe(listener);
+    ingest(store, [text(2, "red", PLAN)]);
+
+    ingest(store, [finished(3)]);
+
+    expect(shown(feed.getSnapshot())).toEqual([
+      "Target: notifier.",
+      "Fault: network_latency.",
+    ]);
+    expect(feed.getSnapshot().pending).toBe(0);
+    expect(listener).toHaveBeenCalledTimes(1);
+    expect(vi.getTimerCount()).toBe(0);
+
+    // What Red writes afterwards is typed, as Blue's is.
+    ingest(store, [text(4, "red", "\nToo late.")]);
+    expect(vi.getTimerCount()).toBe(1);
+    vi.advanceTimersByTime(TICK_MS);
+    expect(shown(feed.getSnapshot()).at(-1)).toBe("Too");
+    stop();
+  });
+
+  it("seals the next round again, from its first text", () => {
+    ingest(store, [text(2, "red", PLAN), finished(3)]);
+    const feed = createReasoningFeed("red", store);
+    const stop = feed.subscribe(() => {});
+    expect(shown(feed.getSnapshot())).toHaveLength(2);
+
+    ingest(store, [
+      opened(4, ROUND_8, 8),
+      text(5, "red", "Round 8: kill tasks.", { roundId: ROUND_8 }),
+    ]);
+    vi.advanceTimersByTime(10 * TICK_MS);
+
+    expect(feed.getSnapshot().lines).toEqual([]);
+    expect(feed.getSnapshot().source).toBe("");
+    stop();
+  });
+
+  it("stays sealed when told to show text at once", () => {
+    const feed = createReasoningFeed("red", store);
+    const stop = feed.subscribe(() => {});
+    ingest(store, [text(2, "red", PLAN)]);
+
+    feed.setInstant(true);
+    ingest(store, [text(3, "red", " More.")]);
+    expect(feed.getSnapshot().lines).toEqual([]);
+
+    ingest(store, [finished(4)]);
+    expect(shown(feed.getSnapshot())).toEqual([
+      "Target: notifier.",
+      "Fault: network_latency. More.",
+    ]);
+    stop();
+  });
+
+  it("shows at once what was revealed while nobody listened", () => {
+    const feed = createReasoningFeed("red", store);
+    feed.subscribe(() => {})();
+    ingest(store, [text(2, "red", PLAN), finished(3)]);
+
+    const stop = feed.subscribe(() => {});
+
+    expect(shown(feed.getSnapshot())).toEqual([
+      "Target: notifier.",
+      "Fault: network_latency.",
+    ]);
+    expect(vi.getTimerCount()).toBe(0);
+    stop();
+  });
+
+  it("starts from what the store holds: nothing while played, all of it once over", () => {
+    ingest(store, [text(2, "red", PLAN)]);
+    expect(createReasoningFeed("red", store).getSnapshot().lines).toEqual([]);
+
+    ingest(store, [finished(3)]);
+    expect(shown(createReasoningFeed("red", store).getSnapshot())).toEqual([
+      "Target: notifier.",
+      "Fault: network_latency.",
+    ]);
+  });
+
+  it("leaves Blue's reasoning unsealed", () => {
+    const feed = createReasoningFeed("blue", store);
+    const stop = feed.subscribe(() => {});
+
+    ingest(store, [phase(2, "attack"), text(3, "blue", "All green.")]);
+    vi.advanceTimersByTime(10 * TICK_MS);
+
+    expect(shown(feed.getSnapshot())).toEqual(["All green."]);
     stop();
   });
 });
