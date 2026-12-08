@@ -481,6 +481,58 @@ export const en = {
     // Claude usage card (src/screens/live/usage).
     usage: {
       title: "Claude usage",
+      // Amber badge of the card while it shows the sample round (?demo=1).
+      sample: "Sample data",
+      subtitle: "Model calls of both agents, as they report them",
+      sides: {
+        red: "Red",
+        blue: "Blue",
+      },
+
+      tokens: {
+        label: "Tokens this round",
+        none: "–",
+        share: (side: string, percent: number) => `${side} ${percent}%`,
+        noCall: (side: string) => `${side}: no model call`,
+        empty: "No model call yet in this round.",
+        noRound: "No round in progress.",
+      },
+
+      credits: {
+        label: "API credits this month",
+        of: (used: string, included: string) => `${used} / ${included}`,
+        used: (used: string) => `${used} used`,
+        unavailable: "not available",
+        unavailableHint:
+          "Monthly credits are reported by the usage API, not by the live stream.",
+        noAllowance: "The monthly allowance is not known to the referee.",
+      },
+
+      // The three mini stats.
+      stats: {
+        round: "This round",
+        tournament: "Tournament",
+        // In place of "Tournament" when rounds of it are missing.
+        roundsSeen: (count: number) =>
+          count === 1 ? "1 round seen" : `${count} rounds seen`,
+        calls: "LLM calls",
+        none: "–",
+      },
+
+      // Amber badge in front of the note about costs.
+      estimate: "Estimate",
+      notes: {
+        definitions:
+          "Costs are the agents' own estimates, not an invoice. Tokens count input, output, cache writes and cache reads.",
+        partialTournament: (count: number) =>
+          count === 1
+            ? "No tournament total here: only the round this page received is counted."
+            : `No tournament total here: only the ${count} rounds this page received are counted.`,
+        incompleteRound:
+          "Part of this round was not received: its numbers may be short.",
+        stale:
+          "No connection to the referee: these are the last totals received.",
+      },
     },
   },
 
