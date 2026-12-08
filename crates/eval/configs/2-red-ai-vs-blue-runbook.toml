@@ -1,0 +1,28 @@
+# Matchup 2 of 3 of the evaluation (roadmap M6-02): Red AI against the Blue
+# runbook, the baseline without a model.
+#
+# The same Red as in file 1, so that files 1 and 2 compare Blue AI with the
+# runbook against the same attacker (M6-06: where the AI beats the runbook).
+# See file 1 for how the three files are run and why the models are
+# provisional.
+
+name = "Red AI vs Blue runbook"
+series = "december-eval"
+
+red = { kind = "ai", model = "claude-sonnet-5-5", connection = "api_credits" }
+blue = { kind = "runbook" }
+
+# The rules: the same in the three files.
+rounds = 20                     # 1 to 20; the cost dry run passes --rounds 3
+max_round_duration_ms = 600000  # 10 minutes at most per round
+blue_budget = { tool_calls = 30, actions = 4 }  # per round
+faults = [
+  "pod_kill",
+  "network_latency",
+  "packet_loss",
+  "http_error",
+  "cpu_stress",
+  "memory_stress",
+  "bad_config",
+  "scale_to_zero",
+]
