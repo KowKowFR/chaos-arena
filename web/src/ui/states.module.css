@@ -1,0 +1,132 @@
+/* Loading, empty and error states: what a block shows in place of its data.
+   Colors, radii and fonts come from design/tokens.css; the button is the
+   secondary button of design/DESIGN.md §4. */
+.state {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  min-width: 0;
+}
+
+/* A block of its own: the card surface comes from Card. */
+.panel {
+  padding: 24px;
+}
+
+.message {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.title {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  line-height: 1.35;
+}
+
+.text {
+  margin: 0;
+  color: var(--mu);
+  font-size: 14px;
+  line-height: 1.55;
+}
+
+/* What the referee said: words for people, in the primary color. */
+.quote {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+
+/* The request that failed: a fact for whoever investigates. */
+.detail {
+  margin: 0;
+  color: var(--mu);
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  margin-top: 12px;
+}
+
+.button {
+  padding: 12px 20px;
+  border: 1px solid var(--bd);
+  border-radius: var(--radius-md);
+  background: var(--sf);
+  color: var(--tx);
+  font-weight: 500;
+  line-height: 1.3;
+}
+
+.button[aria-disabled="true"] {
+  color: var(--mu);
+  cursor: default;
+}
+
+.loading {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--mu);
+  font-size: 14px;
+  line-height: 1.55;
+}
+
+/* Stops under prefers-reduced-motion (design/tokens.css); the label next to
+   it says what is going on either way. */
+.spinner {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  border: 2px solid var(--bd);
+  border-top-color: var(--mu);
+  border-radius: 50%;
+  animation: state-spin 0.9s linear infinite;
+}
+
+@keyframes state-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* Above data that could not be refreshed: amber, as every warning. */
+.notice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  margin-bottom: 16px;
+  padding: 10px 14px;
+  border: 1px solid var(--bd);
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--am) 14%, transparent);
+  font-size: 14px;
+  line-height: 1.55;
+}
+
+.noticeText {
+  margin: 0;
+  min-width: 0;
+}
+
+.notice .button {
+  padding: 6px 12px;
+  border-radius: var(--radius-sm);
+  font-size: 13px;
+}
