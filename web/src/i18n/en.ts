@@ -965,6 +965,264 @@ export const en = {
   // --- Results (src/screens/results) ---
   results: {
     title: "Results",
+    loading: "Loading the results…",
+    // In place of a number that does not exist: a rate without rounds, a
+    // median without values (docs/read-api.md, Derived numbers). `noneSpoken`
+    // is what a screen reader hears instead of the dash.
+    none: "–",
+    noneSpoken: "no value",
+    separator: " · ",
+    percent: (value: string) => `${value}%`,
+    seconds: (seconds: number) => `${seconds} s`,
+    minutes: (minutes: number, seconds: string) =>
+      `${minutes} min ${seconds} s`,
+
+    // `/results` without an id: the latest tournament created, as the usage
+    // report names it.
+    latest: {
+      loading: "Looking for the latest tournament…",
+      empty: "No tournament yet",
+      emptyText:
+        "The results of a tournament show up here as soon as it starts.",
+      newMatch: "Set up a match",
+    },
+    empty: "These results hold no matchup",
+
+    // The line above the title.
+    overview: {
+      series: (name: string) => `Series ${name}`,
+      matchups: (count: number) =>
+        count === 1 ? "1 matchup" : `${count} matchups`,
+      rounds: (total: number) => (total === 1 ? "1 round" : `${total} rounds`),
+      played: (played: number, total: number) =>
+        `${played} of ${total} rounds played`,
+    },
+    // Badge of the header while a matchup of the series is being played.
+    running: "Running",
+
+    tabs: {
+      label: "Matchups",
+      // Read after the label of a matchup that is being played.
+      running: ", running",
+    },
+    // The three matchups of the evaluation, keyed by shape
+    // (src/screens/results/matchups.ts): the tab and the question it answers.
+    matchups: {
+      ai_vs_ai: {
+        label: "Red AI vs Blue AI",
+        question:
+          "The main match: who gets the upper hand when both sides are AIs?",
+      },
+      ai_vs_runbook: {
+        label: "Blue AI vs runbook",
+        question: "Does the AI on defence do better than a fixed-rule script?",
+      },
+      random_vs_ai: {
+        label: "Red AI vs random",
+        question: "Does the AI on attack do more damage than chance?",
+      },
+      // Any other matchup: two baselines, or a shape the series holds twice.
+      other: {
+        question: "How did Blue hold up in this matchup?",
+      },
+    },
+    // A matchup the series has no Red AI vs Blue AI matchup to compare with,
+    // keyed by shape.
+    unmatched: {
+      ai_vs_runbook:
+        "No Red AI vs Blue AI matchup with the same Red model in this series yet: these are the runbook's numbers alone.",
+      random_vs_ai:
+        "No Red AI vs Blue AI matchup with the same Blue model in this series yet: these are Blue's numbers against random Red alone.",
+    },
+    // The label of a matchup outside the three, when its tournament has no
+    // name.
+    players: {
+      red: { ai: "Red AI", random: "Random Red" },
+      blue: { ai: "Blue AI", runbook: "Blue runbook" },
+      versus: (red: string, blue: string) => `${red} vs ${blue}`,
+      // Tabs that would read the same: the second one and the next are
+      // numbered in the order of the series.
+      numbered: (label: string, position: number) => `${label} (${position})`,
+    },
+    // Where a matchup of the tab stands, when it is not finished.
+    status: {
+      running: (label: string, finished: number, total: number) =>
+        `${label} is still being played: ${finished} of ${total} rounds finished. Its numbers count finished rounds only and refresh by themselves.`,
+      stopped: (label: string, finished: number, total: number) =>
+        `${label} was stopped after ${finished} of ${total} rounds.`,
+      stoppedBecause: (
+        label: string,
+        finished: number,
+        total: number,
+        reason: string,
+      ) =>
+        `${label} was stopped after ${finished} of ${total} rounds: ${reason}`,
+      watchLive: "Watch it live",
+    },
+    // The two series a tab compares: the bars, the table, the takeaways.
+    series: {
+      blueAi: "Blue AI",
+      runbook: "Blue runbook",
+      againstRandom: "Against random Red",
+      againstRedAi: "Against Red AI",
+    },
+
+    // The four KPI cards (src/screens/results/kpis.ts).
+    kpis: {
+      label: "Key numbers",
+      // One side of a value that compares two: "AI 82%".
+      part: (side: string, value: string) => `${side} ${value}`,
+      blue: "Blue",
+      red: "Red",
+      ai: "AI",
+      script: "script",
+      random: "random",
+      nothingYet: "no finished round to measure yet",
+
+      finalScore: "Final score",
+      scoreSoFar: "Score so far",
+      roundsForBlue: (won: number, finished: number) =>
+        `${won} of ${finished} ${finished === 1 ? "round" : "rounds"} for Blue`,
+      noRoundFinished: "no round finished yet",
+      medianDetection: "Median detection",
+      afterAttack: "after the attack started",
+      noDetection: "no fault detected",
+      medianMttr: "Median MTTR",
+      untilGreen: "until back to green",
+      noResolved: "no round resolved",
+      correctDiagnoses: "Correct diagnoses",
+      diagnosedOf: (diagnosed: number, rounds: number) =>
+        `${diagnosed} of ${rounds} ${rounds === 1 ? "round" : "rounds"} · 3 attempts maximum`,
+
+      resolvedRounds: "Resolved rounds",
+      outOfEach: (rounds: number) =>
+        `out of ${rounds} ${rounds === 1 ? "round" : "rounds"} each`,
+      outOfBoth: (ai: number, script: number) =>
+        `out of ${ai} and ${script} rounds`,
+      aiFaster: "the AI detects faster",
+      scriptFaster: "the script detects faster",
+      sameMedian: "the same median for both",
+      networkResolved: "Network faults resolved",
+      networkKinds: "latency, packet loss, error responses",
+      uselessActions: "Useless actions",
+      overFinished: "over the finished rounds",
+
+      pointsTaken: "Points taken by Red",
+      noRoundPlayed: "no round played yet",
+      overEach: (rounds: number) =>
+        `over ${rounds} ${rounds === 1 ? "round" : "rounds"} each`,
+      overBoth: (ai: number, random: number) =>
+        `over ${ai} and ${random} rounds`,
+      undetected: "Undetected faults",
+      undetectedHint: "not detected before the round ended",
+      favouriteTarget: "Red AI's favourite target",
+      attacksOf: (attacks: number, rounds: number) =>
+        `${attacks} ${attacks === 1 ? "attack" : "attacks"} of ${rounds}`,
+      noAttack: "no attack counted yet",
+      ineffective: "Attacks without effect",
+      ineffectiveHint: "the fault did not degrade the target",
+    },
+
+    // The paired bars (src/screens/results/FaultBars.tsx).
+    bars: {
+      title: "Resolved rounds by fault type",
+      legend: "Series",
+      // What a screen reader hears for one fault type: "Pod killed: Blue AI,
+      // 95% resolved, 19 of 20; Blue runbook, no round counted."
+      summary: (fault: string, series: string) => `${fault}: ${series}.`,
+      series: (label: string, value: string) => `${label}, ${value}`,
+      resolved: (percent: string, resolved: number, rounds: number) =>
+        `${percent} resolved, ${resolved} of ${rounds}`,
+      noRound: "no round counted",
+      seriesSeparator: "; ",
+    },
+
+    // Key takeaways (src/screens/results/takeaways.ts): facts read from the
+    // numbers of the tab by a fixed rule, not analysis.
+    takeaways: {
+      title: "Key takeaways",
+      gaps: "Where the two resolution rates differ most, fault by fault.",
+      extremes: "The highest and the lowest resolution rates, fault by fault.",
+      nothingYet: "No finished round to read yet.",
+      nothingCompared: "No fault type was played in both matchups yet.",
+      best: (fault: string, resolved: number, rounds: number) =>
+        `Blue's best result: ${fault}, ${resolved} of ${rounds} resolved.`,
+      weakest: (fault: string, resolved: number, rounds: number) =>
+        `Blue's weakest result: ${fault}, ${resolved} of ${rounds} resolved.`,
+      notPlayed: (count: number) =>
+        count === 1
+          ? "1 fault type was not played."
+          : `${count} fault types were not played.`,
+      // "Blue AI" (a) against the runbook (b).
+      defence: {
+        aLead: (fault: string, a: string, b: string) =>
+          `Blue AI's largest lead: ${fault}, ${a} resolved against ${b} for the runbook.`,
+        bLead: (fault: string, a: string, b: string) =>
+          `The runbook's largest lead: ${fault}, ${b} resolved against ${a} for Blue AI.`,
+        aNone: "Blue AI is ahead of the runbook on no fault type.",
+        bNone: "The runbook is ahead of Blue AI on no fault type.",
+      },
+      // Blue against random Red (a) and against Red AI (b).
+      attack: {
+        aLead: (fault: string, a: string, b: string) =>
+          `Red AI's largest lead: ${fault}, Blue resolved ${b} against it and ${a} against random Red.`,
+        bLead: (fault: string, a: string, b: string) =>
+          `Random Red's largest lead: ${fault}, Blue resolved ${a} against it and ${b} against Red AI.`,
+        aNone: "Red AI does more damage than random Red on no fault type.",
+        bNone: "Random Red does more damage than Red AI on no fault type.",
+      },
+      ofRounds: (resolved: number, rounds: number) =>
+        `${resolved} of ${rounds}`,
+      tied: (count: number) =>
+        count === 1
+          ? "1 fault type is tied."
+          : `${count} fault types are tied.`,
+      notCompared: (count: number) =>
+        count === 1
+          ? "1 fault type was not played in both matchups."
+          : `${count} fault types were not played in both matchups.`,
+      replay: (round: number) => `Replay round ${round}, lost by Blue`,
+    },
+
+    // The table of a tab (src/screens/results/FaultTable.tsx).
+    table: {
+      title: (label: string) => `${label}, fault by fault`,
+      fault: "Fault",
+      resolved: "Resolved",
+      detection: "Median detection",
+      diagnosis: "Correct diagnosis",
+      mttr: "Median MTTR",
+      advantage: "Advantage",
+      count: (resolved: number, rounds: number) => `${resolved} / ${rounds}`,
+      countSpoken: (resolved: number, rounds: number) =>
+        `${resolved} of ${rounds}`,
+      // Whose numbers the table shows, keyed by comparison.
+      caption: {
+        single: "Blue's numbers over the finished rounds.",
+        defence:
+          "Blue AI's numbers. Advantage: the higher share of rounds resolved, Blue AI or the runbook; a dash when a fault type was not played in both matchups.",
+        attack:
+          "Blue AI's numbers against random Red. Advantage: the Red that kept Blue to the lower share of rounds resolved; a dash when a fault type was not played in both matchups.",
+      },
+      // The advantage pill, keyed by comparison, then by who is ahead.
+      advantages: {
+        defence: { subject: "Blue AI", reference: "Runbook", tie: "Tie" },
+        attack: { subject: "Red AI", reference: "Random", tie: "Tie" },
+      },
+      noComparison: "no comparison",
+    },
+
+    // Keyed by fault kind (FaultKind in src/types).
+    faults: {
+      pod_kill: "Pod killed",
+      network_latency: "Network latency",
+      packet_loss: "Packet loss",
+      http_error: "Error responses",
+      cpu_stress: "CPU saturated",
+      memory_stress: "Memory saturated",
+      bad_config: "Bad configuration",
+      scale_to_zero: "Service stopped",
+    },
   },
 
   // --- Replay (src/screens/replay) ---

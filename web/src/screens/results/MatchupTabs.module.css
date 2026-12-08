@@ -1,0 +1,40 @@
+/* Tabs of the matchups (design/reference/04-results.dc.html): the segmented
+   control of design/DESIGN.md §4, with the metrics of the mockup. */
+.tablist {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  max-width: 100%;
+  padding: 4px;
+  border-radius: 12px;
+  background: var(--sf2);
+}
+
+.tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 14px;
+  border: none;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--mu);
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 1.3;
+}
+
+.tab[aria-selected="true"] {
+  background: var(--sf);
+  color: var(--tx);
+  box-shadow: 0 1px 3px #0000001f;
+}
+
+/* Live dot (design/DESIGN.md §4): 6 px, pulsing with `.ca-live`. */
+.dot {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--re);
+}
