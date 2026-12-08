@@ -1,45 +1,57 @@
-import type { Side } from "../../types/index.ts";
-import type { ConnectionMode, MatchForm } from "./matchForm.ts";
-import { baselines, type BaselineId, type ModelId } from "./models.ts";
+import type {
+  BluePlayer,
+  ModelCatalogue,
+  RedPlayer,
+  Side,
+  TournamentConfig,
+} from "../../types/index.ts";
+import type { MatchForm } from "./matchForm.ts";
+import { playedModel } from "./models.ts";
 
-// The configuration the screen submits to start a tournament.
-//
-// The referee does not publish this type yet. Until it does, the shape is
-// defined here and nowhere else: when the generated type lands, replace the
-// types below with it and adapt `toTournamentConfig`; the form and the
-// components do not change.
+// The configuration the screen submits to start a tournament: the body of
+// `POST /api/tournaments`, the `TournamentConfig` generated from the Rust
+// contract (docs/read-api.md).
 
-/** One side of the tournament: a model, or the baseline of that side. */
-export type PlayerConfig<S extends Side = Side> =
-  | { kind: "ai"; model: ModelId }
-  | { kind: "baseline"; baseline: BaselineId<S> };
-
-export interface TournamentConfig {
-  red: PlayerConfig<"red">;
-  blue: PlayerConfig<"blue">;
-  connection: ConnectionMode;
-  // Reserved for the rules (M5-07): rounds and allowed faults are added here
-  // and filled in `toTournamentConfig`.
-}
-
-function toPlayerConfig<S extends Side>(
-  form: MatchForm,
-  side: S,
-): PlayerConfig<S> {
-  const { kind, model } = form.sides[side];
-  return kind === "ai"
-    ? { kind: "ai", model }
-    : { kind: "baseline", baseline: baselines[side] };
+/** A side played by a model, on the connection of the form. */
+function aiPlayer(form: MatchForm, side: Side, catalogue: ModelCatalogue) {
+  return {
+    kind: "ai",
+    model: playedModel(catalogue, form.connection, form.sides[side].model),
+    connection: form.connection,
+  } as const;
 }
 
 /**
- * Turns the form into the tournament configuration. A side that plays its
- * baseline sends no model, even though the form remembers one.
+ * Turns the form into the tournament configuration.
+ *
+ * - An AI player carries the model it plays (see `playedModel`) and the
+ *   connection of the form.
+ * - A baseline sends no model, even though the form remembers one: Red's is
+ *   `{"kind":"random","seed":null}`, which asks the referee to draw the
+ *   seed, and Blue's `{"kind":"runbook"}`.
+ * - The rules not on the screen are those of the default configuration.
  */
-export function toTournamentConfig(form: MatchForm): TournamentConfig {
+export function toTournamentConfig(
+  form: MatchForm,
+  catalogue: ModelCatalogue,
+): TournamentConfig {
+  const red: RedPlayer =
+    form.sides.red.kind === "ai"
+      ? aiPlayer(form, "red", catalogue)
+      : { kind: "random", seed: null };
+  const blue: BluePlayer =
+    form.sides.blue.kind === "ai"
+      ? aiPlayer(form, "blue", catalogue)
+      : { kind: "runbook" };
+
   return {
-    red: toPlayerConfig(form, "red"),
-    blue: toPlayerConfig(form, "blue"),
-    connection: form.connection,
+    name: form.kept.name,
+    series: form.kept.series,
+    red,
+    blue,
+    rounds: form.rounds,
+    max_round_duration_ms: form.kept.max_round_duration_ms,
+    blue_budget: form.kept.blue_budget,
+    faults: [...form.faults],
   };
 }

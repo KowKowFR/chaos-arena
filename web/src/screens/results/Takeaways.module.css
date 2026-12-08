@@ -1,0 +1,84 @@
+/* Key takeaways (design/reference/04-results.dc.html): the list, then the
+   primary button pushed to the bottom of the card. */
+.card {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  padding: 22px 24px;
+}
+
+.title {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 500;
+}
+
+/* How the takeaways were read: they are facts, not analysis. */
+.rule {
+  margin: 4px 0 0;
+  color: var(--mu);
+  font-size: 12.5px;
+}
+
+/* The list takes the free height of the card, which puts the button at the
+   bottom, as the mockup's `margin-top: auto` does, and never against the
+   last item. */
+.list {
+  display: flex;
+  flex: 1 0 auto;
+  flex-direction: column;
+  gap: 16px;
+  margin: 16px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.item {
+  display: flex;
+  gap: 12px;
+  font-size: 14.5px;
+  line-height: 1.55;
+}
+
+.dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  margin-top: 7px;
+  border-radius: 50%;
+}
+
+.blue {
+  background: var(--bl);
+}
+
+.red {
+  background: var(--re);
+}
+
+.muted {
+  background: var(--mu);
+}
+
+/* Primary button (design/DESIGN.md §4). */
+.replay {
+  margin-top: 20px;
+  padding: 12px;
+  border-radius: 12px;
+  background: var(--tx);
+  color: var(--bg);
+  font-size: 14px;
+  font-weight: 500;
+  text-align: center;
+  text-decoration: none;
+  transition:
+    transform 0.3s var(--ease-out),
+    opacity 0.2s ease,
+    background-color 0.45s ease,
+    color 0.45s ease;
+}
+
+.replay:hover {
+  transform: translateY(-1px);
+  opacity: 0.88;
+}
