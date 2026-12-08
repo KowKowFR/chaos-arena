@@ -41,6 +41,40 @@ fn service_row(output: &str, service: &str) -> Vec<String> {
 }
 
 #[tokio::test]
+async fn the_endpoint_is_served_on_the_agent_listener_only() {
+    let api = Api::new();
+    let tools = format!("/agents/rounds/{ROUND}/tools");
+    let authorization = format!("Bearer {BLUE_KEY}");
+    let headers = [
+        ("authorization", authorization.as_str()),
+        ("idempotency-key", KEY),
+    ];
+
+    let (status, body) = send(
+        crate::app(api.state.clone()),
+        Method::POST,
+        &tools,
+        &headers,
+        PODS,
+    )
+    .await;
+    let (agents, agents_body) = send(api.app(), Method::POST, &tools, &headers, PODS).await;
+    let (get, get_body) = send(api.app(), Method::GET, &tools, &headers, "").await;
+
+    // No such route on the listener of the API; on the agents', the route
+    // answers, about a round it does not know.
+    assert_eq!((status, code(&body)), (StatusCode::NOT_FOUND, "not_found"));
+    assert_eq!(
+        (agents, code(&agents_body)),
+        (StatusCode::NOT_FOUND, "round_not_found")
+    );
+    assert_eq!(
+        (get, code(&get_body)),
+        (StatusCode::METHOD_NOT_ALLOWED, "method_not_allowed")
+    );
+}
+
+#[tokio::test]
 async fn the_request_is_checked_in_the_order_of_the_contract() {
     let api = Api::new();
     let tools = format!("/agents/rounds/{ROUND}/tools");
