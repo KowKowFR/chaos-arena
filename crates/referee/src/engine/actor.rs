@@ -8,14 +8,19 @@
 //! machine of [`round`](crate::round) and the green rule of
 //! [`slo`](super::slo); this module gathers their inputs and carries their
 //! outcome out, in this order: the cluster, then the record, then the
-//! events and the status the agents see.
+//! events and the status the agents see. Blue's tools are the exception:
+//! the task rules on a call and records it, but the call runs outside it
+//! (module `calls`).
 
+mod calls;
+
+use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 
 use common::agent_api::{
     paths, side_to_move, AttackResponse, AttackVerdict, Budget, IdempotencyKey, RedBriefing,
-    ToolResponse,
+    ToolRequest, ToolResponse,
 };
 use common::read_api::{RedPlayer, Tournament, TournamentConfig};
 use common::{
@@ -31,6 +36,8 @@ use tokio::sync::{mpsc, oneshot, watch};
 use tokio::task::JoinHandle;
 use tokio::time::MissedTickBehavior;
 
+pub(super) use self::calls::{wait, Ruled};
+use self::calls::{Returned, Running, RETURNED_QUEUE};
 use super::guardrails::{rule_declare, Ruling};
 use super::rules::{self, AttackRules, Fingerprint};
 use super::settings::round_config;
@@ -79,6 +86,14 @@ pub(super) enum Command {
         request: Fingerprint,
         args: Map<String, Value>,
         reply: oneshot::Sender<Result<ToolResponse, RequestError>>,
+    },
+    /// A call to a tool other than `declare`, to rule on.
+    Tool {
+        side: Side,
+        round: RoundId,
+        key: IdempotencyKey,
+        request: ToolRequest,
+        reply: oneshot::Sender<Result<Ruled, RequestError>>,
     },
     Shutdown {
         reply: oneshot::Sender<()>,
@@ -191,12 +206,18 @@ pub(super) struct Actor {
     not_before: Option<Timestamp>,
     sweep: Sweep,
     last_sample: Option<SloSample>,
+    /// The tool calls that run, by side and idempotency key.
+    calls: HashMap<(Side, IdempotencyKey), Running>,
+    /// What the tool calls gave once they ran.
+    returned: mpsc::Receiver<Returned>,
+    returned_tx: mpsc::Sender<Returned>,
 }
 
 /// What wakes the task up.
 enum Next {
     Timer,
     Reading(Reading),
+    Returned(Returned),
     Command(Option<Command>),
 }
 
@@ -205,6 +226,7 @@ impl Actor {
     /// of faults left behind runs at the first occasion.
     pub(super) fn new(deps: Deps, commands: mpsc::Receiver<Command>) -> Self {
         let (readings_tx, readings) = mpsc::channel(4);
+        let (returned_tx, returned) = mpsc::channel(RETURNED_QUEUE);
         let now = deps.clock.now();
         Self {
             snapshot: watch::Sender::new(Snapshot::default()),
@@ -223,6 +245,9 @@ impl Actor {
                 failures: 0,
             },
             last_sample: None,
+            calls: HashMap::new(),
+            returned,
+            returned_tx,
         }
     }
 
@@ -404,11 +429,17 @@ impl Actor {
                 biased;
                 () = timer => Next::Timer,
                 Some(reading) = self.readings.recv() => Next::Reading(reading),
+                Some(returned) = self.returned.recv() => Next::Returned(returned),
                 command = self.commands.recv() => Next::Command(command),
             };
             match next {
                 Next::Timer => self.on_timer().await,
                 Next::Reading(reading) => self.on_reading(reading).await,
+                Next::Returned(returned) => {
+                    let now = self.now();
+                    self.catch_up(now).await;
+                    self.complete_tool(returned, now).await;
+                }
                 Next::Command(Some(Command::Shutdown { reply })) => {
                     self.stop_sampler();
                     let _ = reply.send(());
@@ -826,6 +857,11 @@ impl Actor {
     /// Removes the fault of the finished round, then goes on to the next
     /// round, or ends the tournament after its last one.
     async fn clean(&mut self, now: Timestamp) {
+        // The tool calls of the round that still run go first: the removal
+        // of the fault is the last change the round makes to the cluster.
+        if self.postpone_cleanup(now) {
+            return;
+        }
         let Some(Run {
             tournament,
             stage: Stage::Cleaning(cleaning),
@@ -1040,6 +1076,15 @@ impl Actor {
                 reply,
             } => {
                 let _ = reply.send(self.declare(side, round, key, request, args, now).await);
+            }
+            Command::Tool {
+                side,
+                round,
+                key,
+                request,
+                reply,
+            } => {
+                let _ = reply.send(self.rule_tool(side, round, key, request, now).await);
             }
             Command::Shutdown { reply } => {
                 let _ = reply.send(());
@@ -1380,8 +1425,12 @@ impl Actor {
         let mut used = live.used[index(side)];
         let before = rules::budget(limits, used, diagnoses);
         let id = ToolCallId(Uuid::new_v4());
+        let ruling = rule_declare(side, before, &args);
+        // Recorded, answered and published as sent, but for U+0000, which
+        // the database refuses.
+        let args = crate::tools::storable_args(&args);
 
-        match rule_declare(side, before, &args) {
+        match ruling {
             Ruling::Refuse { reason, message } => {
                 if reason != common::RefusalReason::CallBudgetExhausted {
                     used.calls += 1;

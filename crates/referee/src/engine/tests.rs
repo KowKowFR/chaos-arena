@@ -26,6 +26,7 @@ use crate::bus::{EventBus, MemoryEventStore};
 use crate::cluster::{Call, ClusterError, FakeCluster, Operation, Pod};
 use crate::engine::sync::SyncError;
 use crate::faults::Catalogue;
+use crate::tools::prometheus::FakePrometheus;
 
 /// When every test game starts.
 fn start() -> Timestamp {
@@ -97,6 +98,8 @@ struct Game {
     events: Arc<MemoryEventStore>,
     bus: EventBus,
     sync: Arc<RecordingSync>,
+    /// The Prometheus of Blue's `promql`.
+    prometheus: Arc<FakePrometheus>,
 }
 
 impl Game {
@@ -126,10 +129,35 @@ impl Game {
         bus: EventBus,
         clock: Clock,
     ) -> Self {
+        Self::with_cluster(
+            Arc::clone(&cluster) as _,
+            cluster,
+            slo,
+            store,
+            events,
+            bus,
+            clock,
+        )
+        .await
+    }
+
+    /// [`on`](Self::on), with the tools and the faults working on
+    /// `working`, which `cluster` is behind (a cluster that answers late).
+    async fn with_cluster(
+        working: Arc<dyn crate::cluster::Cluster>,
+        cluster: Arc<FakeCluster>,
+        slo: Arc<FakeSlo>,
+        store: Arc<MemoryGameStore>,
+        events: Arc<MemoryEventStore>,
+        bus: EventBus,
+        clock: Clock,
+    ) -> Self {
         let sync = Arc::new(RecordingSync::default());
+        let prometheus = Arc::new(FakePrometheus::new());
         let deps = Deps {
             store: Arc::clone(&store) as Arc<dyn GameStore>,
-            cluster: Arc::clone(&cluster) as _,
+            cluster: working,
+            prometheus: Arc::clone(&prometheus) as _,
             slo: Arc::clone(&slo) as _,
             sync: Arc::clone(&sync) as _,
             scoring: Arc::new(NoScoring),
@@ -148,6 +176,7 @@ impl Game {
             events,
             bus,
             sync,
+            prometheus,
         }
     }
 
@@ -1714,3 +1743,7 @@ async fn the_slo_readings_of_a_round_are_published_and_nothing_else_is() {
     let last = game.events.events().pop().unwrap();
     assert_eq!(last.payload, EventPayload::SloSample(failing()));
 }
+
+// --- Blue's tools ------------------------------------------------------------------
+
+mod tools;
