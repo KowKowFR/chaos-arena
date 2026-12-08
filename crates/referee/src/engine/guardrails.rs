@@ -10,14 +10,22 @@
 //! 5. limit of the kind: `action_limit_reached`, `attempts_exhausted`.
 //!
 //! [`rule_declare`] applies them to a `declare`, the one tool the diagnosis
-//! endpoint carries. The tools endpoint and the guardrails of the other ten
-//! tools (M3-07 to M3-09) extend this function into one that rules on any
-//! [`ToolRequest`](common::agent_api::ToolRequest) and route `declare` to
-//! the same engine operation as the diagnosis endpoint.
+//! endpoint carries. The tools endpoint (M3-09) applies the same order to
+//! the ten other tools: their bounds are [`tools::check`](crate::tools::check),
+//! their execution [`tools::execute`](crate::tools::execute), which refuses a
+//! `declare`: the endpoint sends that one to
+//! [`Engine::declare`](super::Engine::declare), the operation behind the
+//! diagnosis endpoint, which rules on it here.
+//!
+//! A refusal message is escaped and cut like those of the other tools
+//! ([`tools::Refusal`](crate::tools::Refusal)): the message of malformed
+//! arguments quotes what the model wrote.
 
 use common::agent_api::Budget;
 use common::{Diagnosis, RefusalReason, Side, ToolName};
 use serde_json::{Map, Value};
+
+use crate::tools::Refusal;
 
 /// The decision on a `declare`, taken before anything is graded.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -37,7 +45,13 @@ pub enum Ruling {
 /// side has `budget` left in the round.
 #[must_use]
 pub fn rule_declare(side: Side, budget: Budget, args: &Map<String, Value>) -> Ruling {
-    let refuse = |reason, message: String| Ruling::Refuse { reason, message };
+    let refuse = |reason, message: String| {
+        let refusal = Refusal::new(reason, &message);
+        Ruling::Refuse {
+            reason: refusal.reason(),
+            message: refusal.message().to_owned(),
+        }
+    };
 
     if budget.calls.is_exhausted() {
         return refuse(
@@ -147,6 +161,26 @@ mod tests {
             reason(rule_declare(Side::Blue, budget(29, 3), &declare)),
             RefusalReason::AttemptsExhausted
         );
+    }
+
+    #[test]
+    fn a_refusal_quoting_the_model_is_escaped_and_cut_like_any_other() {
+        let long = format!("{}\u{1b}[2J", "x".repeat(1_000));
+        let ruling = rule_declare(
+            Side::Blue,
+            budget(1, 0),
+            &args(json!({ "service": long, "kind": "pod_kill" })),
+        );
+
+        let Ruling::Refuse { reason, message } = ruling else {
+            panic!("graded");
+        };
+        assert_eq!(reason, RefusalReason::InvalidArguments);
+        assert!(
+            message.chars().count() <= crate::tools::MAX_MESSAGE_CHARS,
+            "{message}"
+        );
+        assert!(!message.contains('\u{1b}'), "{message}");
     }
 
     #[test]
