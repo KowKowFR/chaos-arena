@@ -102,6 +102,24 @@
   border: 5px solid var(--option-accent);
 }
 
+/* An option that cannot be selected now: on the inset surface, in the
+   secondary text color, without the hover lift. Nothing is faded, so the
+   text and the reason keep their contrast (design/DESIGN.md §1). */
+.unavailable {
+  background: var(--sf2);
+  color: var(--mu);
+  cursor: not-allowed;
+}
+
+.unavailable:hover {
+  transform: none;
+  box-shadow: var(--option-ring);
+}
+
+.unavailable .dot {
+  background: transparent;
+}
+
 .body {
   flex: 1;
   min-width: 0;
@@ -129,6 +147,15 @@
   margin-top: 2px;
   color: var(--mu);
   font-size: 12.5px;
+}
+
+/* Why an option is unavailable. */
+.reason {
+  display: block;
+  margin-top: 4px;
+  color: var(--mu);
+  font-size: 12.5px;
+  font-weight: 500;
 }
 
 .trailing {
@@ -164,6 +191,12 @@
   grid-column: 1 / -1;
   margin-top: 6px;
   line-height: 1.5;
+}
+
+.cards .reason {
+  grid-row: 3;
+  grid-column: 1 / -1;
+  margin-top: 6px;
 }
 
 .cards .trailing {

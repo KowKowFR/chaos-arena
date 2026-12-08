@@ -1,0 +1,107 @@
+/* Fault toggles of the rules card (design/reference/02-new-match.dc.html). */
+.faults {
+  padding: 20px 24px 24px;
+}
+
+.header {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 4px 12px;
+  color: var(--mu);
+  font-size: 13px;
+}
+
+.title,
+.count {
+  margin: 0;
+}
+
+.count {
+  font-family: var(--font-mono);
+}
+
+/* min() lets a toggle shrink below 200 px on a narrow phone. */
+.grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(200px, 100%), 1fr));
+  gap: 8px;
+  margin-top: 12px;
+}
+
+/* One toggle: a row like an option row, the switch first. The transition
+   repeats the theme color transitions of the tokens, which a `transition`
+   here would otherwise drop. */
+.toggle {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-width: 0;
+  padding: 12px 14px;
+  border: 1px solid var(--bd);
+  border-radius: var(--radius-md);
+  background: var(--sf);
+  color: var(--tx);
+  line-height: 1.3;
+  text-align: left;
+  transition:
+    transform 0.35s var(--ease-out),
+    border-color 0.25s,
+    background-color 0.25s,
+    box-shadow 0.3s,
+    color 0.45s ease;
+}
+
+.toggle:hover {
+  transform: translateY(-2px);
+  box-shadow: var(--sh);
+}
+
+/* A fault Red may not use: on the inset surface, in the secondary text
+   color. The mockup fades the whole row to 55 % instead, which takes the
+   text under the 4.5:1 contrast of design/DESIGN.md §1. */
+.off {
+  background: var(--sf2);
+  color: var(--mu);
+}
+
+/* The last fault allowed: it cannot be turned off. */
+.locked {
+  cursor: not-allowed;
+}
+
+.locked:hover {
+  transform: none;
+  box-shadow: none;
+}
+
+.text {
+  min-width: 0;
+}
+
+.label {
+  display: block;
+  font-size: 14px;
+  font-weight: 500;
+}
+
+.technique {
+  display: block;
+  margin-top: 2px;
+  color: var(--mu);
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+}
+
+.hint {
+  margin: 12px 0 0;
+  color: var(--mu);
+  font-size: 12.5px;
+}
+
+/* Empty while more than one fault is allowed. It stays in the page, as a
+   live region that is already there when its text appears. */
+.hint:empty {
+  margin: 0;
+}

@@ -19,13 +19,15 @@ The [planner](../.github/scripts/release/plan.py) gives each image its inputs, r
 
 | A change to | Rebuilds |
 | --- | --- |
-| `Dockerfile`, `.dockerignore`, `.github/scripts/release/build-image.sh` (the build command) | every image |
-| `Cargo.lock`, `Cargo.toml`, the `Cargo.toml` of any crate, `.cargo/`, `migrations/`, a file of `crates/` outside any crate | every image: `cargo build --workspace` unifies the features of the dependencies across crates |
+| `.github/scripts/release/build-image.sh` (the build command) | every image |
+| `Dockerfile`, `.dockerignore` | every Rust image |
+| `Cargo.lock`, `Cargo.toml`, the `Cargo.toml` of any crate, `.cargo/`, `migrations/`, a file of `crates/` outside any crate | every Rust image: `cargo build --workspace` unifies the features of the dependencies across crates |
 | a file of a crate (sources, `build.rs`, `migrations/`, `prompts/`) | the images of the binaries built from that crate, directly or through its normal and build dependencies, from `cargo metadata` (today `observability` → `gateway`, `tasks`, `notifier`; `common` → `referee`, `agents`) |
 | the `tests/`, `benches/` or `examples/` folder of a crate | nothing |
-| anything outside the build context: `docs/`, `web/`, `design/`, `rust-toolchain.toml` (the builder image provides the compiler), the workflows | nothing |
+| a file of `web/` (the app, its dependencies, `web/Dockerfile`, `web/nginx/`), `design/tokens.css` | the web image |
+| anything else: `docs/`, the rest of `design/`, `rust-toolchain.toml` (the builder image provides the compiler), the workflows | nothing |
 
-A new crate, binary or context folder needs no change to the planner: the binaries come from `cargo metadata` and the build context from `.dockerignore`. Each binary gets an image; the web image (M5-16) will be declared in `EXTRA_IMAGES` of `plan.py`, with its own Dockerfile and inputs.
+A new crate, binary or context folder needs no change to the planner: the binaries come from `cargo metadata` and the build context from `.dockerignore`. Each binary gets an image. The web image is declared in `EXTRA_IMAGES` of `plan.py`, with its Dockerfile and its inputs; it is built from the root of the repository, because `web/Dockerfile` copies `design/tokens.css` as well as `web/` ([container-images.md](container-images.md#the-web-image)).
 
 **What a change is compared with: the registry, not the previous commit.** All the commits of `main` since the inputs of an image last changed describe the same image. If GHCR has the image under one of them, the image is up to date and keeps that tag; otherwise it is built and tagged with the commit being released. As a result:
 
@@ -48,7 +50,7 @@ The workflow defaults to `contents: read`; each job narrows or widens that:
 
 ## Build, scan, push
 
-1. **Build** into the Docker engine of the runner, nothing pushed: Buildx, the [`Dockerfile`](../Dockerfile) (`cargo-chef`), the GitHub Actions cache scope `image-deps` shared with the `images` job of `ci.yml`. The dependency layer is compiled once per `Cargo.lock` and reused by every image. The labels `org.opencontainers.image.title`, `.source` and `.revision` are stamped. Images are `linux/amd64`.
+1. **Build** into the Docker engine of the runner, nothing pushed: Buildx, the [`Dockerfile`](../Dockerfile) (`cargo-chef`), the GitHub Actions cache scope `image-deps` shared with the `images` job of `ci.yml`. The dependency layer is compiled once per `Cargo.lock` and reused by every image. The labels `org.opencontainers.image.title`, `.source` and `.revision` are stamped. Images are `linux/amd64`. The web image comes from [`web/Dockerfile`](../web/Dockerfile) instead (`npm ci` and the Vite build, then nginx), without the dependency layer or a layer cache: the `web-image` job of `ci.yml` builds it in about 25 seconds.
 2. **Scan** with [Trivy](https://github.com/aquasecurity/trivy), downloaded at a pinned version and checked against its SHA-256. The high and critical vulnerabilities go to the job summary.
 3. **Gate**: the job fails, and the image is not pushed, if it has a **critical vulnerability that a fixed version solves**. Critical vulnerabilities with no fix anywhere yet do not block releases, so that a flaw in the distroless base the team cannot fix does not stop every release; they show as a warning and in the summary.
 4. **Push** with the `GITHUB_TOKEN`, only after the scan, and only if the tag does not exist yet. The packages are private (pulling them is M1-14).
@@ -65,10 +67,10 @@ The tags live in the `images:` section of the kustomization that deploys each se
 - a **manual run** writes the newest image of every service;
 - a tag only **moves forward**: an entry that already names a later commit is left alone;
 - a tag is written only if the image is in the registry;
-- an image **without an entry is skipped with a notice**: `referee`, `agents` and `eval` today. The pull request that deploys a service in arena-deploy adds its entry with `newTag: unreleased`; the next release that publishes an image, or a manual run, fills it. Writing the entry from CI would decide where and how a service is deployed, which belongs in a reviewed pull request;
+- an image **without an entry is skipped with a notice**: `referee`, `agents` and `eval` today. The web image has its entry, `ghcr.io/kowkowfr/chaos-arena-web` in `arena-system/kustomization.yaml`, at `unreleased` until its first release fills it. The pull request that deploys a service in arena-deploy adds its entry with `newTag: unreleased`; the next release that publishes an image, or a manual run, fills it. Writing the entry from CI would decide where and how a service is deployed, which belongs in a reviewed pull request;
 - everything goes into **one commit per release**, by `github-actions[bot]`, titled `chore(images): deploy chaos-arena <commit>`, with the old and new tags in its body. If `main` of arena-deploy moved meanwhile, the update is computed again on the new tip and pushed again, never forced. No change, no commit.
 
-The first update re-indents the `resources:` list of `arena/kustomization.yaml` once: that is how `kustomize edit` writes the file.
+The first update of a kustomization (`arena/`, `arena-system/`) re-indents its `resources:` list once: that is how `kustomize edit` writes the file.
 
 ## The deployment token
 
@@ -120,8 +122,9 @@ Each job is billed rounded up to the minute. Measured on the dry runs of the pul
 
 | The merge changes | Jobs | Billed minutes |
 | --- | --- | --- |
-| only `docs/`, `web/` or `design/`, or only tests | `plan` | 1 |
+| only `docs/` or `design/` other than `tokens.css`, or only tests | `plan` | 1 |
 | one service, dependency layer cached | `plan`, one `build`, `deploy` | 4 (3 without the token) |
+| `web/` or `design/tokens.css` (the web image) | `plan`, one `build`, `deploy` | 4 (3 without the token) |
 | `observability` (three services) | `plan`, three `build`, `deploy` | 8 |
 | `Cargo.lock`, a manifest or the `Dockerfile` (six images) | `plan` with the dependency layer (cached when `ci.yml` built it first, about 6 minutes otherwise), six `build`, `deploy` | 14, or about 20 when the dependencies are compiled |
 | a pull request that changes the release scripts | `test` | 1 |

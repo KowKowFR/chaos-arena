@@ -1,0 +1,54 @@
+/* "Blue efficiency by model" (design/reference/06-usage.dc.html): one bar
+   per model, 16 px apart, each with its figure and a note. */
+.subtitle {
+  margin: 4px 0 0;
+  color: var(--mu);
+  font-size: 12.5px;
+}
+
+.rows {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  margin: 18px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.row {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 13.5px;
+}
+
+.model {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.value {
+  font-family: var(--font-mono);
+  white-space: nowrap;
+}
+
+/* Bars (design/DESIGN.md §5): an 8 px --sf2 track; the fill grows with the
+   count-up on load and when the period changes. */
+.track {
+  height: 8px;
+  margin-top: 7px;
+  overflow: hidden;
+  border-radius: 4px;
+  background: var(--sf2);
+}
+
+.fill {
+  height: 100%;
+  border-radius: 4px;
+}
+
+.note {
+  margin: 5px 0 0;
+  color: var(--mu);
+  font-size: 12px;
+}

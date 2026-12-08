@@ -1,4 +1,5 @@
 import { memo, useId, useState } from "react";
+import { previewOutput } from "../../../format/text.ts";
 import { messages } from "../../../i18n/index.ts";
 import type { ToolCallLive } from "../../../live/index.ts";
 import { classNames } from "../../../ui/classNames.ts";
@@ -12,7 +13,6 @@ import {
   reasonLabel,
 } from "./labels.ts";
 import { searchEntry, type SearchOutcome } from "./searchEntry.ts";
-import { previewOutput } from "./text.ts";
 
 const t = messages.live.searches;
 

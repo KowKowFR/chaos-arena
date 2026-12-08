@@ -1,0 +1,90 @@
+/* Side cards of design/reference/05-replay.dc.html: "Points at this step"
+   and "Analysis". The card surface comes from Card (design/DESIGN.md §4). */
+.card {
+  padding: 20px 22px;
+}
+
+/* Card title: 15 px / 500. */
+.title {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 500;
+}
+
+.withIcon {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.bulb {
+  flex: none;
+  color: var(--gr);
+}
+
+/* The two sides, 14 px apart. */
+.points {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  margin: 16px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.row {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 13.5px;
+}
+
+.side {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.value {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Bar (DESIGN.md §4 and §5): 6 px track; the fill moves in .6 s, as in the
+   mockup, when the step changes. */
+.track {
+  height: 6px;
+  margin-top: 7px;
+  overflow: hidden;
+  border-radius: 3px;
+  background: var(--sf2);
+}
+
+.fill {
+  height: 100%;
+  border-radius: 3px;
+  transition: width 0.6s var(--ease-out);
+}
+
+.red {
+  background: var(--re);
+}
+
+.blue {
+  background: var(--bl);
+}
+
+/* Analysis: 14.5 px, line-height 1.6, what went wrong muted. */
+.paragraph {
+  margin: 12px 0 0;
+  color: var(--mu);
+  font-size: 14.5px;
+  line-height: 1.6;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+
+/* The fix, last, in the text color. */
+.fix {
+  color: var(--tx);
+}

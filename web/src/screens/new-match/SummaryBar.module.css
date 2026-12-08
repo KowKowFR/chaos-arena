@@ -1,0 +1,111 @@
+/* Summary bar (design/reference/02-new-match.dc.html). It looks sticky, with
+   the raised card of the mockup, and scrolls with the page as the mockup
+   does. A failed launch is reported under it. */
+.area {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+/* The button goes under the summary when the bar is too narrow for both. */
+.bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 18px 20px 18px 24px;
+}
+
+.summary {
+  min-width: 0;
+}
+
+.matchup {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin: 0;
+  font-size: 15.5px;
+  font-weight: 500;
+}
+
+.player {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.versus {
+  color: var(--mu);
+  font-weight: 400;
+}
+
+.details {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  margin: 4px 0 0;
+  color: var(--mu);
+  font-size: 13px;
+}
+
+/* Why the match cannot start yet. */
+.problems {
+  margin: 8px 0 0;
+  padding: 0;
+  color: var(--mu);
+  font-size: 13px;
+  line-height: 1.5;
+  list-style: none;
+}
+
+/* Primary button (design/DESIGN.md §4). The transition repeats the theme
+   color transitions of the tokens, which a `transition` here would
+   otherwise drop. */
+.launch {
+  padding: 12px 20px;
+  border: none;
+  border-radius: var(--radius-md);
+  background: var(--tx);
+  color: var(--bg);
+  font-size: 15px;
+  font-weight: 500;
+  line-height: 1.3;
+  transition:
+    transform 0.3s var(--ease-out),
+    opacity 0.2s,
+    background-color 0.45s ease,
+    color 0.45s ease;
+}
+
+.launch:hover {
+  transform: translateY(-1px);
+  opacity: 0.9;
+}
+
+/* Waiting: a rule is broken, or the match is starting. */
+.launch[aria-disabled="true"] {
+  cursor: not-allowed;
+  opacity: 0.45;
+  transform: none;
+}
+
+.launch.pending {
+  cursor: progress;
+}
+
+/* Secondary button (design/DESIGN.md §4): the way to the Live screen next
+   to a failed launch. */
+.link {
+  padding: 12px 20px;
+  border: 1px solid var(--bd);
+  border-radius: var(--radius-md);
+  background: var(--sf);
+  color: var(--tx);
+  font-weight: 500;
+  line-height: 1.3;
+  text-decoration: none;
+}
