@@ -7,4 +7,5 @@
 
 pub mod blue_prompt;
 pub mod llm;
+pub mod random_red;
 pub mod referee_client;

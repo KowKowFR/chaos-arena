@@ -12,7 +12,12 @@ use axum::extract::State;
 use axum::http::{HeaderMap, HeaderValue, Method, Request, StatusCode, Uri};
 use axum::response::Response;
 use axum::Router;
-use gateway::{app, Config, TasksClient, REQUEST_ID_HEADER, TASKS_URL_VAR, UPSTREAM_TIMEOUT_VAR};
+use gateway::{
+    app, Config, TasksClient, READINESS_TIMEOUT_VAR, REQUEST_ID_HEADER, TASKS_URL_VAR,
+    UPSTREAM_TIMEOUT_VAR,
+};
+use observability::logging::{self, MemoryWriter};
+use observability::LogConfig;
 use serde_json::{json, Value};
 use tokio::net::TcpListener;
 use tower::ServiceExt;
@@ -127,13 +132,25 @@ impl Upstream {
 
 /// Builds the gateway the way `main` does, from environment-style variables.
 fn gateway(tasks_url: &str, timeout_ms: u64) -> Router {
+    gateway_with_readiness_timeout(tasks_url, timeout_ms, 1_000)
+}
+
+fn gateway_with_readiness_timeout(
+    tasks_url: &str,
+    timeout_ms: u64,
+    readiness_timeout_ms: u64,
+) -> Router {
     let config = Config::from_vars(|name| match name {
         TASKS_URL_VAR => Some(tasks_url.to_owned()),
         UPSTREAM_TIMEOUT_VAR => Some(timeout_ms.to_string()),
+        READINESS_TIMEOUT_VAR => Some(readiness_timeout_ms.to_string()),
         _ => None,
     })
     .unwrap();
-    app(TasksClient::new(config.tasks_url, config.upstream_timeout).unwrap())
+    app(
+        TasksClient::new(config.tasks_url, config.upstream_timeout).unwrap(),
+        config.readiness_timeout,
+    )
 }
 
 fn request(method: Method, uri: &str) -> Request<Body> {
@@ -572,4 +589,274 @@ async fn a_path_outside_the_proxied_routes_is_not_forwarded() {
         assert!(response.headers().contains_key(REQUEST_ID_HEADER), "{uri}");
     }
     assert_eq!(upstream.request_count(), 0);
+}
+
+async fn json_of(response: Response) -> Value {
+    serde_json::from_slice(&body_of(response).await).unwrap()
+}
+
+#[tokio::test]
+async fn the_gateway_is_alive_whatever_the_state_of_the_tasks_service() {
+    let response = gateway(&refusing_url().await, 1_000)
+        .oneshot(request(Method::GET, "/healthz"))
+        .await
+        .unwrap();
+
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(
+        json_of(response).await,
+        json!({ "status": "ok", "service": "gateway" })
+    );
+}
+
+#[tokio::test]
+async fn the_gateway_is_ready_when_the_tasks_service_answers_its_liveness_probe() {
+    let upstream = Upstream::start(Reply::json(StatusCode::OK, r#"{"status":"ok"}"#)).await;
+
+    let response = gateway(&upstream.url(), 1_000)
+        .oneshot(request(Method::GET, "/readyz"))
+        .await
+        .unwrap();
+
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(
+        json_of(response).await,
+        json!({ "status": "ready", "checks": { "tasks": "ok" } })
+    );
+    let received = upstream.single_request();
+    assert_eq!(received.method, Method::GET);
+    assert_eq!(received.uri, "/healthz");
+}
+
+#[tokio::test]
+async fn the_gateway_is_not_ready_when_the_tasks_service_is_unreachable() {
+    let response = gateway(&refusing_url().await, 1_000)
+        .oneshot(request(Method::GET, "/readyz"))
+        .await
+        .unwrap();
+
+    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(
+        json_of(response).await,
+        json!({
+            "status": "not_ready",
+            "checks": { "tasks": "connection failed" },
+            "error": "tasks: connection failed",
+        })
+    );
+}
+
+#[tokio::test]
+async fn the_gateway_is_not_ready_when_the_tasks_service_answers_an_error() {
+    let upstream = Upstream::start(Reply::new(StatusCode::INTERNAL_SERVER_ERROR, "")).await;
+
+    let response = gateway(&upstream.url(), 1_000)
+        .oneshot(request(Method::GET, "/readyz"))
+        .await
+        .unwrap();
+
+    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(json_of(response).await["error"], "tasks: answered 500");
+}
+
+#[tokio::test]
+async fn the_gateway_is_not_ready_when_the_tasks_service_is_too_slow() {
+    let upstream =
+        Upstream::start(Reply::new(StatusCode::OK, "").after(Duration::from_secs(5))).await;
+    let started = Instant::now();
+
+    let response = gateway_with_readiness_timeout(&upstream.url(), 5_000, 100)
+        .oneshot(request(Method::GET, "/readyz"))
+        .await
+        .unwrap();
+
+    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(
+        json_of(response).await["error"],
+        "tasks: no answer within 100 ms"
+    );
+    assert!(started.elapsed() < Duration::from_secs(2));
+}
+
+#[tokio::test]
+async fn repeated_readiness_probes_reach_the_tasks_service_once() {
+    let upstream = Upstream::start(Reply::new(StatusCode::OK, "")).await;
+    let gateway = gateway(&upstream.url(), 1_000);
+
+    for _ in 0..20 {
+        let response = gateway
+            .clone()
+            .oneshot(request(Method::GET, "/readyz"))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+    }
+
+    assert_eq!(upstream.request_count(), 1);
+}
+
+#[tokio::test]
+async fn the_probes_are_answered_by_the_gateway_and_never_proxied() {
+    let upstream = Upstream::start(Reply::json(StatusCode::IM_A_TEAPOT, "{}")).await;
+    let gateway = gateway(&upstream.url(), 1_000);
+
+    let response = gateway
+        .clone()
+        .oneshot(request(Method::GET, "/healthz"))
+        .await
+        .unwrap();
+
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(upstream.request_count(), 0);
+}
+
+async fn metrics_of(gateway: &Router) -> String {
+    let response = gateway
+        .clone()
+        .oneshot(request(Method::GET, "/metrics"))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    String::from_utf8(body_of(response).await.to_vec()).unwrap()
+}
+
+fn requests_total(method: &str, route: &str, status: u16, count: u64) -> String {
+    format!(
+        "http_server_requests_total{{method=\"{method}\",route=\"{route}\",status=\"{status}\"}} {count}\n"
+    )
+}
+
+#[tokio::test]
+async fn proxied_requests_are_counted_by_route_template_and_upstream_status() {
+    let upstream = Upstream::start(Reply::json(StatusCode::NOT_FOUND, "{}")).await;
+    let gateway = gateway(&upstream.url(), 1_000);
+
+    for uri in ["/api/tasks/1", "/api/tasks/2?fields=id", "/api/tasks"] {
+        gateway
+            .clone()
+            .oneshot(request(Method::GET, uri))
+            .await
+            .unwrap();
+    }
+
+    let text = metrics_of(&gateway).await;
+    assert!(
+        text.contains(&requests_total("GET", "/api/tasks/{id}", 404, 2)),
+        "{text}"
+    );
+    assert!(
+        text.contains(&requests_total("GET", "/api/tasks", 404, 1)),
+        "{text}"
+    );
+    assert!(!text.contains("/api/tasks/1"), "{text}");
+    // The scrape itself is answered by the gateway and not proxied.
+    assert_eq!(upstream.request_count(), 3);
+}
+
+#[tokio::test]
+async fn the_answers_of_the_gateway_itself_are_counted_as_errors() {
+    let slow =
+        Upstream::start(Reply::json(StatusCode::OK, "[]").after(Duration::from_secs(5))).await;
+    let timing_out = gateway(&slow.url(), 100);
+    let unreachable = gateway(&refusing_url().await, 1_000);
+
+    timing_out
+        .clone()
+        .oneshot(request(Method::GET, "/api/tasks"))
+        .await
+        .unwrap();
+    unreachable
+        .clone()
+        .oneshot(request(Method::POST, "/api/tasks"))
+        .await
+        .unwrap();
+    unreachable
+        .clone()
+        .oneshot(request(Method::GET, "/somewhere/else"))
+        .await
+        .unwrap();
+
+    let text = metrics_of(&timing_out).await;
+    assert!(
+        text.contains(&requests_total("GET", "/api/tasks", 504, 1)),
+        "{text}"
+    );
+    // The request was cut at the timeout of 100 ms: it took longer than 0.1 s.
+    let bucket = |le: &str| {
+        format!(
+            "http_server_request_duration_seconds_bucket{{method=\"GET\",route=\"/api/tasks\",status=\"504\",le=\"{le}\"}}"
+        )
+    };
+    assert!(text.contains(&format!("{} 0\n", bucket("0.1"))), "{text}");
+    assert!(text.contains(&format!("{} 1\n", bucket("+Inf"))), "{text}");
+
+    let text = metrics_of(&unreachable).await;
+    assert!(
+        text.contains(&requests_total("POST", "/api/tasks", 502, 1)),
+        "{text}"
+    );
+    assert!(
+        text.contains(&requests_total("GET", "unmatched", 404, 1)),
+        "{text}"
+    );
+}
+
+#[tokio::test]
+async fn probes_and_scrapes_do_not_appear_in_the_request_metrics() {
+    let upstream = Upstream::start(Reply::new(StatusCode::OK, "")).await;
+    let gateway = gateway(&upstream.url(), 1_000);
+
+    for uri in ["/healthz", "/readyz", "/metrics"] {
+        let response = gateway
+            .clone()
+            .oneshot(request(Method::GET, uri))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK, "{uri}");
+    }
+
+    let text = metrics_of(&gateway).await;
+    assert!(!text.contains("http_server_requests_total{"), "{text}");
+}
+
+#[tokio::test]
+async fn an_upstream_failure_is_logged_with_the_request_id() {
+    let output = MemoryWriter::new();
+    let dispatch = logging::dispatch("gateway", &LogConfig::default(), output.clone());
+    let _guard = tracing::dispatcher::set_default(&dispatch);
+
+    gateway(&refusing_url().await, 1_000)
+        .oneshot(
+            Request::builder()
+                .uri("/api/tasks/42?token=hidden")
+                .header(REQUEST_ID_HEADER, "down-7")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+
+    let lines: Vec<Value> = output
+        .lines()
+        .iter()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    assert_eq!(lines.len(), 2, "{lines:?}");
+    assert_eq!(lines[0]["message"], "upstream call failed");
+    assert_eq!(lines[0]["timeout_ms"], 1_000);
+    assert!(lines[0]["error"]
+        .as_str()
+        .unwrap()
+        .starts_with("the tasks service could not be reached"));
+    assert_eq!(lines[1]["message"], "request completed");
+    assert_eq!(lines[1]["status"], 502);
+    for line in &lines {
+        assert_eq!(line["level"], "WARN");
+        assert_eq!(line["service"], "gateway");
+        assert_eq!(line["request_id"], "down-7");
+        assert_eq!(line["method"], "GET");
+        assert_eq!(line["route"], "/api/tasks/{id}");
+    }
+    // The query string of a request never reaches the logs.
+    assert!(!output.lines().join("\n").contains("hidden"));
 }

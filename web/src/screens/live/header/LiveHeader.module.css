@@ -1,0 +1,52 @@
+/* Header of the Live screen (design/reference/03-live.dc.html): status and
+   round on the left, the phase timeline, the clock on the right. The three
+   wrap under each other when the row is too narrow. */
+.header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 18px;
+}
+
+.meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  margin: 0;
+  color: var(--mu);
+  font-size: 13px;
+}
+
+/* Room for the live dot inside the badge. */
+.badge {
+  gap: 7px;
+}
+
+/* Live dot (design/DESIGN.md §4): 6 px, pulsing with `.ca-live`. */
+.dot {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--re);
+}
+
+/* "Round 07": 30 px / 600 / -0.035em. */
+.round {
+  margin: 10px 0 0;
+  font-size: 30px;
+  font-weight: 600;
+  letter-spacing: -0.035em;
+}
+
+.noRound {
+  color: var(--mu);
+}
+
+.timeline {
+  flex: 1 1 420px;
+  min-width: 0;
+  max-width: 560px;
+}

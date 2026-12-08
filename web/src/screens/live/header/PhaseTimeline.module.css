@@ -1,0 +1,64 @@
+/* Phase timeline (design/reference/03-live.dc.html): six equal segments, a
+   4 px track each, the name under it. */
+.timeline {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.track {
+  display: block;
+  height: 4px;
+  overflow: hidden;
+  border-radius: 2px;
+  background: var(--sf2);
+}
+
+/* Phase progress (design/DESIGN.md §5): the fill animates its width over
+   0.5 s, ease-out. The color keeps the theme transition of the tokens. */
+.fill {
+  display: block;
+  width: 0;
+  height: 100%;
+  border-radius: 2px;
+  background: var(--tx);
+  transition:
+    width 0.5s var(--ease-out),
+    background-color 0.45s ease;
+}
+
+.done .fill {
+  width: 100%;
+}
+
+/* The mockup fills the current segment to 55 %: under way, with no claim
+   about how far. */
+.current .fill {
+  width: 55%;
+}
+
+.label {
+  display: block;
+  margin-top: 6px;
+  overflow: hidden;
+  color: var(--mu);
+  font-size: 11.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The current segment is told by weight and by its half-filled track, not
+   by color alone. */
+.current .label {
+  color: var(--tx);
+  font-weight: 500;
+}
+
+/* A segment the round never went through: an empty track would read as
+   "still to come". */
+.skipped .label {
+  text-decoration: line-through;
+}

@@ -1,14 +1,37 @@
 //! Target app: public entry point that proxies requests to the tasks service.
 
+use std::process::ExitCode;
+
 use anyhow::Context;
-use gateway::{app, Config, TasksClient};
+use gateway::{app, log_config, Config, ConfigError, TasksClient, SERVICE};
+use observability::logging;
 use tokio::net::TcpListener;
 
-#[tokio::main]
-async fn main() -> anyhow::Result<()> {
-    tracing_subscriber::fmt::init();
+fn main() -> ExitCode {
+    let config = Config::from_env();
+    // An invalid configuration must still be reported in the log format that
+    // was asked for; the default (JSON) applies when that part is invalid too.
+    let log = match &config {
+        Ok(config) => config.log,
+        Err(_) => log_config(|name| std::env::var(name).ok()).unwrap_or_default(),
+    };
+    if let Err(error) = logging::init(SERVICE, &log) {
+        eprintln!("{SERVICE}: {error}");
+        return ExitCode::FAILURE;
+    }
 
-    let config = Config::from_env().context("invalid configuration")?;
+    match run(config) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            tracing::error!(error = %format!("{error:#}"), "gateway failed");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+#[tokio::main]
+async fn run(config: Result<Config, ConfigError>) -> anyhow::Result<()> {
+    let config = config.context("invalid configuration")?;
     let tasks = TasksClient::new(config.tasks_url.clone(), config.upstream_timeout)?;
 
     let listener = TcpListener::bind(config.listen_addr)
@@ -18,10 +41,11 @@ async fn main() -> anyhow::Result<()> {
         listen_addr = %config.listen_addr,
         tasks_url = %config.tasks_url,
         upstream_timeout_ms = config.upstream_timeout.as_millis(),
+        readiness_timeout_ms = config.readiness_timeout.as_millis(),
         "gateway listening"
     );
 
-    axum::serve(listener, app(tasks))
+    axum::serve(listener, app(tasks, config.readiness_timeout))
         .with_graceful_shutdown(shutdown_signal()?)
         .await
         .context("server error")?;

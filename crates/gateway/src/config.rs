@@ -3,6 +3,10 @@
 use std::net::SocketAddr;
 use std::time::Duration;
 
+use observability::{
+    parse_readiness_timeout, LogConfig, DEFAULT_READINESS_TIMEOUT, LOG_FORMAT_VAR, LOG_LEVEL_VAR,
+    READINESS_TIMEOUT_VAR,
+};
 use reqwest::Url;
 
 /// Address the gateway listens on: `LISTEN_ADDR`.
@@ -27,6 +31,12 @@ pub struct Config {
     /// Total time allowed for one upstream call, from connecting to reading
     /// the last byte of the response body.
     pub upstream_timeout: Duration,
+    /// Time allowed for the `tasks` service to answer the readiness check:
+    /// `READINESS_TIMEOUT_MS`, 1000 when the variable is not set.
+    pub readiness_timeout: Duration,
+    /// Log output: `LOG_FORMAT` (`json` or `text`, `json` when the variable
+    /// is not set) and `LOG_LEVEL` (`info` when the variable is not set).
+    pub log: LogConfig,
 }
 
 /// A configuration variable is missing or cannot be used.
@@ -80,12 +90,40 @@ impl Config {
             Some(value) => parse_upstream_timeout(&value)?,
             None => DEFAULT_UPSTREAM_TIMEOUT,
         };
+        let readiness_timeout = match var(READINESS_TIMEOUT_VAR) {
+            Some(value) => {
+                parse_readiness_timeout(&value).map_err(|reason| ConfigError::Invalid {
+                    name: READINESS_TIMEOUT_VAR,
+                    value,
+                    reason,
+                })?
+            }
+            None => DEFAULT_READINESS_TIMEOUT,
+        };
         Ok(Self {
             listen_addr,
             tasks_url,
             upstream_timeout,
+            readiness_timeout,
+            log: log_config(&var)?,
         })
     }
+}
+
+/// Reads `LOG_FORMAT` and `LOG_LEVEL` through `var`.
+///
+/// `main` calls it on its own when the rest of the configuration is
+/// invalid, so the error is still logged in the format that was asked for.
+pub fn log_config(var: impl Fn(&str) -> Option<String>) -> Result<LogConfig, ConfigError> {
+    LogConfig::from_values(
+        var(LOG_FORMAT_VAR).as_deref(),
+        var(LOG_LEVEL_VAR).as_deref(),
+    )
+    .map_err(|err| ConfigError::Invalid {
+        name: err.name,
+        value: err.value,
+        reason: err.reason,
+    })
 }
 
 fn parse_listen_addr(value: &str) -> Result<SocketAddr, ConfigError> {
@@ -136,6 +174,9 @@ fn parse_upstream_timeout(value: &str) -> Result<Duration, ConfigError> {
 
 #[cfg(test)]
 mod tests {
+    use observability::LogFormat;
+    use tracing::Level;
+
     use super::*;
 
     fn config(vars: &[(&str, &str)]) -> Result<Config, ConfigError> {
@@ -153,6 +194,9 @@ mod tests {
         assert_eq!(config.listen_addr, "0.0.0.0:8080".parse().unwrap());
         assert_eq!(config.tasks_url.as_str(), "http://tasks:8080/");
         assert_eq!(config.upstream_timeout, Duration::from_millis(2000));
+        assert_eq!(config.readiness_timeout, Duration::from_millis(1000));
+        assert_eq!(config.log.format, LogFormat::Json);
+        assert_eq!(config.log.level, Level::INFO);
     }
 
     #[test]
@@ -161,6 +205,9 @@ mod tests {
             (LISTEN_ADDR_VAR, "127.0.0.1:9000"),
             (TASKS_URL_VAR, "https://tasks.arena.svc:8443/internal"),
             (UPSTREAM_TIMEOUT_VAR, "250"),
+            (READINESS_TIMEOUT_VAR, "400"),
+            (LOG_FORMAT_VAR, "text"),
+            (LOG_LEVEL_VAR, "debug"),
         ])
         .unwrap();
 
@@ -170,6 +217,29 @@ mod tests {
             "https://tasks.arena.svc:8443/internal"
         );
         assert_eq!(config.upstream_timeout, Duration::from_millis(250));
+        assert_eq!(config.readiness_timeout, Duration::from_millis(400));
+        assert_eq!(config.log.format, LogFormat::Text);
+        assert_eq!(config.log.level, Level::DEBUG);
+    }
+
+    #[test]
+    fn an_unknown_log_format_or_level_is_rejected() {
+        for (name, value) in [(LOG_FORMAT_VAR, "xml"), (LOG_LEVEL_VAR, "loud")] {
+            let err = config(&[(TASKS_URL_VAR, "http://tasks:8080"), (name, value)]).unwrap_err();
+
+            assert!(
+                matches!(&err, ConfigError::Invalid { name: invalid, .. } if *invalid == name),
+                "{name}={value:?} gave {err:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_log_settings_can_be_read_without_the_rest_of_the_configuration() {
+        let log = log_config(|name| (name == LOG_FORMAT_VAR).then(|| "text".to_owned())).unwrap();
+
+        assert_eq!(log.format, LogFormat::Text);
+        assert_eq!(log.level, Level::INFO);
     }
 
     #[test]
@@ -226,23 +296,16 @@ mod tests {
 
     #[test]
     fn a_timeout_that_is_not_a_positive_number_of_milliseconds_is_rejected() {
-        for value in ["", "0", "-5", "1.5", "2s"] {
-            let err = config(&[
-                (TASKS_URL_VAR, "http://tasks:8080"),
-                (UPSTREAM_TIMEOUT_VAR, value),
-            ])
-            .unwrap_err();
+        for name in [UPSTREAM_TIMEOUT_VAR, READINESS_TIMEOUT_VAR] {
+            for value in ["", "0", "-5", "1.5", "2s"] {
+                let err =
+                    config(&[(TASKS_URL_VAR, "http://tasks:8080"), (name, value)]).unwrap_err();
 
-            assert!(
-                matches!(
-                    err,
-                    ConfigError::Invalid {
-                        name: UPSTREAM_TIMEOUT_VAR,
-                        ..
-                    }
-                ),
-                "{value:?} gave {err:?}"
-            );
+                assert!(
+                    matches!(&err, ConfigError::Invalid { name: invalid, .. } if *invalid == name),
+                    "{name}={value:?} gave {err:?}"
+                );
+            }
         }
     }
 

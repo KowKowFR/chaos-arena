@@ -1,11 +1,16 @@
 //! Configuration, read from environment variables and validated at startup.
 //!
-//! | Variable       | Required | Default        | Accepted values                                 |
-//! |----------------|----------|----------------|-------------------------------------------------|
-//! | `LISTEN_ADDR`  | no       | `0.0.0.0:8080` | IP address and port                             |
-//! | `LOG_FORMAT`   | no       | `text`         | `text`, `json`                                  |
-//! | `LOG_LEVEL`    | no       | `info`         | `trace`, `debug`, `info`, `warn`, `error`       |
-//! | `DATABASE_URL` | yes      |                | `postgres://user:password@host:port/database`   |
+//! | Variable               | Required | Default        | Accepted values                               |
+//! |------------------------|----------|----------------|-----------------------------------------------|
+//! | `LISTEN_ADDR`          | no       | `0.0.0.0:8080` | IP address and port                           |
+//! | `LOG_FORMAT`           | no       | `text`         | `text`, `json`                                |
+//! | `LOG_LEVEL`            | no       | `info`         | `trace`, `debug`, `info`, `warn`, `error`     |
+//! | `DATABASE_URL`         | yes      |                | `postgres://user:password@host:port/database` |
+//! | `TEXT_BATCH_WINDOW_MS` | no       | `100`          | milliseconds, `0` to `10000`                  |
+//!
+//! `TEXT_BATCH_WINDOW_MS` is how long the reasoning text of an agent is
+//! collected before it is stored and streamed as one `agent.text` event
+//! (see [`crate::bus`]); `0` stores every piece as it comes.
 //!
 //! A variable that is set to an empty value counts as not set.
 //!
@@ -17,6 +22,7 @@ use std::env::VarError;
 use std::fmt;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::str::FromStr;
+use std::time::Duration;
 
 use tracing::Level;
 use url::Url;
@@ -25,10 +31,15 @@ const LISTEN_ADDR: &str = "LISTEN_ADDR";
 const LOG_FORMAT: &str = "LOG_FORMAT";
 const LOG_LEVEL: &str = "LOG_LEVEL";
 const DATABASE_URL: &str = "DATABASE_URL";
+const TEXT_BATCH_WINDOW_MS: &str = "TEXT_BATCH_WINDOW_MS";
 
 /// Address the server binds when `LISTEN_ADDR` is not set.
 pub const DEFAULT_LISTEN_ADDR: SocketAddr =
     SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), 8080);
+
+/// Longest text window `TEXT_BATCH_WINDOW_MS` accepts: beyond that the
+/// reasoning would no longer look live.
+pub const MAX_TEXT_BATCH_WINDOW: Duration = Duration::from_secs(10);
 
 /// Everything the referee reads from its environment.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -39,6 +50,8 @@ pub struct Config {
     pub log: LogConfig,
     /// PostgreSQL connection string.
     pub database_url: DatabaseUrl,
+    /// How long reasoning text is collected before it becomes one event.
+    pub text_batch_window: Duration,
 }
 
 impl Config {
@@ -68,11 +81,16 @@ impl Config {
             Some(value) => parse_with(DATABASE_URL, &value)?,
             None => return Err(ConfigError::Missing { name: DATABASE_URL }),
         };
+        let text_batch_window = match read(&lookup, TEXT_BATCH_WINDOW_MS)? {
+            Some(value) => parse_text_batch_window(&value)?,
+            None => crate::bus::DEFAULT_TEXT_WINDOW,
+        };
 
         Ok(Self {
             listen_addr,
             log: LogConfig { format, level },
             database_url,
+            text_batch_window,
         })
     }
 }
@@ -221,6 +239,21 @@ fn parse_log_level(value: &str) -> Result<Level, ConfigError> {
     }
 }
 
+fn parse_text_batch_window(value: &str) -> Result<Duration, ConfigError> {
+    value
+        .parse()
+        .ok()
+        .map(Duration::from_millis)
+        .filter(|window| *window <= MAX_TEXT_BATCH_WINDOW)
+        .ok_or_else(|| ConfigError::Invalid {
+            name: TEXT_BATCH_WINDOW_MS,
+            reason: format!(
+                "{value:?} is not a number of milliseconds between 0 and {}",
+                MAX_TEXT_BATCH_WINDOW.as_millis()
+            ),
+        })
+}
+
 #[cfg(test)]
 mod tests {
     use std::ffi::OsString;
@@ -254,6 +287,7 @@ mod tests {
         assert_eq!(config.log.format, LogFormat::Text);
         assert_eq!(config.log.level, Level::INFO);
         assert_eq!(config.database_url.connection_string(), URL);
+        assert_eq!(config.text_batch_window, Duration::from_millis(100));
     }
 
     #[test]
@@ -263,6 +297,7 @@ mod tests {
             ("LOG_FORMAT", "json"),
             ("LOG_LEVEL", "debug"),
             ("DATABASE_URL", "postgresql://db.internal/arena"),
+            ("TEXT_BATCH_WINDOW_MS", "250"),
         ])
         .unwrap();
 
@@ -273,6 +308,7 @@ mod tests {
             config.database_url.connection_string(),
             "postgresql://db.internal/arena"
         );
+        assert_eq!(config.text_batch_window, Duration::from_millis(250));
     }
 
     #[test]
@@ -303,6 +339,7 @@ mod tests {
             ("LISTEN_ADDR", ""),
             ("LOG_FORMAT", " "),
             ("LOG_LEVEL", ""),
+            ("TEXT_BATCH_WINDOW_MS", " "),
             ("DATABASE_URL", URL),
         ])
         .unwrap();
@@ -368,6 +405,28 @@ mod tests {
             assert_eq!(
                 reason,
                 format!("{value:?} is not one of trace, debug, info, warn, error")
+            );
+        }
+    }
+
+    #[test]
+    fn text_batch_window_accepts_its_bounds() {
+        for (value, expected) in [("0", Duration::ZERO), ("10000", Duration::from_secs(10))] {
+            let config = load(&[("TEXT_BATCH_WINDOW_MS", value), ("DATABASE_URL", URL)]).unwrap();
+
+            assert_eq!(config.text_batch_window, expected, "{value}");
+        }
+    }
+
+    #[test]
+    fn invalid_text_batch_window_is_rejected() {
+        for value in ["10001", "-1", "0.1", "100ms", "fast"] {
+            let result = load(&[("TEXT_BATCH_WINDOW_MS", value), ("DATABASE_URL", URL)]);
+
+            let reason = invalid_reason(result, "TEXT_BATCH_WINDOW_MS");
+            assert_eq!(
+                reason,
+                format!("{value:?} is not a number of milliseconds between 0 and 10000")
             );
         }
     }
