@@ -557,11 +557,139 @@ export const en = {
     // Latency chart (src/screens/live/latency).
     latency: {
       title: "p95 latency · gateway",
+
+      // At the right of the title: the latest value and where it is heading.
+      value: (latency: string) => `${latency} ms`,
+      noValue: "no value",
+      none: "–",
+      trends: {
+        rising: "rising",
+        falling: "falling",
+        steady: "steady",
+      },
+      threshold: (latency: string) => `threshold ${latency} ms`,
+      // In front of the value while the connection to the referee is down.
+      stale: "last received",
+
+      // Accessible name of the chart; its description is `summary` below.
+      chart: "p95 latency of the gateway over the round",
+      axis: {
+        // Grid lines, keyed by latency in milliseconds (GRID_MS in
+        // src/screens/live/latency/scale.ts).
+        latency: {
+          10: "10 ms",
+          100: "100 ms",
+          1000: "1 s",
+        },
+        time: "round time",
+        // In place of "00:00" when the start of the round was not received.
+        firstSample: "first sample",
+      },
+      empty: {
+        noRound: "No round in progress.",
+        noSample: "Waiting for the first sample.",
+      },
+      legend: {
+        label: "Markers",
+        attack: "attack",
+        diagnosis: (outcome: string) => `${outcome} diagnosis`,
+        threshold: "SLO threshold",
+      },
+      // Keyed by grade (DiagnosisOutcome in src/types).
+      outcomes: {
+        correct: "correct",
+        partial: "partial",
+        wrong: "wrong",
+      },
+
+      // Text alternative of the chart: sentences put one after the other.
+      summary: {
+        noRound: "No round in progress.",
+        noSample: "No latency sample received yet.",
+        scale: "Logarithmic scale from 1 ms to 10 s.",
+        latest: (value: string) => `Latest p95: ${value}.`,
+        latestMoving: (
+          value: string,
+          trend: string,
+          from: string,
+          over: string,
+        ) => `Latest p95: ${value}, ${trend} from ${from} ${over} earlier.`,
+        latestSteady: (value: string, over: string) =>
+          `Latest p95: ${value}, steady over the last ${over}.`,
+        noValue: "The latest sample has no value: the gateway reported none.",
+        lastValue: (value: string, time: string) =>
+          `Last value: ${value} at ${time}.`,
+        seconds: (count: number) => `${count} s`,
+        minutes: (count: number) => `${count} min`,
+        above: (threshold: string) =>
+          `Above the SLO threshold of ${threshold}.`,
+        within: (threshold: string) =>
+          `Within the SLO threshold of ${threshold}.`,
+        attack: (time: string) => `Attack applied at ${time}.`,
+        noAttack: "No attack yet.",
+        diagnosis: (attempt: number, time: string, outcome: string) =>
+          `Diagnosis ${attempt} at ${time}: ${outcome}.`,
+        noDiagnosis: "No diagnosis yet.",
+        over: "The round is over.",
+        stale: "No connection to the referee: this is the last state received.",
+      },
     },
 
     // Claude usage card (src/screens/live/usage).
     usage: {
       title: "Claude usage",
+      // Amber badge of the card while it shows the sample round (?demo=1).
+      sample: "Sample data",
+      subtitle: "Model calls of both agents, as they report them",
+      sides: {
+        red: "Red",
+        blue: "Blue",
+      },
+
+      tokens: {
+        label: "Tokens this round",
+        none: "–",
+        share: (side: string, percent: number) => `${side} ${percent}%`,
+        noCall: (side: string) => `${side}: no model call`,
+        empty: "No model call yet in this round.",
+        noRound: "No round in progress.",
+      },
+
+      credits: {
+        label: "API credits this month",
+        of: (used: string, included: string) => `${used} / ${included}`,
+        used: (used: string) => `${used} used`,
+        unavailable: "not available",
+        unavailableHint:
+          "Monthly credits are reported by the usage API, not by the live stream.",
+        noAllowance: "The monthly allowance is not known to the referee.",
+      },
+
+      // The three mini stats.
+      stats: {
+        round: "This round",
+        tournament: "Tournament",
+        // In place of "Tournament" when rounds of it are missing.
+        roundsSeen: (count: number) =>
+          count === 1 ? "1 round seen" : `${count} rounds seen`,
+        calls: "LLM calls",
+        none: "–",
+      },
+
+      // Amber badge in front of the note about costs.
+      estimate: "Estimate",
+      notes: {
+        definitions:
+          "Costs are the agents' own estimates, not an invoice. Tokens count input, output, cache writes and cache reads.",
+        partialTournament: (count: number) =>
+          count === 1
+            ? "No tournament total here: only the round this page received is counted."
+            : `No tournament total here: only the ${count} rounds this page received are counted.`,
+        incompleteRound:
+          "Part of this round was not received: its numbers may be short.",
+        stale:
+          "No connection to the referee: these are the last totals received.",
+      },
     },
   },
 
