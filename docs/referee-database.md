@@ -84,12 +84,17 @@ tournaments ─< rounds ─┬─ attacks      (one per round)
 | `created_at` | `timestamptz` not null | Default `now()`. |
 | `ended_at` | `timestamptz` | Null while the tournament runs. |
 | `stop_reason` | `text` | Why it ended before its last round; null when it runs or was played to the end. |
+| `scoring` | `jsonb` | The rules the tournament is scored with (`scoring::ScoringRules`: the scoring table and the SLO thresholds), written when it is created; null for a tournament recorded without (migration `0003`). |
 
 - `tournaments_stop_reason_check`: a stop reason only on an ended tournament.
+- `tournaments_scoring_check`: the rules are a JSON object.
 - Running: `ended_at IS NULL`. Completed: `ended_at` set, no reason. Stopped:
   both set. There is no status vocabulary to keep in sync.
-- The score of a tournament is the sum of the scores of its rounds; it is not
-  stored.
+- The score of a tournament is the sum of the scores of its rounds, the one
+  being played included (`rounds::tournament_score`); it is not stored.
+- A tournament is scored with its `scoring` to its end, a restart of the
+  referee included, and its rounds can be scored again identically from
+  their events (`tournaments::find_scoring`, `docs/scoring.md`).
 
 Written by the round engine on `POST /api/tournaments`
 (`tournaments::create`: the configuration as the engine runs it, every
@@ -115,6 +120,8 @@ series (`config->>'series'`).
 | `opened_at` | `timestamptz` not null | |
 | `finished_at` | `timestamptz` | |
 | `phase_since` | `timestamptz` not null | When the round entered its current phase (migration `0002`). |
+| `detected_at` | `timestamptz` | When the scoring counts the fault as detected: the first time Blue named the attacked service. Written with the end of the round; null before, and when Blue never did (migration `0003`). |
+| `attack_effective` | `boolean` | Whether the attack breached the SLOs long enough to count. Written with the end of the round; null before, and for a round without an attack (migration `0003`). |
 
 - `rounds_tournament_number_key`: unique `(tournament_id, number)`. Also the
   index for "the rounds of a tournament in order" and "its last round".
@@ -124,13 +131,21 @@ series (`config->>'series'`).
 - `rounds_winner_finished_check`: a winner only on a finished round. A
   finished round without a winner is allowed.
 - `rounds_phase_since_check`: a phase does not start before its round.
+- `rounds_detected_at_check`, `rounds_attack_effective_check`: the facts of
+  the scoring only on a finished round, and no detection before the
+  opening.
 
 Written by the round engine with the state machine (M3-03): `rounds::insert`
 opens a round (its `phase_since` is its opening, or its end when it is stored
 finished), `rounds::set_phase` moves a round that is not finished,
-`rounds::finish` ends it with its winner and its score (zero until the
-scoring engine, M3-11). The schema does not check transitions: that is the
-state machine. `phase_since` is stored with the phase because the timeout of
+`rounds::set_score` records the score so far while it is played (M3-11),
+and `rounds::finish` ends it with its winner and its final score, in the
+transaction where `rounds::record_facts` writes `detected_at` and
+`attack_effective` and `tool_calls::mark_useless` flags the useless actions.
+`rounds::find_facts` reads the facts back. The `detection_ms` of the read
+API is `detected_at` minus the instant the attack was applied, the `at` of
+the round's `red.attack` event. The schema does not check transitions: that
+is the state machine. `phase_since` is stored with the phase because the timeout of
 a phase runs from it: a referee that restarts finds the deadline where it
 was. The events say the same (the `at` of the last `round.opened` or
 `round.phase` of the round), but an event is published after its row is
@@ -234,9 +249,12 @@ with the same key are answered one after the other.
 | `output` | `text` | The result, set once when an allowed call returns. |
 | `is_error` | `boolean` | |
 | `completed_at` | `timestamptz` | |
+| `useless` | `boolean` not null | Whether the scoring counted the call as a useless action: an allowed action of Blue that does not repair the fault of the round. Default `false`; set with the end of the round (migration `0003`). |
 
 - `tool_calls_refusal_check`: a refused call has a reason and a message, an
   allowed call has neither.
+- `tool_calls_useless_check`: only an allowed action can be useless.
+  `tool_calls::useless_of_round` lists them in the order they were made.
 - `tool_calls_result_check`: the three result columns are set together, and
   only on an allowed call. `tool_calls::record_result` writes them once: a
   second result is not recorded.
@@ -412,7 +430,7 @@ serve this table to Blue.
 | M3-06 Red attack | `injections`, `attacks`, `idempotency_keys` | `attacks` of the previous round and Red's history |
 | M3-07 to M3-09 Tools and guardrails | `tool_calls` (every verdict, then the result), `idempotency_keys` | `tool_calls::used` |
 | M3-10 Diagnosis | `tool_calls` (the `declare` call), `diagnoses`, `idempotency_keys`; `rounds` and `injections` on a correct one | `attacks`, `diagnoses` |
-| M3-11 Scoring | `rounds` (scores, winner) | `events` of the round (the engine passes them), `rounds`, `diagnoses`, `tool_calls` |
+| M3-11 Scoring, through the engine | `tournaments.scoring` at creation; `rounds` (the score so far, then the final score with `detected_at` and `attack_effective`), `tool_calls.useless` | `events` of the round, `tournaments.scoring` to resume, `rounds` (the tournament total) |
 | M3-12 Cleanup | `injections` (`removed_at`), `tournaments` (`ended_at`, `stop_reason`) | `injections` pending |
 | M3-13 Event bus | `events`, for every other issue | `events` after a `seq`, the newest `seq`, the newest `round.opened` |
 | M3-14 Usage ingestion | `llm_calls`, `idempotency_keys` | |

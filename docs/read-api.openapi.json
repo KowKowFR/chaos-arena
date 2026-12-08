@@ -789,7 +789,7 @@
       },
       "Round": {
         "type": "object",
-        "description": "One round of a tournament: Red injects one fault, Blue has to detect,\ndiagnose and fix it.\n\nA `Round` never contains Red's `Attack`. The answer sheet\nis secret while the round is played, and this type is safe to hand to\neither side at any time.\n\n```json\n{\n  \"id\": \"0193a0c2-7d1e-7b3a-9c4f-5e6a7b8c9d01\",\n  \"tournament_id\": \"0193a0c2-7d1e-7b3a-9c4f-5e6a7b8c9d00\",\n  \"number\": 7,\n  \"phase\": \"in_progress\",\n  \"score\": { \"red\": 15, \"blue\": 20 },\n  \"winner\": null,\n  \"opened_at\": \"2026-12-07T14:45:00Z\",\n  \"finished_at\": null\n}\n```",
+        "description": "One round of a tournament: Red injects one fault, Blue has to detect,\ndiagnose and fix it.\n\nA `Round` never contains Red's `Attack`. The answer sheet\nis secret while the round is played, and this type is safe to hand to\neither side at any time, **except its score**: the score so far follows\nfrom the answer sheet (a useless action costs Blue at once). The referee\nserves the agents a round whose score is zero until it is finished, and\nits final score once it is; the live score is for spectators.\n\n```json\n{\n  \"id\": \"0193a0c2-7d1e-7b3a-9c4f-5e6a7b8c9d01\",\n  \"tournament_id\": \"0193a0c2-7d1e-7b3a-9c4f-5e6a7b8c9d00\",\n  \"number\": 7,\n  \"phase\": \"in_progress\",\n  \"score\": { \"red\": 15, \"blue\": 20 },\n  \"winner\": null,\n  \"opened_at\": \"2026-12-07T14:45:00Z\",\n  \"finished_at\": null\n}\n```",
         "required": [
           "id",
           "tournament_id",
@@ -819,7 +819,7 @@
           },
           "score": {
             "$ref": "#/components/schemas/Score",
-            "description": "Points earned by each side in this round so far. Final once the phase\nis `Phase::Finished`."
+            "description": "Points earned by each side in this round so far. Final once the phase\nis `Phase::Finished`. Always zero, for both sides, in what the\nagents are served before the round is finished."
           },
           "winner": {
             "oneOf": [

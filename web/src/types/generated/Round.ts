@@ -11,7 +11,10 @@ import type { TournamentId } from "./TournamentId.ts";
  *
  * A `Round` never contains Red's [`Attack`](crate::Attack). The answer sheet
  * is secret while the round is played, and this type is safe to hand to
- * either side at any time.
+ * either side at any time, **except its score**: the score so far follows
+ * from the answer sheet (a useless action costs Blue at once). The referee
+ * serves the agents a round whose score is zero until it is finished, and
+ * its final score once it is; the live score is for spectators.
  *
  * ```json
  * {
@@ -45,7 +48,8 @@ number: number,
 phase: Phase, 
 /**
  * Points earned by each side in this round so far. Final once the phase
- * is [`Phase::Finished`].
+ * is [`Phase::Finished`]. Always zero, for both sides, in what the
+ * agents are served before the round is finished.
  */
 score: Score, 
 /**

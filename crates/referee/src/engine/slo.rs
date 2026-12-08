@@ -31,6 +31,11 @@
 //! green. The thresholds come from the environment; the defaults are the
 //! ones the rules propose (0.01 and 150 ms), both provisional.
 //!
+//! [`SloThresholds::health`] says the same with the two other cases the
+//! scoring needs ([`crate::scoring`]): red (a value above its threshold, or
+//! nothing served) and a sample that says nothing. The state machine and the
+//! score read one rule, with the same thresholds.
+//!
 //! # Prometheus
 //!
 //! [`PrometheusSlo`] sends its one query through the client of the tools
@@ -45,6 +50,7 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use common::{Service, SloSample, Timestamp};
+use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 use crate::tools::prometheus::{
@@ -95,8 +101,26 @@ pub trait SloSource: Send + Sync {
     async fn read(&self) -> Result<SloSample, SloError>;
 }
 
+/// What one sample of the SLO series says about the target application.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum SloHealth {
+    /// The gateway error rate and the gateway latency are both measured, and
+    /// both at most their thresholds.
+    Green,
+    /// A value above its threshold, or nothing served: an error rate without
+    /// a latency.
+    Red,
+    /// The sample has no error rate, or a value that is not a number: it
+    /// says nothing about the game, neither green nor red.
+    NoReading,
+}
+
 /// The thresholds of green. Provisional; see the module documentation.
-#[derive(Debug, Clone, Copy, PartialEq)]
+///
+/// Stored with each tournament among its scoring rules, as
+/// `{ "max_error_rate": 0.01, "max_latency_p95_ms": 150.0 }`.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
 pub struct SloThresholds {
     /// The highest gateway error rate that is green, as a ratio.
     pub max_error_rate: f64,
@@ -121,11 +145,29 @@ impl SloThresholds {
     /// invalid value is never green.
     #[must_use]
     pub fn is_green(&self, sample: &SloSample) -> bool {
+        self.health(sample) == SloHealth::Green
+    }
+
+    /// What `sample` says: green exactly when [`is_green`](Self::is_green);
+    /// otherwise red, or no reading when the error rate is missing or a
+    /// value is not a number. Only the two gateway series count.
+    #[must_use]
+    pub fn health(&self, sample: &SloSample) -> SloHealth {
+        let not_a_number = |value: Option<f64>| value.is_some_and(f64::is_nan);
+        let error_rate = sample.gateway_error_rate;
+        let latency = sample.gateway_latency_p95_ms;
+        if error_rate.is_none() || not_a_number(error_rate) || not_a_number(latency) {
+            return SloHealth::NoReading;
+        }
+
         let within = |value: Option<f64>, max: f64| {
             value.is_some_and(|value| value.is_finite() && value <= max)
         };
-        within(sample.gateway_error_rate, self.max_error_rate)
-            && within(sample.gateway_latency_p95_ms, self.max_latency_p95_ms)
+        if within(error_rate, self.max_error_rate) && within(latency, self.max_latency_p95_ms) {
+            SloHealth::Green
+        } else {
+            SloHealth::Red
+        }
     }
 
     /// Whether a reading is green; no reading never is.
@@ -462,6 +504,87 @@ mod tests {
         assert!(!thresholds.is_green(&sample(Some(0.0), Some(f64::NAN))));
         assert!(!thresholds.is_green_reading(&Err(SloError::NoReading)));
         assert!(thresholds.is_green_reading(&Ok(calm())));
+    }
+
+    #[test]
+    fn health_of_each_kind_of_sample() {
+        use super::SloHealth::{Green, NoReading, Red};
+
+        let thresholds = SloThresholds::default();
+        let sample = |error_rate, p95| SloSample {
+            gateway_error_rate: error_rate,
+            gateway_latency_p95_ms: p95,
+            service_latency_p95_ms: BTreeMap::new(),
+        };
+        // The cases of the recording rules' README, with the default
+        // thresholds: an error rate above 0.01 or a p95 above 150 ms is red.
+        let table = [
+            ("calm traffic", Some(0.0), Some(69.0), Green),
+            ("at both thresholds", Some(0.01), Some(150.0), Green),
+            ("errors just above", Some(0.0101), Some(69.0), Red),
+            ("latency just above", Some(0.0), Some(150.1), Red),
+            ("creates failing, fast", Some(0.2), Some(4.7), Red),
+            ("every request failed, measured", Some(1.0), Some(2.0), Red),
+            ("nothing served", Some(1.0), None, Red),
+            ("latency missing alone", Some(0.0), None, Red),
+            ("infinite latency", Some(0.0), Some(f64::INFINITY), Red),
+            ("infinite error rate", Some(f64::INFINITY), Some(69.0), Red),
+            (
+                "negative infinity",
+                Some(f64::NEG_INFINITY),
+                Some(69.0),
+                Red,
+            ),
+            ("no error rate", None, None, NoReading),
+            ("no error rate, a latency", None, Some(69.0), NoReading),
+            (
+                "error rate not a number",
+                Some(f64::NAN),
+                Some(69.0),
+                NoReading,
+            ),
+            ("latency not a number", Some(0.0), Some(f64::NAN), NoReading),
+        ];
+
+        for (case, error_rate, p95, health) in table {
+            let sample = sample(error_rate, p95);
+
+            assert_eq!(thresholds.health(&sample), health, "{case}");
+            assert_eq!(thresholds.is_green(&sample), health == Green, "{case}");
+        }
+        assert_eq!(thresholds.health(&calm()), Green);
+        assert_eq!(thresholds.health(&failing()), Red);
+    }
+
+    #[test]
+    fn health_follows_the_thresholds() {
+        let strict = SloThresholds {
+            max_error_rate: 0.001,
+            max_latency_p95_ms: 50.0,
+        };
+
+        assert_eq!(strict.health(&calm()), super::SloHealth::Red);
+        let quick = SloSample {
+            gateway_latency_p95_ms: Some(49.0),
+            ..calm()
+        };
+        assert_eq!(strict.health(&quick), super::SloHealth::Green);
+    }
+
+    #[test]
+    fn thresholds_are_stored_as_json() {
+        let thresholds = SloThresholds::default();
+        let stored = serde_json::to_value(thresholds).unwrap();
+
+        assert_eq!(
+            stored,
+            json!({ "max_error_rate": 0.01, "max_latency_p95_ms": 150.0 })
+        );
+        assert_eq!(
+            serde_json::from_value::<SloThresholds>(stored).unwrap(),
+            thresholds
+        );
+        assert!(serde_json::from_value::<SloThresholds>(json!({ "max_error": 0.02 })).is_err());
     }
 
     #[test]

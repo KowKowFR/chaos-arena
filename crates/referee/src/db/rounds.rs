@@ -148,6 +148,100 @@ pub async fn finish(
     Ok(updated.rows_affected() == 1)
 }
 
+/// Records the score of a round that is not finished: its points so far.
+///
+/// Returns `false`, and changes nothing, when the round does not exist or is
+/// already finished: a final score is written by [`finish`].
+pub async fn set_score(
+    db: impl PgExecutor<'_>,
+    id: RoundId,
+    score: Score,
+) -> Result<bool, DbError> {
+    let updated = sqlx::query(
+        "UPDATE rounds SET red_score = $2, blue_score = $3 \
+         WHERE id = $1 AND phase <> 'finished'",
+    )
+    .bind(id.0)
+    .bind(score.red)
+    .bind(score.blue)
+    .execute(db)
+    .await?;
+    Ok(updated.rows_affected() == 1)
+}
+
+/// The sum of the scores of the rounds of a tournament, the one being played
+/// included; zero for a tournament without a round. A sum beyond the range
+/// of a score is capped at it.
+pub async fn tournament_score(
+    db: impl PgExecutor<'_>,
+    tournament: TournamentId,
+) -> Result<Score, DbError> {
+    let (red, blue): (i64, i64) = sqlx::query_as(
+        "SELECT COALESCE(SUM(red_score), 0)::bigint, COALESCE(SUM(blue_score), 0)::bigint \
+         FROM rounds WHERE tournament_id = $1",
+    )
+    .bind(tournament.0)
+    .fetch_one(db)
+    .await?;
+
+    let capped = |sum: i64| i32::try_from(sum).unwrap_or(if sum < 0 { i32::MIN } else { i32::MAX });
+    Ok(Score {
+        red: capped(red),
+        blue: capped(blue),
+    })
+}
+
+/// What the scoring decided about a finished round (migration `0003`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ScoringFacts {
+    /// When the scoring counts the fault as detected; `None` when it was
+    /// not.
+    pub detected_at: Option<Timestamp>,
+    /// Whether the attack was effective; `None` for a round without an
+    /// attack.
+    pub attack_effective: Option<bool>,
+}
+
+/// Records what the scoring decided about a finished round, in the
+/// transaction that finishes it.
+///
+/// Returns `false`, and changes nothing, when the round does not exist or is
+/// not finished.
+pub async fn record_facts(
+    db: impl PgExecutor<'_>,
+    id: RoundId,
+    facts: ScoringFacts,
+) -> Result<bool, DbError> {
+    let updated = sqlx::query(
+        "UPDATE rounds SET detected_at = $2, attack_effective = $3 \
+         WHERE id = $1 AND phase = 'finished'",
+    )
+    .bind(id.0)
+    .bind(facts.detected_at)
+    .bind(facts.attack_effective)
+    .execute(db)
+    .await?;
+    Ok(updated.rows_affected() == 1)
+}
+
+/// What the scoring decided about a round, or `None` when it does not exist.
+/// Both facts are `None` until the round is finished.
+pub async fn find_facts(
+    db: impl PgExecutor<'_>,
+    id: RoundId,
+) -> Result<Option<ScoringFacts>, DbError> {
+    let row: Option<(Option<Timestamp>, Option<bool>)> =
+        sqlx::query_as("SELECT detected_at, attack_effective FROM rounds WHERE id = $1")
+            .bind(id.0)
+            .fetch_optional(db)
+            .await?;
+
+    Ok(row.map(|(detected_at, attack_effective)| ScoringFacts {
+        detected_at,
+        attack_effective,
+    }))
+}
+
 fn from_row(row: &PgRow) -> Result<StoredRound, DbError> {
     let winner: Option<String> = row.try_get("winner")?;
 

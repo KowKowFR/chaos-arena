@@ -154,6 +154,41 @@ pub async fn used(db: impl PgExecutor<'_>, round: RoundId, side: Side) -> Result
     })
 }
 
+/// Marks the calls of `ids` that belong to `round` as useless actions, the
+/// way the scoring counted them (migration `0003`), in the transaction that
+/// finishes the round. Returns how many calls were marked.
+///
+/// Only an allowed action can be useless (`tool_calls_useless_check`).
+pub async fn mark_useless(
+    db: impl PgExecutor<'_>,
+    round: RoundId,
+    ids: &[ToolCallId],
+) -> Result<u64, DbError> {
+    let ids: Vec<Uuid> = ids.iter().map(|id| id.0).collect();
+    let updated =
+        sqlx::query("UPDATE tool_calls SET useless = true WHERE round_id = $1 AND id = ANY($2)")
+            .bind(round.0)
+            .bind(ids)
+            .execute(db)
+            .await?;
+    Ok(updated.rows_affected())
+}
+
+/// The calls of a round the scoring counted as useless actions, in the order
+/// they were made.
+pub async fn useless_of_round(
+    db: impl PgExecutor<'_>,
+    round: RoundId,
+) -> Result<Vec<ToolCallId>, DbError> {
+    let ids: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT id FROM tool_calls WHERE round_id = $1 AND useless ORDER BY called_at, id",
+    )
+    .bind(round.0)
+    .fetch_all(db)
+    .await?;
+    Ok(ids.into_iter().map(ToolCallId).collect())
+}
+
 fn call_from_row(row: &PgRow) -> Result<ToolCall, DbError> {
     let Json(args): Json<Map<String, Value>> = row.try_get("args")?;
 
