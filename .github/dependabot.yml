@@ -35,9 +35,12 @@ updates:
       cargo:
         update-types: [minor, patch]
 
-  # Base images of the Dockerfile, pinned by tag and digest.
+  # Base images of the Dockerfiles, pinned by tag and digest: the Rust images
+  # (/Dockerfile) and the web image (/web/Dockerfile).
   - package-ecosystem: docker
-    directory: /
+    directories:
+      - /
+      - /web
     schedule:
       interval: weekly
       day: monday
@@ -47,6 +50,11 @@ updates:
     labels:
       - area:ci
       - type:chore
+    ignore:
+      # The major version of Node is the one of web/.nvmrc: both change
+      # together, by hand (the CI checks that they agree).
+      - dependency-name: node
+        update-types: ["version-update:semver-major"]
     groups:
       docker:
         update-types: [minor, patch]
