@@ -8,6 +8,22 @@ publish.workspace = true
 
 [dependencies]
 anyhow.workspace = true
+async-trait.workspace = true
+chrono = { workspace = true, features = ["now"] }
+clap = { workspace = true, features = ["derive", "env", "error-context", "help", "std", "suggestions", "usage"] }
+common.workspace = true
+reqwest.workspace = true
+serde.workspace = true
+# `raw_value`: the JSON export carries the results document as the referee
+# sent it, byte for byte.
+serde_json = { workspace = true, features = ["raw_value"] }
+thiserror.workspace = true
+tokio = { workspace = true, features = ["macros", "rt", "signal", "sync", "time"] }
+toml = { workspace = true, features = ["parse", "serde", "std"] }
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["rt-multi-thread", "test-util"] }
+wiremock.workspace = true
 
 [lints]
 workspace = true

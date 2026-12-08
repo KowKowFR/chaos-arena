@@ -1,92 +1,147 @@
 import { describe, expect, it } from "vitest";
+import type { TournamentConfig } from "../../types/index.ts";
 import {
-  defaultMatchForm,
+  matchFormFrom,
   withConnection,
   withSideKind,
   withSideModel,
   type MatchForm,
 } from "./matchForm.ts";
+import { catalogueWith, sampleCatalogue } from "./testing.ts";
 import { toTournamentConfig } from "./tournamentConfig.ts";
 
+const catalogue = sampleCatalogue();
+const form = matchFormFrom(catalogue);
+const config = (changed: MatchForm) => toTournamentConfig(changed, catalogue);
+
+const SONNET = {
+  kind: "ai",
+  model: "claude-sonnet-5-5",
+  connection: "api_credits",
+} as const;
+const OPUS = {
+  kind: "ai",
+  model: "claude-opus-5-5",
+  connection: "api_credits",
+} as const;
+
 describe("toTournamentConfig", () => {
-  it("sends the defaults as Sonnet against Opus on plan API credits", () => {
-    expect(toTournamentConfig(defaultMatchForm)).toEqual({
-      red: { kind: "ai", model: "claude-sonnet-5-5" },
-      blue: { kind: "ai", model: "claude-opus-5-5" },
-      connection: "api_credits",
-    });
+  it("sends the default configuration of the catalogue as it came", () => {
+    const sent: TournamentConfig = config(form);
+
+    expect(sent).toEqual(catalogue.default_config);
+    expect(Object.keys(sent)).toEqual([
+      "name",
+      "series",
+      "red",
+      "blue",
+      "rounds",
+      "max_round_duration_ms",
+      "blue_budget",
+      "faults",
+    ]);
   });
 
   // The three matchups a tournament compares (ROADMAP.md M6-02).
   it.each<{ matchup: string; form: MatchForm; red: object; blue: object }>([
-    {
-      matchup: "Red AI vs Blue AI",
-      form: defaultMatchForm,
-      red: { kind: "ai", model: "claude-sonnet-5-5" },
-      blue: { kind: "ai", model: "claude-opus-5-5" },
-    },
+    { matchup: "Red AI vs Blue AI", form, red: SONNET, blue: OPUS },
     {
       matchup: "Red AI vs Blue runbook",
-      form: withSideKind(defaultMatchForm, "blue", "baseline"),
-      red: { kind: "ai", model: "claude-sonnet-5-5" },
-      blue: { kind: "baseline", baseline: "runbook" },
+      form: withSideKind(form, "blue", "baseline"),
+      red: SONNET,
+      blue: { kind: "runbook" },
     },
     {
       matchup: "random Red vs Blue AI",
-      form: withSideKind(defaultMatchForm, "red", "baseline"),
-      red: { kind: "baseline", baseline: "random" },
-      blue: { kind: "ai", model: "claude-opus-5-5" },
+      form: withSideKind(form, "red", "baseline"),
+      red: { kind: "random", seed: null },
+      blue: OPUS,
     },
   ])("expresses $matchup", ({ form, red, blue }) => {
-    const config = toTournamentConfig(form);
+    const sent = config(form);
 
-    expect(config.red).toEqual(red);
-    expect(config.blue).toEqual(blue);
+    expect(sent.red).toEqual(red);
+    expect(sent.blue).toEqual(blue);
   });
 
   it("sends no model for a side that plays its baseline", () => {
-    const form = withSideKind(
-      withSideModel(defaultMatchForm, "red", "claude-haiku-5-5"),
-      "red",
-      "baseline",
+    const sent = config(
+      withSideKind(
+        withSideModel(form, "red", "claude-haiku-5-5"),
+        "red",
+        "baseline",
+      ),
     );
 
-    expect(toTournamentConfig(form).red).not.toHaveProperty("model");
+    expect(sent.red).toEqual({ kind: "random", seed: null });
   });
 
   it("sends the model picked for each side", () => {
-    const form = withSideModel(
-      withSideModel(defaultMatchForm, "red", "claude-fable-5-2"),
-      "blue",
-      "ollama",
+    const sent = config(
+      withSideModel(
+        withSideModel(form, "red", "claude-fable-5-2"),
+        "blue",
+        "claude-haiku-5-5",
+      ),
     );
 
-    expect(toTournamentConfig(form)).toMatchObject({
+    expect(sent).toMatchObject({
       red: { kind: "ai", model: "claude-fable-5-2" },
-      blue: { kind: "ai", model: "ollama" },
+      blue: { kind: "ai", model: "claude-haiku-5-5" },
     });
   });
 
-  it.each(["api_credits", "claude_code_session", "local_ollama"] as const)(
-    "sends the %s connection mode",
-    (mode) => {
-      expect(
-        toTournamentConfig(withConnection(defaultMatchForm, mode)).connection,
-      ).toBe(mode);
-    },
-  );
+  it("puts the connection of the form in each AI player", () => {
+    const sent = config(withConnection(form, "claude_code_session"));
 
-  it("can run both baselines against each other", () => {
-    const form = withSideKind(
-      withSideKind(defaultMatchForm, "red", "baseline"),
-      "blue",
-      "baseline",
+    expect(sent.red).toEqual({ ...SONNET, connection: "claude_code_session" });
+    expect(sent.blue).toEqual({ ...OPUS, connection: "claude_code_session" });
+  });
+
+  it("plays a model the connection offers, and the pick again once it is offered", () => {
+    const local = withConnection(form, "local_ollama");
+
+    expect(config(local)).toMatchObject({
+      red: { kind: "ai", model: "llama3.3", connection: "local_ollama" },
+      blue: { kind: "ai", model: "llama3.3", connection: "local_ollama" },
+    });
+    expect(config(withConnection(local, "api_credits"))).toMatchObject({
+      red: SONNET,
+      blue: OPUS,
+    });
+  });
+
+  it("gives a side switched to AI the first model its connection offers", () => {
+    const baselines = matchFormFrom(
+      catalogueWith({
+        defaults: {
+          red: { kind: "random", seed: null },
+          blue: { kind: "runbook" },
+        },
+      }),
     );
 
-    expect(toTournamentConfig(form)).toEqual({
-      red: { kind: "baseline", baseline: "random" },
-      blue: { kind: "baseline", baseline: "runbook" },
+    expect(config(withSideKind(baselines, "blue", "ai")).blue).toEqual({
+      kind: "ai",
+      model: "claude-opus-5-5",
       connection: "api_credits",
     });
+  });
+
+  it("can run both baselines against each other", () => {
+    const sent = config(
+      withSideKind(withSideKind(form, "red", "baseline"), "blue", "baseline"),
+    );
+
+    expect(sent).toEqual({
+      ...catalogue.default_config,
+      red: { kind: "random", seed: null },
+      blue: { kind: "runbook" },
+    });
+  });
+
+  it("does not share the list of faults with the form", () => {
+    expect(config(form).faults).not.toBe(form.faults);
+    expect(config(form).faults).toEqual(form.faults);
   });
 });

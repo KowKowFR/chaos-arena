@@ -1,5 +1,11 @@
-import type { Side } from "../../types/index.ts";
-import type { ModelId } from "./models.ts";
+import type {
+  Connection,
+  FaultKind,
+  ModelCatalogue,
+  Side,
+  TournamentConfig,
+} from "../../types/index.ts";
+import { DEFAULT_CONNECTION, firstAvailableConnection } from "./models.ts";
 
 /** Who plays a side: a model, or the rule-based baseline of that side. */
 export type PlayerKind = "ai" | "baseline";
@@ -9,25 +15,36 @@ export const playerKinds = [
   "baseline",
 ] as const satisfies readonly PlayerKind[];
 
-/** How the agents reach Claude. */
-export type ConnectionMode =
-  "api_credits" | "claude_code_session" | "local_ollama";
+/**
+ * The numbers of rounds the screen offers (design/DESIGN.md §6.3). The
+ * referee accepts 1 to 20.
+ */
+export const roundChoices = [5, 10, 20] as const;
 
-/** The connection modes, in display order. */
-export const connectionModes = [
-  "api_credits",
-  "claude_code_session",
-  "local_ollama",
-] as const satisfies readonly ConnectionMode[];
+/**
+ * The kinds of fault, in the order of the catalogue (`FaultKind`): the order
+ * of the toggles, and of `faults` in the configuration.
+ */
+export const faultKinds = [
+  "pod_kill",
+  "network_latency",
+  "packet_loss",
+  "http_error",
+  "cpu_stress",
+  "memory_stress",
+  "bad_config",
+  "scale_to_zero",
+] as const satisfies readonly FaultKind[];
 
 /** The choices made for one side. */
 export interface SideForm {
   kind: PlayerKind;
   /**
-   * Model picked for the AI. Kept while the side plays its baseline, so
-   * switching back to AI restores the choice.
+   * Model picked for the AI: an id of the catalogue, or `""` while none is.
+   * Kept while the side plays its baseline, and while the connection does
+   * not offer it, so the side gets it back (`playedModel` in models.ts).
    */
-  model: ModelId;
+  model: string;
 }
 
 /**
@@ -37,20 +54,63 @@ export interface SideForm {
  */
 export interface MatchForm {
   sides: Record<Side, SideForm>;
-  connection: ConnectionMode;
-  // Reserved for the rules section (M5-07): the number of rounds and the
-  // faults Red may use are added here as new fields, with their defaults in
-  // `defaultMatchForm` and their own update functions.
+  /**
+   * How the AI players reach their model. The screen has one choice, sent
+   * for both players (docs/read-api.md, open point 31).
+   */
+  connection: Connection;
+  /** Number of rounds. */
+  rounds: number;
+  /** The kinds of fault Red may inject, each once, in catalogue order. */
+  faults: readonly FaultKind[];
+  /**
+   * The rest of the default configuration, sent as it came. The screen shows
+   * the maximum round duration and Blue's budget; it changes none of these.
+   */
+  kept: Pick<
+    TournamentConfig,
+    "name" | "series" | "max_round_duration_ms" | "blue_budget"
+  >;
 }
 
-/** The form as the screen opens (design/DESIGN.md §6.3). */
-export const defaultMatchForm: MatchForm = {
-  sides: {
-    red: { kind: "ai", model: "claude-sonnet-5-5" },
-    blue: { kind: "ai", model: "claude-opus-5-5" },
-  },
-  connection: "api_credits",
-};
+/** `kinds` in catalogue order, each once, without kinds this build does not know. */
+function inCatalogueOrder(kinds: readonly FaultKind[]): FaultKind[] {
+  return faultKinds.filter((kind) => kinds.includes(kind));
+}
+
+/**
+ * The form as the screen opens: the default configuration of the catalogue,
+ * the one place the defaults of the design come from (docs/read-api.md).
+ *
+ * A side that the default gives to its baseline has no model picked yet; it
+ * plays the first model its connection offers once switched to AI. Without
+ * any AI player, the connection is the first one the referee can use.
+ */
+export function matchFormFrom(catalogue: ModelCatalogue): MatchForm {
+  const config = catalogue.default_config;
+  const red = config.red.kind === "ai" ? config.red : null;
+  const blue = config.blue.kind === "ai" ? config.blue : null;
+
+  return {
+    sides: {
+      red: { kind: red ? "ai" : "baseline", model: red?.model ?? "" },
+      blue: { kind: blue ? "ai" : "baseline", model: blue?.model ?? "" },
+    },
+    connection:
+      red?.connection ??
+      blue?.connection ??
+      firstAvailableConnection(catalogue) ??
+      DEFAULT_CONNECTION,
+    rounds: config.rounds,
+    faults: inCatalogueOrder(config.faults),
+    kept: {
+      name: config.name,
+      series: config.series,
+      max_round_duration_ms: config.max_round_duration_ms,
+      blue_budget: config.blue_budget,
+    },
+  };
+}
 
 /** Switches a side between AI and baseline. Its model choice is kept. */
 export function withSideKind(
@@ -68,7 +128,7 @@ export function withSideKind(
 export function withSideModel(
   form: MatchForm,
   side: Side,
-  model: ModelId,
+  model: string,
 ): MatchForm {
   return {
     ...form,
@@ -76,10 +136,30 @@ export function withSideModel(
   };
 }
 
-/** Picks the connection mode. */
+/** Picks the connection. The models picked are kept. */
 export function withConnection(
   form: MatchForm,
-  connection: ConnectionMode,
+  connection: Connection,
 ): MatchForm {
   return { ...form, connection };
+}
+
+/** Sets the number of rounds. */
+export function withRounds(form: MatchForm, rounds: number): MatchForm {
+  return { ...form, rounds };
+}
+
+/**
+ * Allows or forbids one kind of fault. The last kind allowed stays allowed:
+ * the referee refuses a configuration without any (docs/read-api.md).
+ */
+export function withFault(
+  form: MatchForm,
+  kind: FaultKind,
+  allowed: boolean,
+): MatchForm {
+  const faults = allowed
+    ? inCatalogueOrder([...form.faults, kind])
+    : form.faults.filter((other) => other !== kind);
+  return faults.length === 0 ? form : { ...form, faults };
 }

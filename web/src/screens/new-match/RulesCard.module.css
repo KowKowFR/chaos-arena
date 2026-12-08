@@ -1,0 +1,33 @@
+/* Rules (design/reference/02-new-match.dc.html): the settings above a 1 px
+   divider, the fault toggles below it. */
+
+/* The title takes a line of its own; the three settings share the next one
+   and wrap when it is too narrow. */
+.settings {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 36px;
+  padding: 22px 24px;
+  border-bottom: 1px solid var(--bd);
+}
+
+.title {
+  flex-basis: 100%;
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.label {
+  margin: 0 0 8px;
+  color: var(--mu);
+  font-size: 13px;
+}
+
+.value {
+  margin: 0;
+  padding: 8px 0;
+  font-family: var(--font-mono);
+  font-size: 15px;
+}
