@@ -390,6 +390,89 @@ export const en = {
     // Blue's searches terminal (src/screens/live/searches).
     searches: {
       title: "Blue's searches, live",
+      source: "via the referee",
+      // Accessible name of the terminal.
+      log: "Blue's tool calls, newest at the bottom",
+
+      // Kind tags, keyed by ToolTag (src/screens/live/searches/command.ts).
+      tags: {
+        promql: "promql",
+        k8s: "k8s",
+        logs: "logs",
+        action: "action",
+        declare: "declare",
+        unknown: "unknown",
+      },
+      // Time of a call when the start of the round was not received.
+      noClock: "--:--",
+      noClockLabel: "time not known",
+
+      // Result lines.
+      running: "running…",
+      noResult: "no result received",
+      noOutput: "(no output)",
+      error: "error:",
+      refused: "refused",
+      refusal: (reason: string, message: string) =>
+        message === "" ? reason : `${reason}: ${message}`,
+      // Keyed by refusal reason (RefusalReason in src/types).
+      reasons: {
+        tool_not_allowed: "tool not allowed",
+        invalid_arguments: "invalid arguments",
+        out_of_bounds: "out of bounds",
+        call_budget_exhausted: "call budget exhausted",
+        action_limit_reached: "action limit reached",
+        attempts_exhausted: "no diagnosis attempt left",
+      },
+      // Keyed by grade (DiagnosisOutcome in src/types).
+      grades: {
+        correct: "correct",
+        partial: "partial",
+        wrong: "wrong",
+      },
+      diagnosis: (fault: string, service: string) => `${fault} on ${service}`,
+      attempt: (number: string) => `attempt ${number}`,
+      attemptsLeft: (left: number) => {
+        if (left === 0) {
+          return "no attempt left";
+        }
+        return left === 1 ? "1 attempt left" : `${left} attempts left`;
+      },
+      showAll: (hidden: number) =>
+        `Show all (${hidden.toLocaleString("en-US")} more characters)`,
+      showLess: "Show less",
+
+      // Notes and last line of the terminal.
+      empty: {
+        noRound: "Waiting for a round. Blue's tool calls will be listed here.",
+        notYet: "Blue has not called a tool yet.",
+        none: "Blue called no tool in this round.",
+      },
+      trimmed: (count: number) =>
+        count === 1
+          ? "1 earlier call is not shown."
+          : `${count.toLocaleString("en-US")} earlier calls are not shown.`,
+      incomplete:
+        "Part of this round was not received: calls may be missing here.",
+      disconnected:
+        "Stream disconnected: nothing new is shown until it is back.",
+      roundOver: "Round over.",
+      jump: "Jump to latest",
+      jumpWithNew: (count: number) => `Jump to latest · ${count} new`,
+
+      // Said by a screen reader when the terminal changes
+      // (src/screens/live/searches/announce.ts).
+      announce: {
+        called: (tool: string) => `Blue called ${tool}.`,
+        calledMany: (count: number, tool: string) =>
+          `${count} new calls by Blue, the latest to ${tool}.`,
+        refused: (tool: string, reason: string) =>
+          `Blue's call to ${tool} was refused: ${reason}.`,
+        failed: (tool: string) => `${tool} failed.`,
+        failedMany: (count: number) => `${count} calls failed.`,
+        graded: (grade: string, attemptsLeft: string) =>
+          `Diagnosis graded ${grade}, ${attemptsLeft}.`,
+      },
     },
 
     // Service traffic map (src/screens/live/traffic).
