@@ -10,9 +10,9 @@ What the referee serves, in `crates/referee/src/routes/api/`, with the logic in 
 | --- | --- |
 | `GET /api/models` | served: the static catalogue of `crates/referee/src/models.rs` |
 | `POST /api/tournaments` | served by the round engine |
+| `GET /api/tournaments/{id}/results` | served |
+| `GET /api/rounds/{id}/log` | served |
 | `GET /api/usage` | served |
-| `GET /api/tournaments/{id}/results` | not yet: waits for the scoring facts of the rounds (see [Storage](#storage)) |
-| `GET /api/rounds/{id}/log` | not yet: same |
 
 ## Endpoints
 
@@ -46,7 +46,7 @@ Choices of the description:
 - The rustdoc links of the doc comments are written as plain text.
 - The live stream (`GET /api/live`, Server-Sent Events) is not described: its contract is `web/src/live/contract.ts`.
 
-A test checks values the referee writes (the catalogue, tournaments, usage reports, error bodies) against the schemas of the description, more strictly than JSON Schema: an object may only hold the properties its schema declares.
+A test checks values the referee writes (the catalogue, tournaments, results, round logs of a finished and of a running round, usage reports, error bodies) against the schemas of the description, more strictly than JSON Schema: an object may only hold the properties its schema declares.
 
 ## Conventions
 
@@ -230,6 +230,12 @@ The tabs of the Results screen, the rounds strip of the Live screen and the expo
 
 `outcome` is how the round ended, one value per way the round state machine reaches `finished`: `recovered`, `open_timed_out`, `attack_timed_out`, `in_progress_timed_out`, `recovering_timed_out`.
 
+How the referee computes the results (`crates/referee/src/read_api/results.rs`), in one snapshot of the database:
+
+- The matchups are the tournaments whose `config.series` is the series of the tournament of the URL, ordered by creation.
+- Each round is summarised from the record: its outcome follows from it (open point 32), its time to recovery runs from the instant the attack was applied (the first of its `red.attack` and `round.phase` to `in_progress` events) to its end. A finished round has the facts the scoring stored with its end: `detection_ms` from that instant to `rounds.detected_at`, `attack_effective`, and its calls marked `useless` (`docs/scoring.md`). The round being played has its live values instead, from scoring its events with the rules of its tournament; its attack is never read.
+- `MatchupResults::new` computes everything else from the summaries.
+
 Errors: `invalid_request` (malformed id), `tournament_not_found`.
 
 ## `GET /api/rounds/{id}/log`
@@ -272,6 +278,20 @@ A step has common fields and a `type` with its own fields:
 - `offset_ms` is the step on the round clock, from `summary.round.opened_at`; `max_round_duration_ms` is the end of that clock.
 - The step number of the screen is the position in `steps`, starting at 1.
 - A reader must skip a `type` it does not know: kinds of step can be added.
+
+How the referee builds the log (`crates/referee/src/read_api/log.rs`), from the events of the round, the record the live stream was served from:
+
+| Event | Step |
+| --- | --- |
+| `red.attack` | `attack` |
+| `tool.call` | `tool_call`, completed by its `tool.result` |
+| the first of `round.phase` to `finished` and `round.finished` | `finished` |
+| `agent.text` | the `reasoning` of the first step of its side at or after the instant the text began |
+
+- The other events (the opening and the phases, the SLO samples, the scores, the usage) make no step; a second attack, a call or a result seen twice and a result without its call are skipped. A finished round whose end has no event still gets its `finished` step, at its end.
+- `score` is the scoring of the round's events with the rules its tournament was created with, right after the event of the step, or after the result of a tool call (`docs/scoring.md`, "In the round engine"); the `finished` step carries the final score of the round. A tournament without rules has no scoring: its steps score zero.
+- `useless` is what the scoring stored with the end of a finished round (`tool_calls.useless`); for a round being played, the live scoring of its events. A refused call is never useless.
+- The summary is the one of the results, and `analysis` is always `null`: nothing records one (open point 19).
 
 Errors: `invalid_request` (malformed id), `round_not_found`.
 
@@ -337,7 +357,7 @@ How the referee computes the report (`crates/referee/src/read_api/usage.rs`):
 - A call belongs to the bucket of its arrival, as the contract says. The `time` series goes from the opening of the round to the slice of `generated_at`, or of `finished_at` for a finished round, 60 slices at most; the `day` series from the 1st of the month to the day of `generated_at`.
 - `used_micro_usd` adds the costs of the calls received in the month from a side its tournament plays on `api_credits`; a baseline, a `claude -p` session and Ollama use no credits. `included_micro_usd` is `null`: the referee is not told the amount yet (open point 21).
 - `blue_efficiency` has one entry per model Blue plays in `tournament` or in a round of the period, even without a counted round; the models with calls in the order of `by_model`, then the others by id. A round counts for the model its tournament gives Blue; a round of the runbook counts for no model, but in `blue_tokens_per_resolved_round`.
-- The outcome of each round of `rounds` follows from the record (open point 32); its time to recovery runs from the instant the attack was applied (the `red.attack` event) to the end of the round. Until the scoring engine stores its facts (see [Storage](#storage)), `detection_ms` and `attack_effective` are `null` and `useless_actions` is 0.
+- The rounds of `rounds` are summarised as in the results: stored facts for a finished round, live values for the round being played.
 - The usage endpoint stores a call, then publishes its `llm.usage` event. A call stored a moment before the report is read and published a moment after is counted by the report and arrives on the stream with a `seq` greater than `last_seq`: a client that follows the stream counts it twice until its next report. The window is the time between the two writes.
 
 Errors: `invalid_request` (missing or unknown `period`, malformed or misplaced id, a parameter given twice or unknown), `round_not_found`, `tournament_not_found`.
@@ -353,7 +373,9 @@ Red's attack is the answer sheet of a round. The read API serves it only once th
 | `DefenceStats`, `FaultStats`, `AttackStats` | The round counts for nothing: statistics are over finished rounds only. |
 | `UsageReport`, `MatchupResults` | Usage and score include the running round (neither is secret); `rounds` follows the rule of `RoundSummary`. |
 
-`RoundSummary::redacted` and `RoundLog::redacted` apply the rule, `keeps_the_secret` checks it, and `MatchupResults::new` redacts its rounds before computing anything. The referee builds its responses through them.
+`RoundSummary::redacted` and `RoundLog::redacted` apply the rule, `keeps_the_secret` checks it, and `MatchupResults::new` redacts its rounds before computing anything. The referee builds its responses through them, and does not even read the attack of a round being played.
+
+The live values of a round being played (its score, `detection_ms`, `useless_actions` and the `useless` flags of its steps) follow from the answer sheet: a useless action costs Blue at once, and a detection says that Blue named the attacked service. They are for spectators, like the live score of the stream: the agents never reach `/api`, which the referee serves on another listener than `/agents`, and their own API serves them a zero score until the round is finished (`docs/agent-api.md`).
 
 The live stream is less strict on purpose: it carries `red.attack` for spectators and the UI masks it. The read API never sends it early, so a page built on the read API alone cannot leak it.
 
