@@ -36,6 +36,7 @@ pub mod faults;
 pub mod models;
 pub mod round;
 mod routes;
+pub mod scoring;
 pub mod server;
 pub mod state;
 pub mod telemetry;
