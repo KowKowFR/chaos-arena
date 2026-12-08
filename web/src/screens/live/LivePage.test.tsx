@@ -109,6 +109,9 @@ const cells = () =>
     .map((item) => item.textContent);
 const card = (name: string) => within(screen.getByRole("region", { name }));
 
+/** The 3D arena, alone in the row above the agent cards. */
+const ARENA = "Arena · the rack takes the leader's color";
+
 const BLOCKS = [
   "Red · attack",
   "Blue · defence",
@@ -701,8 +704,8 @@ describe("LivePage, the blocks", () => {
       .map((region) => region.getAttribute("aria-labelledby"))
       .map((id) => document.getElementById(id ?? "")?.textContent);
 
-    expect(regions).toEqual([...BLOCKS, "Rounds"]);
-    for (const block of BLOCKS) {
+    expect(regions).toEqual([ARENA, ...BLOCKS, "Rounds"]);
+    for (const block of [ARENA, ...BLOCKS]) {
       expect(
         card(block).getByRole("heading", { level: 2, name: block }),
       ).toBeInTheDocument();
@@ -726,6 +729,17 @@ describe("LivePage, the blocks", () => {
     for (const block of BLOCKS) {
       expect(rowOf(block)?.children).toHaveLength(2);
     }
+  });
+
+  it("puts the arena alone in its row, right above the agent cards", async () => {
+    await openLive();
+
+    const row = screen.getByRole("region", { name: ARENA }).parentElement;
+
+    expect(row?.children).toHaveLength(1);
+    expect(row?.nextElementSibling).toBe(
+      screen.getByRole("region", { name: "Red · attack" }).parentElement,
+    );
   });
 });
 
