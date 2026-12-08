@@ -332,6 +332,20 @@ describe("AgentCard, Red's attack", () => {
     "Blue missed two network faults",
   ];
 
+  /**
+   * Fails if either card, its live region included, gives the attack away.
+   * The rest of the page is checked by LivePage.test.tsx: the service
+   * traffic map names the three services by design.
+   */
+  function expectCardsKeepTheSecret(): void {
+    for (const side of ["red", "blue"] as const) {
+      const html = cardOf(side).outerHTML;
+      for (const secret of SECRETS) {
+        expect(html).not.toContain(secret);
+      }
+    }
+  }
+
   it("says the attack is not sent yet during Red's turn", async () => {
     await openLive();
     connect();
@@ -360,9 +374,7 @@ describe("AgentCard, Red's attack", () => {
     expect(card("red").getByText("accepted · within bounds")).toBeVisible();
     expect(stateOf("red")).toBe("Watching the impact");
     expect(stat("red", "Attacks")).toHaveTextContent("1");
-    for (const secret of SECRETS) {
-      expect(document.body.innerHTML).not.toContain(secret);
-    }
+    expectCardsKeepTheSecret();
   });
 
   it("reveals the attack and Red's reason when the round is over", async () => {
@@ -404,9 +416,7 @@ describe("AgentCard, Red's attack", () => {
 
     receive(opened(4, ROUND_8, 8), attack(5, { roundId: ROUND_8 }));
 
-    for (const secret of SECRETS) {
-      expect(document.body.innerHTML).not.toContain(secret);
-    }
+    expectCardsKeepTheSecret();
     expect(card("red").getByText("type=███████ target=██████")).toBeVisible();
   });
 });
