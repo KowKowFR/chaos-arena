@@ -44,7 +44,11 @@
 //!    the next round (1), or the end of the tournament after its last round:
 //!    `finished`, or `stopped` with the reason when it gave up.
 //!
-//! The scores stay at zero: [`Scoring`] is the seam of M3-11.
+//! Every round is scored ([`Scoring`], see [`scoring`]): live after each SLO
+//! sample and each diagnosis (`score.updated` when the score changes), and
+//! finally when it ends, before the end is published (`round.phase` to
+//! `finished`, `score.updated`, `round.finished`). A tournament is scored
+//! with the rules recorded with it.
 //!
 //! # Time
 //!
@@ -120,10 +124,10 @@ use tokio::sync::{mpsc, oneshot, watch};
 use self::actor::{Actor, Command};
 pub use self::clock::Clock;
 pub use self::rules::Fingerprint;
-pub use self::scoring::{NoScoring, Scoring};
+pub use self::scoring::{FinalScore, NoScoring, Scoring};
 pub use self::settings::Settings;
-pub use self::slo::{FakeSlo, PrometheusSlo, SloError, SloSource, SloThresholds};
-pub use self::store::{GameStore, MemoryGameStore, PgGameStore, StoreError};
+pub use self::slo::{FakeSlo, PrometheusSlo, SloError, SloHealth, SloSource, SloThresholds};
+pub use self::store::{GameStore, MemoryGameStore, PgGameStore, RoundFacts, StoreError};
 pub use self::sync::{ArenaSync, LogOnlySync};
 use crate::bus::EventBus;
 use crate::cluster::Cluster;
