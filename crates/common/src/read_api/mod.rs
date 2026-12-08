@@ -34,8 +34,9 @@
 //! - **Derived numbers come from the referee.** Medians, totals and
 //!   per-round averages are computed once, by the functions of this module
 //!   ([`median`], [`tokens_per_resolved_round`],
-//!   [`DefenceStats::from_rounds`], [`CreditBudget::project`]). A rate
-//!   travels as its numerator and its denominator; the UI only formats.
+//!   [`DefenceStats::from_rounds`], [`CreditBudget::project`],
+//!   [`CreditBalance::new`]). A rate travels as its numerator and its
+//!   denominator; the UI only formats.
 //! - **Every list is bounded**, and no response is paginated. Each response
 //!   type says what bounds it.
 //!
@@ -76,9 +77,9 @@ pub use results::{
 pub use round::{RoundOutcome, RoundSummary};
 pub use tournament::{Tournament, TournamentStatus};
 pub use usage::{
-    tokens_per_resolved_round, CreditBudget, ModelEfficiency, ModelUsage, UsageBucket, UsageBySide,
-    UsageCall, UsageOverview, UsagePeriod, UsagePoint, UsageQuery, UsageReport, UsageSeries,
-    UsageTotals,
+    tokens_per_resolved_round, CreditBalance, CreditBudget, ModelEfficiency, ModelUsage,
+    UsageBucket, UsageBySide, UsageCall, UsageOverview, UsagePeriod, UsagePoint, UsageQuery,
+    UsageReport, UsageSeries, UsageTotals,
 };
 
 /// The `period` query parameter of `GET /api/usage`.

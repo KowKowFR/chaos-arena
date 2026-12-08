@@ -48,6 +48,7 @@ pub(crate) fn config() -> Config {
         agent_keys: Some(AgentKeys::new(RED_KEY, BLUE_KEY).unwrap()),
         prometheus_url: DEFAULT_PROMETHEUS_URL.parse().unwrap(),
         slo_thresholds: SloThresholds::default(),
+        api_credits: None,
     }
 }
 

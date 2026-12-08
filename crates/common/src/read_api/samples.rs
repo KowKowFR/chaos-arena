@@ -10,11 +10,11 @@
 use serde_json::json;
 
 use super::{
-    tokens_per_resolved_round, AiPlayer, BluePlayer, Connection, ConnectionInfo, CreditBudget,
-    MatchupResults, ModelCatalogue, ModelEfficiency, ModelInfo, ModelSpeed, ModelUsage, RedPlayer,
-    RoundLog, RoundOutcome, RoundStep, RoundSummary, StepDetail, Tournament, TournamentConfig,
-    TournamentResults, UsageBucket, UsageBySide, UsageCall, UsageOverview, UsagePeriod, UsagePoint,
-    UsageReport, UsageSeries, UsageTotals,
+    tokens_per_resolved_round, AiPlayer, BluePlayer, Connection, ConnectionInfo, CreditBalance,
+    CreditBudget, MatchupResults, ModelCatalogue, ModelEfficiency, ModelInfo, ModelSpeed,
+    ModelUsage, RedPlayer, RoundLog, RoundOutcome, RoundStep, RoundSummary, StepDetail, Tournament,
+    TournamentConfig, TournamentResults, UsageBucket, UsageBySide, UsageCall, UsageOverview,
+    UsagePeriod, UsagePoint, UsageReport, UsageSeries, UsageTotals,
 };
 use crate::testing::{round_id, timestamp, tool_call_id, tournament_id};
 use crate::{
@@ -741,6 +741,35 @@ fn budget(used_micro_usd: u64, included_micro_usd: Option<u64>, now: Timestamp) 
         used_micro_usd,
         included_micro_usd,
         projected_micro_usd: CreditBudget::project(used_micro_usd, period_start, period_end, now),
+        balance: None,
+    }
+}
+
+/// When the prepaid credits of the samples are seen: eight hours after
+/// they start.
+fn credits_seen_at() -> Timestamp {
+    timestamp("2026-12-08T08:00:00Z")
+}
+
+/// $200 of prepaid credits from 8 December: seen eight hours in, $0.61
+/// used, $0.54 of it by six finished rounds; and at the instant they start.
+pub(crate) fn credit_balances() -> [CreditBalance; 2] {
+    let since = timestamp("2026-12-08T00:00:00Z");
+
+    [
+        CreditBalance::new(since, 200_000_000, 610_000, 6, 540_000, credits_seen_at()),
+        CreditBalance::new(since, 200_000_000, 0, 0, 0, since),
+    ]
+}
+
+/// The budget of a referee told the prepaid credits of [`credit_balances`]:
+/// the month goes on next to them.
+pub(crate) fn prepaid_budget() -> CreditBudget {
+    let [balance, _] = credit_balances();
+
+    CreditBudget {
+        balance: Some(balance),
+        ..budget(1_760_000, None, credits_seen_at())
     }
 }
 
