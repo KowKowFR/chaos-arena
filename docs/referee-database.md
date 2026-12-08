@@ -55,7 +55,9 @@ Three things PostgreSQL cannot hold, whatever the column:
 
 - The character U+0000 in `text` or `jsonb`. The insert fails. Whatever
   produces free text (tool outputs in M3-07, agent text in M3-13) must remove
-  it first.
+  it first. The arguments of a tool call and a tool name outside the
+  catalogue (M3-09) are recorded with every U+0000 written `\u{0}`, as the
+  tool outputs escape it (`tools::storable_args`, `tools::storable_tool`).
 - More than microseconds in an instant (see above).
 - The spelling of a JSON number. `jsonb` keeps its value: `1e16` comes back
   as `10000000000000000`. The referee parses numbers exactly (`serde_json`
@@ -217,6 +219,13 @@ leave one without the other; a refused attack, which changes nothing else, is
 a row of its own. The engine serves one request at a time, so two requests
 with the same key are answered one after the other.
 
+The key of a tool call that the engine allows is written before the call
+runs, with the answer a replay gets if the result is lost (an `is_error`
+result), and that answer is replaced once by the call's own, in the
+transaction of its end (`idempotency_keys::replace`, which only replaces the
+answer of the same request). While the call runs, the same request waits for
+it in the engine; after a crash, it gets the lost result.
+
 ### `tool_calls` (`common::ToolCall`, `common::ToolResult`)
 
 | Column | Type | Notes |
@@ -246,6 +255,16 @@ with the same key are answered one after the other.
   foreign key of `diagnoses`.
 - `tool_calls_round_side_idx` on `(round_id, side)`: the budgets of M3-08 and
   M3-09 are counts on it.
+
+  How the tools endpoint (M3-09) writes it: a call refused by the guardrails
+  is one row, with its key, in one transaction. A call allowed is a row
+  **without a result, written before the call runs**, with its key; it counts
+  against the budgets from then on. When the call returns, one transaction
+  writes its end and replaces the answer of its key: its result
+  (`tool_calls::record_result`), or its refusal by the tool from what it read,
+  such as a pod that does not exist (`tool_calls::refuse`, which only changes
+  an allowed call without a result). An allowed row without a result is a
+  call that runs, or one whose result was lost when the referee stopped.
 
   ```sql
   -- Calls of a side in a round (budget: 30).
@@ -407,7 +426,7 @@ serve this table to Blue.
 | --- | --- | --- |
 | M3-03 Round state machine, through the engine | `rounds` (phase, `phase_since`, end) | `rounds` |
 | M3-06 Red attack | `injections`, `attacks`, `idempotency_keys` | `attacks` of the previous round and Red's history |
-| M3-07 to M3-09 Tools and guardrails | `tool_calls` (every verdict, then the result), `idempotency_keys` | `tool_calls::used` |
+| M3-07 to M3-09 Tools and guardrails | `tool_calls` (every verdict, then the result or the refusal of the tool), `idempotency_keys` (the answer replaced when the call returns) | `tool_calls::used`, the stored answers |
 | M3-10 Diagnosis | `tool_calls` (the `declare` call), `diagnoses`, `idempotency_keys`; `rounds` and `injections` on a correct one | `attacks`, `diagnoses` |
 | M3-11 Scoring | `rounds` (scores, winner) | `events` of the round (the engine passes them), `rounds`, `diagnoses`, `tool_calls` |
 | M3-12 Cleanup | `injections` (`removed_at`), `tournaments` (`ended_at`, `stop_reason`) | `injections` pending |
