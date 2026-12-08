@@ -90,9 +90,22 @@
 //! One call to [`Llm::turn`] is one model call and gives exactly one
 //! [`CallUsage`]: in [`Turn::usage`] when it returns, in
 //! [`LlmError::usage`] when it fails after a request was made. Nothing
-//! here reports it or prices it. The system prompt and the tools of a
-//! [`Conversation`] never change and its history only grows, which is what
-//! prompt caching needs; no cache breakpoint is set yet.
+//! here reports it or prices it.
+//!
+//! # Prompt caching
+//!
+//! The system prompt and the tools of a [`Conversation`] never change and
+//! its history only grows, which is what the prompt cache of the Claude API
+//! needs: a request reads from it the prefix an earlier request wrote, if
+//! the bytes are the same. [`ClaudeLlm`] puts a cache breakpoint at the end
+//! of the system prompt, which the tools precede, and asks for the automatic
+//! one at the end of the request ([`ClaudeOptions::prompt_cache`]). Each
+//! request of a conversation then reads the history the previous one wrote,
+//! and the first request of a conversation reads the tools and the system
+//! prompt of the previous one, when they are the same bytes and the side's
+//! previous request started less than five minutes earlier. [`TokenUsage`]
+//! counts what a call wrote to and read from the cache apart from its input
+//! tokens.
 
 use std::fmt;
 

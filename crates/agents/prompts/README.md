@@ -34,7 +34,7 @@ Rendering fails with a typed `BluePromptError` when a value cannot be written (e
 
 Red's prompt has no placeholder: it explains the game, and the only numbers it states are values of the roadmap (Blue's 30 calls, 4 actions and 3 declarations, the 30-second health windows). The catalogue with its bounds, the state of the cluster and the history change from one round to the next, so they come in the message that opens Red's turn, built from the briefing (`agents::red::opening_message`).
 
-Placeholder values are constants of a tournament. Keep them so: the rendered system prompt then stays byte-identical from one round to the next, which is what makes it cacheable (M4-15). Anything that changes per round (round number, remaining budget, history) belongs in the messages of the round, not in the system prompt.
+Placeholder values are constants of a tournament. Keep them so: the rendered system prompt then stays byte-identical from one round to the next, which lets the first request of a round read it from the prompt cache (M4-15, `ClaudeOptions::prompt_cache`). Anything that changes per round (round number, remaining budget, history) belongs in the messages of the round, not in the system prompt, where it would make the first request of every round write the tools and the system prompt to the cache again.
 
 ## What the prompt does not contain
 

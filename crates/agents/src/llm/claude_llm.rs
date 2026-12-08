@@ -4,8 +4,9 @@ use std::fmt;
 use std::time::Instant;
 
 use ::claude::{
-    Client, Effort, Error as ClaudeError, MessagesRequest, MessagesResponse, NextStep, StopReason,
-    StreamError, StreamErrorKind, StreamUpdate, ThinkingConfig, ThinkingDisplay, Usage,
+    CacheControl, Client, Effort, Error as ClaudeError, MessagesRequest, MessagesResponse,
+    NextStep, StopReason, StreamError, StreamErrorKind, StreamUpdate, TextBlock, ThinkingConfig,
+    ThinkingDisplay, Usage,
 };
 use async_trait::async_trait;
 
@@ -90,6 +91,27 @@ pub struct ClaudeOptions {
     /// adapter sends `Summarized` instead. [`ThinkingDisplay::Omitted`]
     /// leaves spectators with nothing to read between two tool calls.
     pub thinking_display: ThinkingDisplay,
+    /// Whether the requests use the prompt cache. Default: `true`.
+    ///
+    /// Each request then carries two cache breakpoints with the five-minute
+    /// duration ([`CacheControl::ephemeral`]):
+    ///
+    /// - one on the system prompt, or on the last tool when there is no
+    ///   system prompt. The tools come first in what the API caches, then the
+    ///   system prompt. When both are the same bytes from one conversation to
+    ///   the next, as Blue's are in every round, the first request of a
+    ///   conversation reads them if the side's previous request started less
+    ///   than five minutes earlier. Red's tool is bounded by the briefing of
+    ///   the round, so its prefix is new in every round.
+    /// - the automatic one of the API, on the last block of the request. The
+    ///   history only grows, so each request reads what the previous one of
+    ///   the conversation wrote and writes the turns added since.
+    ///
+    /// A cache write costs 1.25 times the input price and a read 0.025 to
+    /// 0.1 times, which the price table of the agents
+    /// ([`PriceTable`](crate::usage::PriceTable)) holds. The one-hour
+    /// duration, whose writes cost twice the input price, is never used.
+    pub prompt_cache: bool,
 }
 
 impl ClaudeOptions {
@@ -108,6 +130,7 @@ impl Default for ClaudeOptions {
             max_tokens: Self::DEFAULT_MAX_TOKENS,
             effort: None,
             thinking_display: ThinkingDisplay::Summarized,
+            prompt_cache: true,
         }
     }
 }
@@ -123,6 +146,7 @@ impl Default for ClaudeOptions {
 /// | The history is replayed as it was received, signed `thinking` blocks and unknown blocks included | The messages of the request are sent as they are; the assistant turn it returns is the content of the response, untouched |
 /// | A truncated or refused response is never sent back | [`Turn::new`] returns no assistant turn for them |
 /// | `system` and `tools` are the same on every request | They come from the [`TurnRequest`], which a [`Conversation`](super::Conversation) never changes |
+/// | The prompt cache reads a prefix only if it is byte for byte the same | The request is built from the [`TurnRequest`] and the options alone, deterministically; the cache breakpoints sit at the end of the system prompt and at the end of the request, never inside the history ([`ClaudeOptions::prompt_cache`]) |
 /// | A forced tool choice is rejected by three of the four models | The request never carries a `tool_choice`: the API then lets the model decide |
 /// | Sampling parameters are rejected | The trait has none; [`ClaudeOptions::effort`] is the setting that exists |
 /// | Thinking cannot be turned off on these models | Adaptive thinking is always requested, with a display |
@@ -173,6 +197,12 @@ impl ClaudeLlm {
     }
 
     /// The request the adapter sends for a turn.
+    ///
+    /// The same turn always gives the same request, and the request of the
+    /// next turn of a conversation starts with the same bytes: the tools,
+    /// the system prompt and the history are copied as they are, and the
+    /// cache breakpoints of [`ClaudeOptions::prompt_cache`] are on the system
+    /// prompt (or the last tool) and on the request itself, never on a turn.
     #[must_use]
     pub fn messages_request(&self, turn: TurnRequest<'_>) -> MessagesRequest {
         let display = match self.options.thinking_display {
@@ -181,18 +211,37 @@ impl ClaudeLlm {
             }
             display => display,
         };
+        let breakpoint = self.options.prompt_cache.then(CacheControl::ephemeral);
+        let mut tools = turn.tools.to_vec();
         let mut request = MessagesRequest::new(
             self.model.id(),
             self.options.max_tokens,
             turn.messages.to_vec(),
         )
-        .thinking(ThinkingConfig::adaptive().display(display))
-        .tools(turn.tools.iter().cloned());
-        if !turn.system.is_empty() {
-            request = request.system(turn.system);
+        .thinking(ThinkingConfig::adaptive().display(display));
+        match breakpoint {
+            // The end of what is the same in every round: the tools, then
+            // the system prompt.
+            Some(breakpoint) if !turn.system.is_empty() => {
+                request =
+                    request.system(vec![TextBlock::new(turn.system).cache_control(breakpoint)]);
+            }
+            Some(breakpoint) => {
+                if let Some(last) = tools.last_mut() {
+                    last.cache_control = Some(breakpoint);
+                }
+            }
+            None if !turn.system.is_empty() => request = request.system(turn.system),
+            None => {}
         }
+        request = request.tools(tools);
         if let Some(effort) = self.options.effort {
             request = request.effort(effort);
+        }
+        if let Some(breakpoint) = breakpoint {
+            // The API puts it on the last block of the request, so that it
+            // follows the conversation as it grows.
+            request = request.cache_control(breakpoint);
         }
         request
     }
@@ -368,7 +417,7 @@ fn stream_kind(kind: &StreamErrorKind) -> LlmErrorKind {
 
 #[cfg(test)]
 mod tests {
-    use ::claude::{Message, ToolDefinition, DEFAULT_BASE_URL};
+    use ::claude::{ContentBlock, Message, Role, ToolDefinition, ToolUseBlock, DEFAULT_BASE_URL};
     use serde_json::{json, Value};
 
     use super::*;
@@ -438,7 +487,11 @@ mod tests {
                 json!({
                     "model": model.id(),
                     "max_tokens": 16_000,
-                    "system": "You are on call.",
+                    "system": [{
+                        "type": "text",
+                        "text": "You are on call.",
+                        "cache_control": {"type": "ephemeral"}
+                    }],
                     "messages": [{
                         "role": "user",
                         "content": [{"type": "text", "text": "The error rate is rising."}]
@@ -448,7 +501,8 @@ mod tests {
                         "name": "logs",
                         "description": "Returns the last log lines of a service.",
                         "input_schema": {"type": "object"}
-                    }]
+                    }],
+                    "cache_control": {"type": "ephemeral"}
                 }),
                 "{model}"
             );
@@ -481,11 +535,12 @@ mod tests {
     }
 
     #[test]
-    fn the_options_set_the_output_limit_the_effort_and_the_display() {
+    fn the_options_set_the_output_limit_the_effort_the_display_and_the_cache() {
         let options = ClaudeOptions {
             max_tokens: 4096,
             effort: Some(Effort::Low),
             thinking_display: ThinkingDisplay::Updates,
+            prompt_cache: false,
         };
         let llm = llm(ClaudeModel::Opus55).with_options(options);
         assert_eq!(llm.options(), options);
@@ -496,6 +551,183 @@ mod tests {
         assert_eq!(
             body["thinking"],
             json!({"type": "adaptive", "display": "updates"})
+        );
+        assert!(breakpoints(&body).is_empty(), "{body}");
+    }
+
+    /// Where the request has cache breakpoints, as JSON pointers, the keys
+    /// of an object in sorted order.
+    fn breakpoints(body: &Value) -> Vec<String> {
+        fn walk(value: &Value, at: &str, found: &mut Vec<String>) {
+            match value {
+                Value::Object(fields) => {
+                    for (key, value) in fields {
+                        let path = format!("{at}/{key}");
+                        if key == "cache_control" {
+                            found.push(path.clone());
+                        }
+                        walk(value, &path, found);
+                    }
+                }
+                Value::Array(items) => {
+                    for (index, item) in items.iter().enumerate() {
+                        walk(item, &format!("{at}/{index}"), found);
+                    }
+                }
+                _ => {}
+            }
+        }
+        let mut found = Vec::new();
+        walk(body, "", &mut found);
+        found
+    }
+
+    /// The requests of a conversation that called `logs` twice: the first
+    /// request, then each later one with the turns the model and the tools
+    /// added.
+    fn conversation(
+        llm: &ClaudeLlm,
+        system: &str,
+        tools: &[ToolDefinition],
+    ) -> Vec<MessagesRequest> {
+        let reasoning = |signature: &str| {
+            ContentBlock::Other(json!({"type": "thinking", "thinking": "", "signature": signature}))
+        };
+        let mut messages = vec![Message::user("The error rate is rising.")];
+        let mut requests = Vec::new();
+        for (id, output) in [("toolu_1", "timeout x14"), ("toolu_2", "packet loss 30%")] {
+            requests.push(llm.messages_request(TurnRequest {
+                system,
+                tools,
+                messages: &messages,
+            }));
+            let call = ToolUseBlock::new(id, "logs", json!({"service": "notifier", "lines": 20}));
+            messages.push(Message::new(
+                Role::Assistant,
+                vec![reasoning(id), call.clone().into()],
+            ));
+            messages.push(Message::new(Role::User, vec![call.result(output).into()]));
+        }
+        requests.push(llm.messages_request(TurnRequest {
+            system,
+            tools,
+            messages: &messages,
+        }));
+        requests
+    }
+
+    #[test]
+    fn the_breakpoints_end_the_system_prompt_and_the_request_and_nothing_else() {
+        for model in ClaudeModel::ALL {
+            for request in conversation(&llm(model), "You are on call.", &tools()) {
+                let body = serde_json::to_value(&request).unwrap();
+                // The system prompt closes what is the same in every round,
+                // the tools before it included; the automatic breakpoint is
+                // the API's, on the last block of the request.
+                assert_eq!(
+                    breakpoints(&body),
+                    ["/cache_control", "/system/0/cache_control"],
+                    "{model}"
+                );
+                assert_eq!(body["cache_control"], json!({"type": "ephemeral"}));
+                assert_eq!(
+                    body["system"][0]["cache_control"],
+                    json!({"type": "ephemeral"})
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn without_a_system_prompt_the_breakpoint_ends_the_tools() {
+        let llm = llm(ClaudeModel::Sonnet55);
+        let mut tools = tools();
+        tools.push(ToolDefinition::new(
+            "pods",
+            "Lists the pods.",
+            json!({"type": "object"}),
+        ));
+
+        let with_tools = body(&llm, "", &tools);
+        assert_eq!(
+            breakpoints(&with_tools),
+            ["/cache_control", "/tools/1/cache_control"]
+        );
+        assert!(!with_tools.as_object().unwrap().contains_key("system"));
+
+        // Neither a system prompt nor tools: the automatic breakpoint alone.
+        assert_eq!(breakpoints(&body(&llm, "", &[])), ["/cache_control"]);
+    }
+
+    #[test]
+    fn without_the_cache_the_request_has_no_breakpoint() {
+        let llm = llm(ClaudeModel::Opus55).with_options(ClaudeOptions {
+            prompt_cache: false,
+            ..ClaudeOptions::default()
+        });
+
+        for request in conversation(&llm, "You are on call.", &tools()) {
+            let body = serde_json::to_value(&request).unwrap();
+            assert!(breakpoints(&body).is_empty(), "{body}");
+            assert_eq!(body["system"], json!("You are on call."));
+        }
+        assert!(breakpoints(&body(&llm, "", &tools())).is_empty());
+    }
+
+    #[test]
+    fn each_request_starts_with_the_bytes_of_the_one_before() {
+        for prompt_cache in [true, false] {
+            let llm = llm(ClaudeModel::Opus55).with_options(ClaudeOptions {
+                effort: Some(Effort::High),
+                prompt_cache,
+                ..ClaudeOptions::default()
+            });
+            let requests = conversation(&llm, "You are on call.", &tools());
+            assert_eq!(requests.len(), 3);
+
+            for pair in requests.windows(2) {
+                let (before, after) = (&pair[0], &pair[1]);
+                // Everything but the history is the same bytes: the tools,
+                // the system prompt and every setting the cache keys on.
+                let settings = |request: &MessagesRequest| {
+                    let mut request = request.clone();
+                    request.messages.clear();
+                    serde_json::to_string(&request).unwrap()
+                };
+                assert_eq!(settings(before), settings(after));
+                // The body of the earlier request, up to the end of its
+                // history, opens the later one byte for byte: nothing was
+                // rewritten, and no breakpoint moved inside the history.
+                let body = serde_json::to_string(before).unwrap();
+                let history = serde_json::to_string(&before.messages).unwrap();
+                let open = format!("\"messages\":{}", history.strip_suffix(']').unwrap());
+                let cut = body.find(&open).unwrap() + open.len();
+                let next = serde_json::to_string(after).unwrap();
+                assert!(next.starts_with(&body[..cut]), "{body}\n{next}");
+                assert!(next.len() > body.len());
+            }
+        }
+    }
+
+    #[test]
+    fn the_cache_counts_of_a_response_are_those_of_the_call() {
+        let usage: Usage = serde_json::from_value(json!({
+            "input_tokens": 3,
+            "output_tokens": 240,
+            "cache_creation_input_tokens": 816,
+            "cache_read_input_tokens": 12_480,
+            "cache_creation": {"ephemeral_5m_input_tokens": 816, "ephemeral_1h_input_tokens": 0}
+        }))
+        .unwrap();
+
+        assert_eq!(
+            token_usage(usage),
+            TokenUsage {
+                input_tokens: 3,
+                output_tokens: 240,
+                cache_creation_input_tokens: 816,
+                cache_read_input_tokens: 12_480,
+            }
         );
     }
 
