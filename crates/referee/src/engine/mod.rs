@@ -286,6 +286,16 @@ impl Engine {
         Ok(Self::spawn(actor, commands, clock, max_wait))
     }
 
+    /// An engine on a record known to be empty, started without reading it:
+    /// what the unit tests of the routes build their state with.
+    #[cfg(test)]
+    pub(crate) fn idle(deps: Deps) -> Self {
+        let (commands, receiver) = mpsc::channel(64);
+        let clock = deps.clock;
+        let max_wait = deps.settings.max_wait;
+        Self::spawn(Actor::new(deps, receiver), commands, clock, max_wait)
+    }
+
     fn spawn(
         actor: Actor,
         commands: mpsc::Sender<Command>,

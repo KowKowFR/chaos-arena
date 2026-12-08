@@ -6,6 +6,7 @@ use sqlx::PgPool;
 
 use crate::bus::EventBus;
 use crate::config::Config;
+use crate::engine::Engine;
 
 /// What handlers can reach through `axum::extract::State<AppState>`.
 ///
@@ -26,17 +27,23 @@ pub struct AppState {
     /// (`state.events.publish(..)`, `state.events.text(..)`), and what the
     /// live stream is served from. Clones are the same bus.
     pub events: EventBus,
+    /// The round engine: the owner of the running tournament, which the
+    /// agents' requests and the creation of a tournament go to. Clones are
+    /// the same engine.
+    pub engine: Engine,
 }
 
 impl AppState {
     /// Builds the state from the validated configuration, the connection
-    /// pool opened from it (see [`crate::db::connect`]) and the event bus
-    /// started on that pool (see [`crate::bus`]).
-    pub fn new(config: Config, db: PgPool, events: EventBus) -> Self {
+    /// pool opened from it (see [`crate::db::connect`]), the event bus
+    /// started on that pool (see [`crate::bus`]) and the engine started on
+    /// both (see [`crate::engine`]).
+    pub fn new(config: Config, db: PgPool, events: EventBus, engine: Engine) -> Self {
         Self {
             config: Arc::new(config),
             db,
             events,
+            engine,
         }
     }
 }
@@ -51,7 +58,9 @@ mod tests {
         let config = test_support::config();
         let db = crate::db::connect_lazy(&config.database_url).unwrap();
 
-        let state = AppState::new(config.clone(), db, EventBus::in_memory().0);
+        let events = EventBus::in_memory().0;
+        let engine = test_support::idle_engine(events.clone());
+        let state = AppState::new(config.clone(), db, events, engine);
 
         assert_eq!(*state.config, config);
     }

@@ -214,7 +214,8 @@ impl Harness {
             _ => Err(VarError::NotPresent),
         })
         .unwrap();
-        let app = referee::app(AppState::new(config, pool, bus.clone()));
+        let engine = support::idle_engine(bus.clone()).await;
+        let app = referee::app(AppState::new(config, pool, bus.clone(), engine));
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
         let (stop, stopped) = oneshot::channel::<()>();

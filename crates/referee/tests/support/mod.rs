@@ -14,12 +14,45 @@
 #![allow(dead_code, clippy::unwrap_used, clippy::expect_used)]
 
 use std::io::Write;
+use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use referee::bus::EventBus;
+use referee::cluster::FakeCluster;
 use referee::config::DatabaseUrl;
 use referee::db;
+use referee::engine::{
+    Clock, Deps, Engine, FakeSlo, GameStore, LogOnlySync, MemoryGameStore, NoScoring, Settings,
+    SloThresholds,
+};
+use referee::faults::Catalogue;
 use sqlx::{AssertSqlSafe, Connection, PgConnection, PgPool};
 use url::Url;
+
+/// The parts of an engine on `store` and fakes, publishing on `events`.
+pub fn engine_deps(store: Arc<dyn GameStore>, events: EventBus) -> Deps {
+    Deps {
+        store,
+        cluster: Arc::new(FakeCluster::healthy()),
+        slo: Arc::new(FakeSlo::green()),
+        sync: Arc::new(LogOnlySync),
+        scoring: Arc::new(NoScoring),
+        events,
+        clock: Clock::system(),
+        settings: Settings::default(),
+        thresholds: SloThresholds::default(),
+        catalogue: Catalogue::standard(),
+    }
+}
+
+/// An engine with no tournament, on an empty in-memory record and fakes,
+/// publishing on `events`: for the tests that serve the application but do
+/// not play.
+pub async fn idle_engine(events: EventBus) -> Engine {
+    Engine::start(engine_deps(Arc::new(MemoryGameStore::new()), events))
+        .await
+        .expect("an engine on an empty record starts")
+}
 
 /// An empty schema, and the connection string that makes it the schema of
 /// every unqualified name.
