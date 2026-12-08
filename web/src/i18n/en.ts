@@ -463,9 +463,95 @@ export const en = {
 
     // Agent cards (src/screens/live/agents).
     agents: {
-      title: {
-        red: "Red · attack",
-        blue: "Blue · defence",
+      // Title of a card: the name of the side and, muted, its role.
+      name: {
+        red: "Red",
+        blue: "Blue",
+      },
+      role: {
+        red: "attack",
+        blue: "defence",
+      },
+      // Shown, muted, for a value the stream has not given yet.
+      empty: "–",
+      // The model of the side, under its score.
+      model: {
+        label: "Model",
+        unknown: "not known yet",
+      },
+
+      // The state line, keyed by state (src/screens/live/agents/agentState.ts).
+      state: {
+        connecting: "Connecting…",
+        disconnected: "Disconnected",
+        no_round: "Waiting for a round",
+        waiting: "Waiting",
+        not_started: "Not started yet",
+        waiting_turn: "Waiting for its turn",
+        thinking: "Thinking…",
+        watching_impact: "Watching the impact",
+        waiting_result: "Waiting for the result",
+        watching: "Watching",
+        investigating: (searches: number) =>
+          `Investigating · ${searches} ${searches === 1 ? "search" : "searches"}`,
+        repairing: "Repairing",
+        waiting_green: "Waiting for green",
+        won: "Round won",
+        lost: "Round lost",
+        no_winner: "Round over · no winner",
+      },
+
+      // The reasoning terminal.
+      terminal: {
+        label: {
+          red: "Red's reasoning",
+          blue: "Blue's reasoning",
+        },
+        // Nothing was written, in each situation.
+        noRound: "No round in progress.",
+        empty: "Nothing written yet.",
+        none: "No reasoning was received.",
+        dropped: "Earlier lines are no longer shown.",
+        // What a screen reader hears when a line is complete.
+        announce: (name: string, line: string) => `${name}: ${line}`,
+      },
+
+      // Red's attack, at the top of its terminal: a key and its value.
+      attack: {
+        key: "attack",
+        pending: "not sent yet",
+        // Fixed blocks: the same for every attack, they say nothing about it.
+        masked: "type=███████ target=██████",
+        maskedLabel: "hidden until the round is over",
+        none: "none recorded",
+        // The intensity has no unit: the stream does not say which one.
+        revealed: (kind: string, target: string, intensity: number | null) =>
+          intensity === null
+            ? `type=${kind} target=${target}`
+            : `type=${kind} target=${target} intensity=${intensity}`,
+        refereeKey: "referee",
+        accepted: "accepted · within bounds",
+        whyKey: "why",
+      },
+
+      // The numbers under the terminal.
+      stats: {
+        input: "Input tokens",
+        // Tooltip of the input tokens: the three counts they add up.
+        inputDetail: (fresh: string, written: string, read: string) =>
+          `${fresh} new, ${written} written to the prompt cache, ${read} read from it`,
+        output: "Output tokens",
+        toolCalls: "Tool calls",
+        refused: (count: number) => `${count} refused`,
+        actions: "Actions",
+        attacks: "Attacks",
+        thinking: "Thinking",
+        // "12 / 30", once the limit is known.
+        quota: (used: string, limit: string) => `${used} / ${limit}`,
+        seconds: (seconds: string) => `${seconds} s`,
+        minutes: (minutes: number, seconds: string) =>
+          `${minutes} min ${seconds} s`,
+        none: "nothing yet",
       },
     },
 
@@ -639,11 +725,139 @@ export const en = {
     // Latency chart (src/screens/live/latency).
     latency: {
       title: "p95 latency · gateway",
+
+      // At the right of the title: the latest value and where it is heading.
+      value: (latency: string) => `${latency} ms`,
+      noValue: "no value",
+      none: "–",
+      trends: {
+        rising: "rising",
+        falling: "falling",
+        steady: "steady",
+      },
+      threshold: (latency: string) => `threshold ${latency} ms`,
+      // In front of the value while the connection to the referee is down.
+      stale: "last received",
+
+      // Accessible name of the chart; its description is `summary` below.
+      chart: "p95 latency of the gateway over the round",
+      axis: {
+        // Grid lines, keyed by latency in milliseconds (GRID_MS in
+        // src/screens/live/latency/scale.ts).
+        latency: {
+          10: "10 ms",
+          100: "100 ms",
+          1000: "1 s",
+        },
+        time: "round time",
+        // In place of "00:00" when the start of the round was not received.
+        firstSample: "first sample",
+      },
+      empty: {
+        noRound: "No round in progress.",
+        noSample: "Waiting for the first sample.",
+      },
+      legend: {
+        label: "Markers",
+        attack: "attack",
+        diagnosis: (outcome: string) => `${outcome} diagnosis`,
+        threshold: "SLO threshold",
+      },
+      // Keyed by grade (DiagnosisOutcome in src/types).
+      outcomes: {
+        correct: "correct",
+        partial: "partial",
+        wrong: "wrong",
+      },
+
+      // Text alternative of the chart: sentences put one after the other.
+      summary: {
+        noRound: "No round in progress.",
+        noSample: "No latency sample received yet.",
+        scale: "Logarithmic scale from 1 ms to 10 s.",
+        latest: (value: string) => `Latest p95: ${value}.`,
+        latestMoving: (
+          value: string,
+          trend: string,
+          from: string,
+          over: string,
+        ) => `Latest p95: ${value}, ${trend} from ${from} ${over} earlier.`,
+        latestSteady: (value: string, over: string) =>
+          `Latest p95: ${value}, steady over the last ${over}.`,
+        noValue: "The latest sample has no value: the gateway reported none.",
+        lastValue: (value: string, time: string) =>
+          `Last value: ${value} at ${time}.`,
+        seconds: (count: number) => `${count} s`,
+        minutes: (count: number) => `${count} min`,
+        above: (threshold: string) =>
+          `Above the SLO threshold of ${threshold}.`,
+        within: (threshold: string) =>
+          `Within the SLO threshold of ${threshold}.`,
+        attack: (time: string) => `Attack applied at ${time}.`,
+        noAttack: "No attack yet.",
+        diagnosis: (attempt: number, time: string, outcome: string) =>
+          `Diagnosis ${attempt} at ${time}: ${outcome}.`,
+        noDiagnosis: "No diagnosis yet.",
+        over: "The round is over.",
+        stale: "No connection to the referee: this is the last state received.",
+      },
     },
 
     // Claude usage card (src/screens/live/usage).
     usage: {
       title: "Claude usage",
+      // Amber badge of the card while it shows the sample round (?demo=1).
+      sample: "Sample data",
+      subtitle: "Model calls of both agents, as they report them",
+      sides: {
+        red: "Red",
+        blue: "Blue",
+      },
+
+      tokens: {
+        label: "Tokens this round",
+        none: "–",
+        share: (side: string, percent: number) => `${side} ${percent}%`,
+        noCall: (side: string) => `${side}: no model call`,
+        empty: "No model call yet in this round.",
+        noRound: "No round in progress.",
+      },
+
+      credits: {
+        label: "API credits this month",
+        of: (used: string, included: string) => `${used} / ${included}`,
+        used: (used: string) => `${used} used`,
+        unavailable: "not available",
+        unavailableHint:
+          "Monthly credits are reported by the usage API, not by the live stream.",
+        noAllowance: "The monthly allowance is not known to the referee.",
+      },
+
+      // The three mini stats.
+      stats: {
+        round: "This round",
+        tournament: "Tournament",
+        // In place of "Tournament" when rounds of it are missing.
+        roundsSeen: (count: number) =>
+          count === 1 ? "1 round seen" : `${count} rounds seen`,
+        calls: "LLM calls",
+        none: "–",
+      },
+
+      // Amber badge in front of the note about costs.
+      estimate: "Estimate",
+      notes: {
+        definitions:
+          "Costs are the agents' own estimates, not an invoice. Tokens count input, output, cache writes and cache reads.",
+        partialTournament: (count: number) =>
+          count === 1
+            ? "No tournament total here: only the round this page received is counted."
+            : `No tournament total here: only the ${count} rounds this page received are counted.`,
+        incompleteRound:
+          "Part of this round was not received: its numbers may be short.",
+        stale:
+          "No connection to the referee: these are the last totals received.",
+      },
     },
   },
 
