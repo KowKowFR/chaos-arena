@@ -152,6 +152,13 @@ async fn declare(pool: &PgPool, call: u32, diagnosis: GradedDiagnosis) -> Result
     .await
 }
 
+/// The `n`th idempotency key of a usage report.
+fn usage_key(n: u128) -> IdempotencyKey {
+    IdempotencyKey(Uuid::from_u128(
+        0x0193_a0c2_7d1e_7b3a_9c4f_0003_0000_0000 + n,
+    ))
+}
+
 fn usage(round: u32, side: Side, cost_micro_usd: u64) -> LlmUsage {
     LlmUsage {
         round_id: round_id(round),
@@ -1115,10 +1122,15 @@ async fn llm_usage_round_trips_and_totals_are_the_sum_of_the_calls() {
         ..usage(2, Side::Red, largest)
     };
 
-    for call in &calls {
-        llm_calls::insert(&pool, call).await.unwrap();
+    let received = at("2026-12-07T14:47:31.250Z");
+    for (n, call) in (1..).zip(&calls) {
+        llm_calls::insert(&pool, usage_key(n), call, received)
+            .await
+            .unwrap();
     }
-    llm_calls::insert(&pool, &huge).await.unwrap();
+    llm_calls::insert(&pool, usage_key(9), &huge, received)
+        .await
+        .unwrap();
 
     assert_eq!(
         llm_calls::list_for_round(&pool, round_id(1)).await.unwrap(),
@@ -1157,7 +1169,14 @@ async fn llm_usage_that_cannot_be_stored_is_rejected_and_nothing_is_written() {
     };
     seed_rounds(&pool, 1).await;
 
-    let too_large = llm_calls::insert(&pool, &usage(1, Side::Blue, u64::MAX)).await;
+    let received = at("2026-12-07T14:47:31Z");
+    let too_large = llm_calls::insert(
+        &pool,
+        usage_key(1),
+        &usage(1, Side::Blue, u64::MAX),
+        received,
+    )
+    .await;
     assert!(
         matches!(
             too_large,
@@ -1168,31 +1187,32 @@ async fn llm_usage_that_cannot_be_stored_is_rejected_and_nothing_is_written() {
         ),
         "{too_large:?}"
     );
-    let unknown_round = llm_calls::insert(&pool, &usage(99, Side::Blue, 1)).await;
+    let unknown_round =
+        llm_calls::insert(&pool, usage_key(2), &usage(99, Side::Blue, 1), received).await;
     assert_eq!(violated(unknown_round), "llm_calls_round_id_fkey");
     for (sql, constraint) in [
         (
             "INSERT INTO llm_calls \
-                 (round_id, side, model, input_tokens, output_tokens, \
+                 (round_id, side, idempotency_key, model, input_tokens, output_tokens, \
                   cache_creation_input_tokens, cache_read_input_tokens, duration_ms, \
                   cost_micro_usd) \
-             VALUES ($1, 'blue', 'm', 1, 1, 0, 0, 1, -1)",
+             VALUES ($1, 'blue', gen_random_uuid(), 'm', 1, 1, 0, 0, 1, -1)",
             "llm_calls_cost_micro_usd_check",
         ),
         (
             "INSERT INTO llm_calls \
-                 (round_id, side, model, input_tokens, output_tokens, \
+                 (round_id, side, idempotency_key, model, input_tokens, output_tokens, \
                   cache_creation_input_tokens, cache_read_input_tokens, duration_ms, \
                   cost_micro_usd) \
-             VALUES ($1, 'blue', 'm', -1, 1, 0, 0, 1, 1)",
+             VALUES ($1, 'blue', gen_random_uuid(), 'm', -1, 1, 0, 0, 1, 1)",
             "llm_calls_input_tokens_check",
         ),
         (
             "INSERT INTO llm_calls \
-                 (round_id, side, model, input_tokens, output_tokens, \
+                 (round_id, side, idempotency_key, model, input_tokens, output_tokens, \
                   cache_creation_input_tokens, cache_read_input_tokens, duration_ms, \
                   cost_micro_usd) \
-             VALUES ($1, 'referee', 'm', 1, 1, 0, 0, 1, 1)",
+             VALUES ($1, 'referee', gen_random_uuid(), 'm', 1, 1, 0, 0, 1, 1)",
             "llm_calls_side_check",
         ),
     ] {
@@ -1585,9 +1605,14 @@ async fn deleting_a_tournament_deletes_everything_recorded_for_it() {
     assert!(declare(&pool, 1, graded(1, DiagnosisOutcome::Wrong))
         .await
         .unwrap());
-    llm_calls::insert(&pool, &usage(1, Side::Blue, 17_640))
-        .await
-        .unwrap();
+    llm_calls::insert(
+        &pool,
+        usage_key(1),
+        &usage(1, Side::Blue, 17_640),
+        at("2026-12-07T14:47:31Z"),
+    )
+    .await
+    .unwrap();
     events::append(&pool, round_id(1), at("2026-12-07T14:45:08Z"), text("x"))
         .await
         .unwrap();
