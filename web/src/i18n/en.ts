@@ -874,6 +874,203 @@ export const en = {
   // --- Usage (src/screens/usage) ---
   usage: {
     title: "Usage",
+    // The two lines of the header. The screen name above is the <h1>.
+    eyebrow: "Claude usage · plan API credits",
+    heading: "Tokens and credits",
+    loading: "Loading the usage…",
+
+    // The segmented control, keyed by period (UsagePeriod in src/types).
+    periods: {
+      label: "Period",
+      round: "This round",
+      tournament: "This tournament",
+      month: "This month",
+    },
+
+    sides: {
+      red: "Red",
+      blue: "Blue",
+    },
+    // Amber badge next to every cost: the agents' own estimates.
+    estimate: "Estimate",
+    none: "–",
+    percent: (value: number) => `${value}%`,
+    // A share that is not zero but rounds to 0%.
+    lessThanOne: "<1%",
+
+    // State of the live stream, next to the tokens; keyed by status.
+    live: {
+      open: "live",
+      connecting: "connecting…",
+      reconnecting: "reconnecting…",
+      closed: "offline",
+    },
+
+    // Where the report stands, keyed by TournamentStatus.
+    statuses: {
+      running: "in progress",
+      finished: "finished",
+      stopped: "stopped",
+    },
+
+    // The four figures at the top.
+    kpis: {
+      tokens: "Tokens consumed",
+      credits: "Credits used",
+      perWin: "Tokens per won round",
+      rate: "Current rate",
+      rateUnit: "tok/s",
+      rateWindow: "Tokens per second over the last minute.",
+      // Under "Tokens consumed".
+      round: (number: string, status: string) => `Round ${number} · ${status}`,
+      noRound: "No round played yet",
+      tournament: (played: number, total: number, status: string) =>
+        `${played} of ${total} rounds · ${status}`,
+      noTournament: "No tournament played yet",
+      month: (tournaments: number, rounds: number) =>
+        `${tournaments === 1 ? "1 tournament" : `${tournaments} tournaments`} · ${rounds === 1 ? "1 round" : `${rounds} rounds`}`,
+      // Under "Credits used".
+      sideCosts: (red: string, blue: string) => `Red ${red} · Blue ${blue}`,
+      noCall: "No model call yet",
+      // Under "Tokens per won round".
+      perWinPeriod: "Blue, average over the period",
+      noWin: "No round resolved yet",
+    },
+
+    // The stacked token chart.
+    chart: {
+      title: {
+        round: (number: string) => `Cumulative tokens · round ${number}`,
+        roundNone: "Cumulative tokens",
+        tournament: (name: string) => `Tokens per round · ${name}`,
+        tournamentNone: "Tokens per round",
+        month: (month: string) => `Tokens per day · ${month}`,
+        // A tournament without a name, by the day it was created.
+        unnamed: (day: string) => `tournament of ${day}`,
+      },
+      label: "Tokens over the period, Blue stacked above Red",
+      legend: "Sides",
+      roundAxis: (number: string) => `R${number}`,
+      empty: "No tokens used in this period yet.",
+      // Text alternative: sentences put one after the other.
+      summary: {
+        empty: "No tokens used in this period yet.",
+        round: (number: string, red: string, blue: string) =>
+          `Running total of round ${number}: Red ${red} tokens, Blue ${blue} tokens.`,
+        rounds: (count: number, red: string, blue: string) =>
+          `Over ${count === 1 ? "1 round" : `${count} rounds`}: Red ${red} tokens, Blue ${blue} tokens.`,
+        days: (count: number, red: string, blue: string) =>
+          `Over ${count === 1 ? "1 day" : `${count} days`}: Red ${red} tokens, Blue ${blue} tokens.`,
+        peakRound: (number: string, tokens: string) =>
+          `Round ${number} used the most: ${tokens} tokens.`,
+        peakDay: (day: string, tokens: string) =>
+          `${day} used the most: ${tokens} tokens.`,
+      },
+    },
+
+    // The model donut.
+    models: {
+      title: "Breakdown by model",
+      center: "tokens",
+      label: (parts: string) => `Tokens by model: ${parts}`,
+      part: (model: string, percent: string) => `${model} ${percent}`,
+      emptyLabel: "Tokens by model: no model call",
+      // The sides that called the model.
+      roles: {
+        red: "Red",
+        blue: "Blue",
+        both: "Red and Blue",
+      },
+      empty: "No model call in this period yet.",
+    },
+
+    // The monthly API credits.
+    budget: {
+      title: "Budget",
+      credits: "API credits this month",
+      of: (used: string, included: string) => `${used} of ${included}`,
+      used: (used: string) => `${used} used`,
+      noAllowance: "Allowance not configured on the referee",
+      resets: (day: string) => `Resets on ${day}`,
+      gauge: (percent: string) => `${percent} of this month's API credits used`,
+      gaugeNoAllowance: (used: string) =>
+        `${used} of API credits used this month, no allowance configured`,
+      projection: "End-of-month projection",
+      tooEarly: "Too early in the month to project.",
+      usedUp: "The monthly allowance is used up.",
+      overPace:
+        "At this pace, the allowance runs out before the end of the month.",
+      noRollover: "Credits do not roll over.",
+    },
+
+    // "Blue efficiency by model".
+    efficiency: {
+      title: "Blue efficiency by model",
+      subtitle: "Tokens spent per resolved round · lower is better",
+      resolves: (percent: number, rounds: number) =>
+        `Resolves ${percent}% of ${rounds === 1 ? "1 round" : `${rounds} rounds`}`,
+      noRound: "No finished round counted yet",
+      noResolved: (rounds: number) => `No round resolved out of ${rounds}`,
+      empty: "No model played Blue in this period.",
+    },
+
+    // The rotating list of the latest model calls.
+    calls: {
+      title: "Recent calls",
+      live: "live",
+      call: (side: string, model: string) => `${side} · ${model}`,
+      tokens: (tokens: string) => `${tokens} tok`,
+      // The whole list, as assistive technology reads it: it does not move.
+      listLabel: "Latest model calls, newest first",
+      full: (side: string, model: string, tokens: string, time: string) =>
+        `${side}, ${model}, ${tokens} tokens, at ${time}`,
+      empty: "No model call in this period yet.",
+    },
+
+    // The per-round table.
+    table: {
+      title: (name: string) => `Per-round detail · ${name}`,
+      titleNone: "Per-round detail",
+      monthNote: "Latest tournament of the month",
+      columns: {
+        round: "Round",
+        fault: "Fault",
+        red: "Red tokens",
+        blue: "Blue tokens",
+        volume: "Volume",
+        cost: "Cost",
+        winner: "Winner",
+      },
+      // Red's attack is served once the round is finished.
+      hidden: "hidden until the end",
+      noAttack: "no attack",
+      volume: (total: string, red: number, blue: number) =>
+        `${total} tokens: Red ${red}%, Blue ${blue}%`,
+      noTokens: "no tokens",
+      winners: {
+        red: "Red",
+        blue: "Blue",
+        playing: "in progress",
+        none: "no winner",
+      },
+      empty: "No round played yet.",
+    },
+
+    // Keyed by fault kind (FaultKind in src/types).
+    faults: {
+      pod_kill: "Pod killed",
+      network_latency: "Network latency",
+      packet_loss: "Packet loss",
+      http_error: "Error responses",
+      cpu_stress: "CPU saturated",
+      memory_stress: "Memory saturated",
+      bad_config: "Bad configuration",
+      scale_to_zero: "Service stopped",
+    },
+
+    // Under the page: what the numbers are.
+    notes:
+      "Costs and credits are the agents' own estimates, not an invoice. Tokens count input, output, cache writes and cache reads. Tokens per won round divides all of Blue's tokens, lost rounds included, by the rounds it resolved. The current rate counts the tokens received over the last minute.",
   },
 
   // --- Brand (src/screens/brand): internal page showing the design tokens ---

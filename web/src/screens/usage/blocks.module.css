@@ -1,0 +1,55 @@
+/* What the cards of the Usage screen share (design/reference/06-usage.dc.html):
+   padding 20 x 22, a 15 px / 500 title, a muted sentence when there is
+   nothing to show. The surface, border and radius come from Card. */
+.card {
+  min-width: 0;
+  padding: 20px 22px;
+}
+
+.title {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 500;
+}
+
+/* A title and what sits at its right: a badge, a legend, a live dot. */
+.titleRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.empty {
+  margin: 14px 0 0;
+  color: var(--mu);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+/* Model ids the catalogue does not name: Geist Mono, as every model id. */
+.modelId {
+  font-family: var(--font-mono);
+}
+
+/* A smaller Estimate badge, next to a label or a column header. Qualified
+   by its element to win over the shared badge in any stylesheet order. */
+span.estimate {
+  padding: 2px 8px;
+  font-size: 11px;
+}
+
+/* Out of sight, still read by assistive technology (as ui/VisuallyHidden),
+   for an element VisuallyHidden cannot render. */
+.visuallyHidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  border: 0;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
