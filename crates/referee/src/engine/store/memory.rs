@@ -12,8 +12,8 @@ use common::{
 };
 
 use super::{
-    AcceptedAttack, GameStore, KeyedAnswer, RecordedCall, StoreError, StoredAnswer, StoredRound,
-    Used,
+    AcceptedAttack, CompletedCall, GameStore, KeyedAnswer, RecordedCall, StoreError, StoredAnswer,
+    StoredRound, Used,
 };
 use crate::bus::MemoryEventStore;
 use crate::faults::Injection;
@@ -503,6 +503,41 @@ impl GameStore for MemoryGameStore {
         Ok(())
     }
 
+    async fn complete_call(&self, completed: &CompletedCall) -> Result<(), StoreError> {
+        let mut memory = self.available()?;
+        let answer = &completed.answer;
+        let same_request = memory
+            .answers
+            .get(&(answer.side, answer.key))
+            .is_some_and(|stored| stored.answer.request == answer.answer.request);
+        if !same_request {
+            return Err(conflict("the key was not stored for this request"));
+        }
+        let (_, call, result) = memory
+            .calls
+            .iter_mut()
+            .find(|(of, call, result)| {
+                *of == completed.round
+                    && call.id == completed.call.id
+                    && call.verdict.is_allowed()
+                    && result.is_none()
+            })
+            .ok_or_else(|| conflict("the call does not exist, or is not waiting for its result"))?;
+        match (&completed.result, &completed.call.verdict) {
+            (Some(ended), ToolVerdict::Allowed) => *result = Some(ended.clone()),
+            (None, ToolVerdict::Refused { .. }) => call.verdict = completed.call.verdict.clone(),
+            _ => {
+                return Err(conflict(
+                    "an allowed call ends with a result, a refused one without",
+                ))
+            }
+        }
+        memory
+            .answers
+            .insert((answer.side, answer.key), answer.clone());
+        Ok(())
+    }
+
     async fn answer(
         &self,
         side: Side,
@@ -537,5 +572,188 @@ impl GameStore for MemoryGameStore {
                     .collect()
             })
             .unwrap_or_default())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use common::agent_api::IdempotencyKey;
+    use common::ToolVerdict;
+    use common::{RefusalReason, RoundId, Side, ToolCall, ToolCallId, ToolName, ToolResult};
+    use serde_json::{json, Value};
+    use sqlx::types::Uuid;
+
+    use super::MemoryGameStore;
+    use crate::engine::store::{
+        CompletedCall, GameStore, KeyedAnswer, RecordedCall, StoreError, StoredAnswer,
+    };
+
+    const REQUEST: &str = "POST /agents/rounds/1/tools {\"tool\":\"logs\"}";
+
+    fn round() -> RoundId {
+        RoundId(Uuid::from_u128(1))
+    }
+
+    fn call(verdict: ToolVerdict) -> ToolCall {
+        ToolCall {
+            id: ToolCallId(Uuid::from_u128(3)),
+            side: Side::Blue,
+            tool: ToolName::Logs,
+            args: json!({ "service": "tasks" }).as_object().cloned().unwrap(),
+            verdict,
+        }
+    }
+
+    fn refused() -> ToolVerdict {
+        ToolVerdict::Refused {
+            reason: RefusalReason::InvalidArguments,
+            message: "no pod \"tasks-9\" in arena".to_owned(),
+        }
+    }
+
+    fn result() -> ToolResult {
+        ToolResult {
+            call_id: ToolCallId(Uuid::from_u128(3)),
+            output: "tasks-1 (tasks), current run: 0 lines".to_owned(),
+            is_error: false,
+            diagnosis: None,
+        }
+    }
+
+    fn answer(request: &str, body: Value) -> KeyedAnswer {
+        KeyedAnswer {
+            side: Side::Blue,
+            key: IdempotencyKey(Uuid::from_u128(2)),
+            round: round(),
+            answer: StoredAnswer {
+                request: request.to_owned(),
+                status: 200,
+                body: Some(body),
+            },
+        }
+    }
+
+    /// A store with a call recorded as allowed, waiting for its result.
+    async fn running() -> MemoryGameStore {
+        let store = MemoryGameStore::new();
+        store
+            .record_call(&RecordedCall {
+                round: round(),
+                call: call(ToolVerdict::Allowed),
+                result: None,
+                recovering_since: None,
+                answer: answer(REQUEST, json!("lost")),
+            })
+            .await
+            .unwrap();
+        store
+    }
+
+    async fn body(store: &MemoryGameStore) -> Option<Value> {
+        store
+            .answer(Side::Blue, IdempotencyKey(Uuid::from_u128(2)))
+            .await
+            .unwrap()
+            .and_then(|stored| stored.body)
+    }
+
+    #[tokio::test]
+    async fn a_running_call_ends_once_with_its_result_and_the_answer_of_its_key() {
+        let store = running().await;
+        let completed = CompletedCall {
+            round: round(),
+            call: call(ToolVerdict::Allowed),
+            result: Some(result()),
+            answer: answer(REQUEST, json!("done")),
+        };
+
+        store.complete_call(&completed).await.unwrap();
+
+        assert_eq!(
+            store.calls_of(round()),
+            [(call(ToolVerdict::Allowed), Some(result()))]
+        );
+        assert_eq!(body(&store).await, Some(json!("done")));
+        assert!(matches!(
+            store.complete_call(&completed).await,
+            Err(StoreError::Conflict(_))
+        ));
+    }
+
+    #[tokio::test]
+    async fn a_running_call_can_end_refused_by_its_tool() {
+        let store = running().await;
+
+        store
+            .complete_call(&CompletedCall {
+                round: round(),
+                call: call(refused()),
+                result: None,
+                answer: answer(REQUEST, json!("refused")),
+            })
+            .await
+            .unwrap();
+
+        assert_eq!(store.calls_of(round()), [(call(refused()), None)]);
+        assert_eq!(body(&store).await, Some(json!("refused")));
+    }
+
+    #[tokio::test]
+    async fn an_end_that_does_not_fit_the_record_changes_nothing() {
+        let store = running().await;
+        let cases = [
+            // Another request under the same key.
+            CompletedCall {
+                round: round(),
+                call: call(ToolVerdict::Allowed),
+                result: Some(result()),
+                answer: answer("POST /agents/rounds/1/tools {}", json!("done")),
+            },
+            // A call of another round.
+            CompletedCall {
+                round: RoundId(Uuid::from_u128(9)),
+                call: call(ToolVerdict::Allowed),
+                result: Some(result()),
+                answer: answer(REQUEST, json!("done")),
+            },
+            // An allowed call without a result, a refused one with one.
+            CompletedCall {
+                round: round(),
+                call: call(ToolVerdict::Allowed),
+                result: None,
+                answer: answer(REQUEST, json!("done")),
+            },
+            CompletedCall {
+                round: round(),
+                call: call(refused()),
+                result: Some(result()),
+                answer: answer(REQUEST, json!("done")),
+            },
+        ];
+
+        for completed in cases {
+            let ended = store.complete_call(&completed).await;
+            assert!(
+                matches!(ended, Err(StoreError::Conflict(_))),
+                "{completed:?}"
+            );
+        }
+        assert_eq!(
+            store.calls_of(round()),
+            [(call(ToolVerdict::Allowed), None)]
+        );
+        assert_eq!(body(&store).await, Some(json!("lost")));
+        store.set_available(false);
+        assert!(matches!(
+            store
+                .complete_call(&CompletedCall {
+                    round: round(),
+                    call: call(ToolVerdict::Allowed),
+                    result: Some(result()),
+                    answer: answer(REQUEST, json!("done")),
+                })
+                .await,
+            Err(StoreError::Unavailable)
+        ));
     }
 }

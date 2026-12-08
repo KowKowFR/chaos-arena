@@ -28,6 +28,8 @@ use referee::db::{
     self, attacks, diagnoses, events, idempotency_keys, injections, llm_calls, rounds, tool_calls,
     tournaments, DbError,
 };
+use referee::engine::store::{CompletedCall, KeyedAnswer, RecordedCall};
+use referee::engine::{GameStore, PgGameStore, StoreError};
 use serde_json::{json, Value};
 use sqlx::types::Uuid;
 use sqlx::PgPool;
@@ -865,6 +867,134 @@ async fn a_refused_call_cannot_get_a_result() {
     assert_eq!(
         tool_calls::find_result(&pool, call_id(1)).await.unwrap(),
         None
+    );
+
+    pool.close().await;
+    test_db.drop().await;
+}
+
+#[tokio::test]
+async fn a_call_waiting_for_its_result_can_be_refused_once() {
+    let Some((test_db, pool)) = TestDb::migrated().await else {
+        return;
+    };
+    seed_rounds(&pool, 1).await;
+    for call in [
+        allowed_call(1, ToolName::Logs),
+        allowed_call(2, ToolName::Restart),
+        allowed_call(3, ToolName::Restart),
+    ] {
+        tool_calls::insert(&pool, round_id(1), &call).await.unwrap();
+    }
+    let restarted = ToolResult {
+        call_id: call_id(3),
+        output: "deployment tasks restarted".to_owned(),
+        is_error: false,
+        diagnosis: None,
+    };
+    assert!(tool_calls::record_result(&pool, &restarted).await.unwrap());
+    let message = "no pod \"tasks-9\" in arena: `pods` lists the pods";
+
+    assert!(
+        tool_calls::refuse(&pool, call_id(1), RefusalReason::InvalidArguments, message)
+            .await
+            .unwrap()
+    );
+    assert!(
+        tool_calls::refuse(&pool, call_id(2), RefusalReason::OutOfBounds, "too many")
+            .await
+            .unwrap()
+    );
+
+    assert_eq!(
+        tool_calls::find(&pool, call_id(1)).await.unwrap(),
+        Some(ToolCall {
+            verdict: ToolVerdict::Refused {
+                reason: RefusalReason::InvalidArguments,
+                message: message.to_owned(),
+            },
+            ..allowed_call(1, ToolName::Logs)
+        })
+    );
+    // A refused call still counts as a call, a refused action not as one.
+    assert_eq!(
+        tool_calls::used(&pool, round_id(1), Side::Blue)
+            .await
+            .unwrap(),
+        Used {
+            calls: 3,
+            actions: 1
+        }
+    );
+    // Once, and only while the call waits for its result.
+    for id in [1, 3, 99] {
+        assert!(
+            !tool_calls::refuse(&pool, call_id(id), RefusalReason::OutOfBounds, "again")
+                .await
+                .unwrap(),
+            "{id}"
+        );
+    }
+    assert_eq!(
+        tool_calls::find_result(&pool, call_id(3)).await.unwrap(),
+        Some(restarted)
+    );
+    let late = ToolResult {
+        call_id: call_id(1),
+        output: "late".to_owned(),
+        is_error: false,
+        diagnosis: None,
+    };
+    assert_eq!(
+        violated(tool_calls::record_result(&pool, &late).await),
+        "tool_calls_result_check"
+    );
+
+    pool.close().await;
+    test_db.drop().await;
+}
+
+#[tokio::test]
+async fn arguments_holding_nul_are_stored_once_escaped() {
+    let Some((test_db, pool)) = TestDb::migrated().await else {
+        return;
+    };
+    seed_rounds(&pool, 1).await;
+    let sent = ToolCall {
+        tool: ToolName::from("ex\u{0}ec"),
+        args: args(json!({ "service": "tasks", "note\u{0}": ["a\u{0}b", { "deep": "\u{0}" }] })),
+        ..allowed_call(1, ToolName::Pods)
+    };
+
+    // PostgreSQL refuses U+0000 in `jsonb` and in `text`.
+    assert!(tool_calls::insert(&pool, round_id(1), &sent).await.is_err());
+    let raw_name = ToolCall {
+        args: serde_json::Map::new(),
+        ..sent.clone()
+    };
+    assert!(tool_calls::insert(&pool, round_id(1), &raw_name)
+        .await
+        .is_err());
+    assert_eq!(count(&pool, "SELECT count(*) FROM tool_calls").await, 0);
+
+    // Escaped the way the tools escape their outputs, it is stored and read
+    // back as the referee answered it.
+    let stored = ToolCall {
+        tool: referee::tools::storable_tool(&sent.tool),
+        args: referee::tools::storable_args(&sent.args),
+        ..sent
+    };
+    tool_calls::insert(&pool, round_id(1), &stored)
+        .await
+        .unwrap();
+    assert_eq!(
+        tool_calls::find(&pool, call_id(1)).await.unwrap(),
+        Some(stored.clone())
+    );
+    assert_eq!(stored.tool.as_str(), "ex\\u{0}ec");
+    assert_eq!(
+        Value::Object(stored.args),
+        json!({ "service": "tasks", "note\\u{0}": ["a\\u{0}b", { "deep": "\\u{0}" }] })
     );
 
     pool.close().await;
@@ -2172,6 +2302,267 @@ async fn an_idempotency_key_keeps_its_answer_once_per_side() {
     assert_eq!(
         violated(idempotency_keys::insert(&pool, Side::Red, other, round_id(9), &answer).await),
         "idempotency_keys_round_id_fkey"
+    );
+
+    pool.close().await;
+    test_db.drop().await;
+}
+
+#[tokio::test]
+async fn the_answer_of_a_key_is_replaced_only_for_its_request() {
+    let Some((test_db, pool)) = TestDb::migrated().await else {
+        return;
+    };
+    seed_rounds(&pool, 1).await;
+    let key = IdempotencyKey(Uuid::from_u128(0xC0FFEE));
+    let request = "POST /agents/rounds/1/tools {\"args\":{},\"tool\":\"pods\"}";
+    let lost = StoredAnswer {
+        request: request.to_owned(),
+        status: 200,
+        body: Some(json!({ "result": { "is_error": true } })),
+    };
+    let done = StoredAnswer {
+        body: Some(json!({ "result": { "is_error": false } })),
+        ..lost.clone()
+    };
+    idempotency_keys::insert(&pool, Side::Blue, key, round_id(1), &lost)
+        .await
+        .unwrap();
+
+    assert!(idempotency_keys::replace(&pool, Side::Blue, key, &done)
+        .await
+        .unwrap());
+    assert_eq!(
+        idempotency_keys::find(&pool, Side::Blue, key)
+            .await
+            .unwrap(),
+        Some(done.clone())
+    );
+
+    // Not for another request, another side or another key.
+    let other_request = StoredAnswer {
+        request: "POST /agents/rounds/1/tools {}".to_owned(),
+        ..lost.clone()
+    };
+    assert!(
+        !idempotency_keys::replace(&pool, Side::Blue, key, &other_request)
+            .await
+            .unwrap()
+    );
+    assert!(!idempotency_keys::replace(&pool, Side::Red, key, &lost)
+        .await
+        .unwrap());
+    let unknown = IdempotencyKey(Uuid::from_u128(1));
+    assert!(
+        !idempotency_keys::replace(&pool, Side::Blue, unknown, &lost)
+            .await
+            .unwrap()
+    );
+    assert_eq!(
+        violated(
+            idempotency_keys::replace(
+                &pool,
+                Side::Blue,
+                key,
+                &StoredAnswer {
+                    status: 500,
+                    ..lost
+                }
+            )
+            .await
+        ),
+        "idempotency_keys_status_check"
+    );
+    assert_eq!(
+        idempotency_keys::find(&pool, Side::Blue, key)
+            .await
+            .unwrap(),
+        Some(done)
+    );
+
+    pool.close().await;
+    test_db.drop().await;
+}
+
+// --- The round engine: the record of a tool call ---------------------------
+
+fn keyed(n: u128, request: &str, body: Value) -> KeyedAnswer {
+    KeyedAnswer {
+        side: Side::Blue,
+        key: IdempotencyKey(Uuid::from_u128(n)),
+        round: round_id(1),
+        answer: StoredAnswer {
+            request: request.to_owned(),
+            status: 200,
+            body: Some(body),
+        },
+    }
+}
+
+/// Records `call` as the engine does when it allows it, before it runs:
+/// without a result, its key answering that the result was lost.
+async fn record_running(store: &PgGameStore, n: u128, call: &ToolCall) {
+    store
+        .record_call(&RecordedCall {
+            round: round_id(1),
+            call: call.clone(),
+            result: None,
+            recovering_since: None,
+            answer: keyed(n, "tools", json!("lost")),
+        })
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn a_tool_call_recorded_before_it_runs_ends_once_with_the_answer_of_its_key() {
+    let Some((test_db, pool)) = TestDb::migrated().await else {
+        return;
+    };
+    seed_rounds(&pool, 1).await;
+    let store = PgGameStore::new(pool.clone());
+    let logs = allowed_call(1, ToolName::Logs);
+    let restart = allowed_call(2, ToolName::Restart);
+    record_running(&store, 1, &logs).await;
+    record_running(&store, 2, &restart).await;
+
+    // While they run: counted, and their keys answer that they were lost.
+    assert_eq!(
+        store.used(round_id(1), Side::Blue).await.unwrap(),
+        Used {
+            calls: 2,
+            actions: 1
+        }
+    );
+    assert_eq!(
+        store
+            .answer(Side::Blue, IdempotencyKey(Uuid::from_u128(1)))
+            .await
+            .unwrap()
+            .and_then(|answer| answer.body),
+        Some(json!("lost"))
+    );
+
+    // `restart` returns; `logs` is refused by the tool.
+    let restarted = ToolResult {
+        call_id: restart.id,
+        output: "deployment tasks restarted".to_owned(),
+        is_error: false,
+        diagnosis: None,
+    };
+    store
+        .complete_call(&CompletedCall {
+            round: round_id(1),
+            call: restart.clone(),
+            result: Some(restarted.clone()),
+            answer: keyed(2, "tools", json!("restarted")),
+        })
+        .await
+        .unwrap();
+    let refused_logs = ToolCall {
+        verdict: ToolVerdict::Refused {
+            reason: RefusalReason::InvalidArguments,
+            message: "no pod".to_owned(),
+        },
+        ..logs
+    };
+    store
+        .complete_call(&CompletedCall {
+            round: round_id(1),
+            call: refused_logs.clone(),
+            result: None,
+            answer: keyed(1, "tools", json!("refused")),
+        })
+        .await
+        .unwrap();
+
+    assert_eq!(
+        tool_calls::find_result(&pool, restart.id).await.unwrap(),
+        Some(restarted.clone())
+    );
+    assert_eq!(
+        tool_calls::find(&pool, refused_logs.id).await.unwrap(),
+        Some(refused_logs.clone())
+    );
+    for (n, body) in [(1, json!("refused")), (2, json!("restarted"))] {
+        assert_eq!(
+            store
+                .answer(Side::Blue, IdempotencyKey(Uuid::from_u128(n)))
+                .await
+                .unwrap()
+                .and_then(|answer| answer.body),
+            Some(body)
+        );
+    }
+
+    // An end that does not fit changes nothing: the transaction is whole.
+    let third = allowed_call(3, ToolName::Pods);
+    record_running(&store, 3, &third).await;
+    let listed = ToolResult {
+        call_id: third.id,
+        output: "pods".to_owned(),
+        is_error: false,
+        diagnosis: None,
+    };
+    let wrong_key = store
+        .complete_call(&CompletedCall {
+            round: round_id(1),
+            call: third.clone(),
+            result: Some(listed.clone()),
+            answer: keyed(3, "another request", json!("listed")),
+        })
+        .await;
+    assert!(
+        matches!(wrong_key, Err(StoreError::Conflict(_))),
+        "{wrong_key:?}"
+    );
+    assert_eq!(
+        tool_calls::find_result(&pool, third.id).await.unwrap(),
+        None
+    );
+    let twice = store
+        .complete_call(&CompletedCall {
+            round: round_id(1),
+            call: restart,
+            result: Some(restarted),
+            answer: keyed(2, "tools", json!("again")),
+        })
+        .await;
+    assert!(matches!(twice, Err(StoreError::Conflict(_))), "{twice:?}");
+    assert_eq!(
+        store
+            .answer(Side::Blue, IdempotencyKey(Uuid::from_u128(2)))
+            .await
+            .unwrap()
+            .and_then(|answer| answer.body),
+        Some(json!("restarted"))
+    );
+    let mismatched = store
+        .complete_call(&CompletedCall {
+            round: round_id(1),
+            call: third.clone(),
+            result: None,
+            answer: keyed(3, "tools", json!("nothing")),
+        })
+        .await;
+    assert!(
+        matches!(mismatched, Err(StoreError::Conflict(_))),
+        "{mismatched:?}"
+    );
+    store
+        .complete_call(&CompletedCall {
+            round: round_id(1),
+            call: third,
+            result: Some(listed.clone()),
+            answer: keyed(3, "tools", json!("listed")),
+        })
+        .await
+        .unwrap();
+    assert_eq!(
+        tool_calls::find_result(&pool, listed.call_id)
+            .await
+            .unwrap(),
+        Some(listed)
     );
 
     pool.close().await;

@@ -54,6 +54,37 @@ pub async fn insert(
     Ok(())
 }
 
+/// Replaces the answer `side` got for `key`, when it was stored for the same
+/// request.
+///
+/// The tools endpoint stores the key of a call it allows before the call
+/// runs, with the answer a replay gets if the result is lost, and replaces
+/// that answer with the call's own when it returns, in the transaction of
+/// its result.
+///
+/// Returns `false`, and writes nothing, when the side never used the key or
+/// used it for another request. Fails with the constraint
+/// `idempotency_keys_status_check` for a status that is not a success.
+pub async fn replace(
+    db: impl PgExecutor<'_>,
+    side: Side,
+    key: IdempotencyKey,
+    answer: &StoredAnswer,
+) -> Result<bool, DbError> {
+    let replaced = sqlx::query(
+        "UPDATE idempotency_keys SET status = $4, body = $5 \
+         WHERE side = $1 AND key = $2 AND request = $3",
+    )
+    .bind(side.as_str())
+    .bind(key.0)
+    .bind(&answer.request)
+    .bind(i16::try_from(answer.status).unwrap_or(i16::MAX))
+    .bind(answer.body.as_ref().map(Json))
+    .execute(db)
+    .await?;
+    Ok(replaced.rows_affected() > 0)
+}
+
 /// Returns the answer `side` got for `key`, or `None` when the side never
 /// used it.
 pub async fn find(

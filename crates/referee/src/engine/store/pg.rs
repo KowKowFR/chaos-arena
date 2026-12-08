@@ -3,12 +3,14 @@
 use async_trait::async_trait;
 use common::agent_api::{IdempotencyKey, PastAttack};
 use common::read_api::Tournament;
-use common::{Attack, Event, FaultKind, Phase, Round, RoundId, Side, Timestamp, TournamentId};
+use common::{
+    Attack, Event, FaultKind, Phase, Round, RoundId, Side, Timestamp, ToolVerdict, TournamentId,
+};
 use sqlx::PgPool;
 
 use super::{
-    AcceptedAttack, GameStore, KeyedAnswer, RecordedCall, StoreError, StoredAnswer, StoredRound,
-    Used,
+    AcceptedAttack, CompletedCall, GameStore, KeyedAnswer, RecordedCall, StoreError, StoredAnswer,
+    StoredRound, Used,
 };
 use crate::db::{
     attacks, diagnoses, events, idempotency_keys, injections, rounds, tool_calls, tournaments,
@@ -177,6 +179,34 @@ impl GameStore for PgGameStore {
             injections::mark_removed(&mut *tx, recorded.round, since).await?;
         }
         insert_answer(&mut tx, &recorded.answer).await?;
+        tx.commit().await.map_err(crate::db::DbError::from)?;
+        Ok(())
+    }
+
+    async fn complete_call(&self, completed: &CompletedCall) -> Result<(), StoreError> {
+        let mut tx = self.pool.begin().await.map_err(crate::db::DbError::from)?;
+        let ended = match (&completed.result, &completed.call.verdict) {
+            (Some(result), ToolVerdict::Allowed) => {
+                tool_calls::record_result(&mut *tx, result).await?
+            }
+            (None, ToolVerdict::Refused { reason, message }) => {
+                tool_calls::refuse(&mut *tx, completed.call.id, *reason, message).await?
+            }
+            _ => {
+                return Err(conflict(
+                    "an allowed call ends with a result, a refused one without",
+                ));
+            }
+        };
+        if !ended {
+            return Err(conflict(
+                "the call does not exist, or is not waiting for its result",
+            ));
+        }
+        let answer = &completed.answer;
+        if !idempotency_keys::replace(&mut *tx, answer.side, answer.key, &answer.answer).await? {
+            return Err(conflict("the key was not stored for this request"));
+        }
         tx.commit().await.map_err(crate::db::DbError::from)?;
         Ok(())
     }

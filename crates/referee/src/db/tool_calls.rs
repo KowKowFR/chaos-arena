@@ -104,6 +104,36 @@ pub async fn record_result(db: impl PgExecutor<'_>, result: &ToolResult) -> Resu
     Ok(recorded > 0)
 }
 
+/// Refuses a call that was stored as allowed and has not returned.
+///
+/// The tools endpoint stores an allowed call before it runs it, and a tool
+/// can still refuse the call from what it reads (`logs` of a pod that does
+/// not exist): the verdict becomes `refused`, with its reason and message,
+/// before anything is published.
+///
+/// Returns `false`, and writes nothing, when the call does not exist, is
+/// refused already or has a result.
+pub async fn refuse(
+    db: impl PgExecutor<'_>,
+    id: ToolCallId,
+    reason: RefusalReason,
+    message: &str,
+) -> Result<bool, DbError> {
+    let refused = sqlx::query(
+        "UPDATE tool_calls \
+         SET verdict = $2, refusal_reason = $3, refusal_message = $4 \
+         WHERE id = $1 AND verdict = $5 AND completed_at IS NULL",
+    )
+    .bind(id.0)
+    .bind(REFUSED)
+    .bind(reason.as_str())
+    .bind(message)
+    .bind(ALLOWED)
+    .execute(db)
+    .await?;
+    Ok(refused.rows_affected() > 0)
+}
+
 /// Returns the result of a tool call, or `None` when the call does not exist
 /// or has not returned.
 pub async fn find_result(

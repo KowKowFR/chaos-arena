@@ -91,6 +91,23 @@ pub struct RecordedCall {
     pub answer: KeyedAnswer,
 }
 
+/// The end of a tool call that was recorded as allowed before it ran: its
+/// result, or its refusal by the tool itself, and the caller's answer in
+/// place of the one stored with the key when the call was allowed, in one
+/// change.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CompletedCall {
+    /// The round of the call.
+    pub round: RoundId,
+    /// The call with its final verdict: allowed, or refused from what the
+    /// tool read (a pod that does not exist).
+    pub call: ToolCall,
+    /// What it returned; `None` when it was refused.
+    pub result: Option<ToolResult>,
+    /// The caller's answer.
+    pub answer: KeyedAnswer,
+}
+
 /// The record of the game, as the engine reads and changes it.
 #[async_trait]
 pub trait GameStore: Send + Sync {
@@ -166,6 +183,10 @@ pub trait GameStore: Send + Sync {
     async fn diagnoses_used(&self, round: RoundId) -> Result<u32, StoreError>;
     /// Records a tool call; see [`RecordedCall`].
     async fn record_call(&self, recorded: &RecordedCall) -> Result<(), StoreError>;
+    /// Records the end of a call recorded as allowed and without a result;
+    /// see [`CompletedCall`]. A conflict when the call does not wait for its
+    /// end or the key was not stored for this request.
+    async fn complete_call(&self, completed: &CompletedCall) -> Result<(), StoreError>;
 
     // Idempotency keys.
 
