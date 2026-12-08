@@ -1,0 +1,254 @@
+/* "Blue's searches, live" (design/reference/03-live.dc.html): a card with
+   its title and, under it, the terminal. The card is a column so that the
+   terminal takes the height the row gives it. */
+.card {
+  display: flex;
+  flex-direction: column;
+  padding: 18px 20px;
+}
+
+.header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+/* Card title of the mockup: 15 px / 500. */
+.title {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 500;
+}
+
+.source {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--mu);
+  font-size: 12px;
+}
+
+/* Live dot (design/DESIGN.md §4): 6 px, pulsing with `.ca-live`. */
+.dot {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--bl);
+}
+
+/* The place of the terminal: 250 px high as in the mockup, more when the
+   block next to it is taller, and never as high as what it holds. */
+.terminal {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 250px;
+  margin-top: 14px;
+}
+
+/* Terminal (design/DESIGN.md §4): `--bg` inset, radius 12, Geist Mono
+   12.5 px, line-height 1.65. It fills its place and scrolls inside it; a
+   long line wraps, so nothing scrolls sideways. */
+.log {
+  position: absolute;
+  inset: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  padding: 14px 16px;
+  border: 1px solid var(--bd);
+  border-radius: var(--radius-md);
+  background: var(--bg);
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  line-height: 1.65;
+}
+
+.entries {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.entry {
+  margin-bottom: 10px;
+}
+
+/* Time, kind tag and command on one line; the command wraps. */
+.call {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+}
+
+.time {
+  flex: none;
+  color: var(--mu);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Kind tag of the mockup: 11 px, padding 1 x 7, radius 5, the color of its
+   kind on a 14 % tint of it. The word in it says the kind. */
+.tag {
+  flex: none;
+  padding: 1px 7px;
+  border-radius: 5px;
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.promql {
+  background: color-mix(in srgb, var(--am) 14%, transparent);
+  color: var(--am);
+}
+
+.k8s {
+  background: color-mix(in srgb, var(--gr) 14%, transparent);
+  color: var(--gr);
+}
+
+.logs {
+  background: color-mix(in srgb, var(--bl) 14%, transparent);
+  color: var(--bl);
+}
+
+.declare {
+  background: color-mix(in srgb, var(--re) 14%, transparent);
+  color: var(--re);
+}
+
+/* Not in the mockup, whose sample round has no action and no unknown tool.
+   No fifth accent: an action is in the text color, an unknown tool muted. */
+.action {
+  background: color-mix(in srgb, var(--tx) 14%, transparent);
+  color: var(--tx);
+  font-weight: 500;
+}
+
+.unknown {
+  background: color-mix(in srgb, var(--mu) 14%, transparent);
+  color: var(--mu);
+}
+
+.command {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+/* A refused call: the command never ran. */
+.notRun {
+  color: var(--mu);
+}
+
+/* Result line of the mockup: under the command, 52 px in, muted. */
+.result {
+  display: flex;
+  gap: 1ch;
+  padding-left: 52px;
+  color: var(--mu);
+}
+
+.arrow {
+  flex: none;
+}
+
+.body {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+/* An output keeps its line breaks and its columns, and wraps where it must:
+   one unbroken line of 2,000 characters does not widen the page. */
+.output {
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+/* The mockup's red and green result lines, for what the stream states: a
+   call that failed to run, and the grade of a diagnosis. */
+.error,
+.wrong {
+  color: var(--re);
+}
+
+.partial {
+  color: var(--am);
+}
+
+.correct {
+  color: var(--gr);
+}
+
+.label {
+  font-weight: 500;
+}
+
+.refusedTag {
+  background: var(--reS);
+  color: var(--re);
+}
+
+.grade,
+.said {
+  display: block;
+}
+
+/* What the referee answered to a declaration, under its grade. */
+.said {
+  color: var(--mu);
+}
+
+/* "Show all" and "Show less": a text button on its own line. */
+.more {
+  display: block;
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--tx);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+/* Notes of the terminal: nothing to list yet, calls that are not shown. */
+.note {
+  margin: 0 0 10px;
+  color: var(--mu);
+}
+
+/* Last line once nothing more is coming, or while nothing can come. */
+.end {
+  margin: 0;
+  color: var(--mu);
+}
+
+/* Cursor line of the mockup: the round clock and the caret, muted. */
+.cursor {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--mu);
+}
+
+/* Caret (design/DESIGN.md §4): a 7 x 14 px block, blinking with `.ca-caret`. */
+.caret {
+  flex: none;
+  width: 7px;
+  height: 14px;
+  background: var(--mu);
+}
+
+/* Back to the end of the log, over its bottom right corner: a small
+   secondary button (design/DESIGN.md §4). */
+.jump {
+  position: absolute;
+  right: 12px;
+  bottom: 12px;
+  padding: 5px 10px;
+  border: 1px solid var(--bd);
+  border-radius: var(--radius-sm);
+  background: var(--sf);
+  box-shadow: var(--sh);
+  font-size: 12px;
+  font-weight: 500;
+}

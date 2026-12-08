@@ -1,0 +1,134 @@
+/* Reasoning terminal of an agent card (design/reference/03-live.dc.html):
+   an inset of fixed height in Geist Mono 12.5 px, line-height 1.7. Its
+   lines scroll; Red's attack stays above them. */
+.terminal {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  height: 132px;
+  margin: 0 12px;
+  padding: 12px 14px;
+  overflow: hidden;
+  border-radius: var(--radius-md);
+  background: var(--sf2);
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  line-height: 1.7;
+}
+
+/* What is left of the height. It always keeps one line. Positioned, like the
+   terminal, so that the text kept for assistive technology (absolutely
+   positioned) scrolls and is clipped with the lines it belongs to. */
+.scroller {
+  position: relative;
+  flex: 1 0 1.7em;
+  min-height: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  border-radius: 4px;
+  scrollbar-color: var(--bd) transparent;
+  scrollbar-width: thin;
+}
+
+.line {
+  margin: 0;
+  tab-size: 2;
+}
+
+/* A line typed earlier: muted, on one row, cut with an ellipsis. */
+.past {
+  overflow: hidden;
+  color: var(--mu);
+  text-overflow: ellipsis;
+  white-space: pre;
+}
+
+/* The line being typed wraps, even without a space to wrap at. */
+.current {
+  color: var(--tx);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.note {
+  color: var(--mu);
+}
+
+.redPrompt {
+  color: var(--re);
+}
+
+.bluePrompt {
+  color: var(--bl);
+}
+
+/* Caret (design/DESIGN.md §4): 7 x 14 px block; `.ca-caret` makes it blink. */
+.caret {
+  display: inline-block;
+  width: 7px;
+  height: 14px;
+  margin-left: 2px;
+  vertical-align: -2px;
+}
+
+.redCaret {
+  background: var(--re);
+}
+
+.blueCaret {
+  background: var(--bl);
+}
+
+/* Red's attack: a key in red and its value, muted. */
+.facts {
+  flex: 0 1 auto;
+  min-height: 0;
+  margin: 0;
+  overflow: hidden;
+  color: var(--mu);
+}
+
+.fact {
+  display: flex;
+  gap: 1ch;
+}
+
+.key {
+  flex: none;
+  color: var(--re);
+}
+
+.fact dd {
+  min-width: 0;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+/* Blur reveal (design/DESIGN.md §5): from blur(7px) and opacity .6 to sharp
+   over 0.6 s, when the attack replaces the blocks that stood for it. */
+.revealed {
+  animation: reveal 0.6s ease both;
+}
+
+@keyframes reveal {
+  from {
+    filter: blur(7px);
+    opacity: 0.6;
+  }
+
+  to {
+    filter: none;
+    opacity: 1;
+  }
+}
+
+/* Red's reason: two rows at most, so the reasoning keeps its place. The
+   whole sentence is in its tooltip and read by assistive technology. */
+.why {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+}

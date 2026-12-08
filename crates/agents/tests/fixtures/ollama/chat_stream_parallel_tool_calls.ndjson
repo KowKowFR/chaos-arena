@@ -1,0 +1,5 @@
+{"model":"qwen3","created_at":"2025-10-26T17:21:21.196249Z","message":{"role":"assistant","content":"","thinking":"I need the temperature and the conditions"},"done":false}
+{"model":"qwen3","created_at":"2025-10-26T17:21:21.207235Z","message":{"role":"assistant","content":"","thinking":" of both cities."},"done":false}
+{"model":"qwen3","created_at":"2025-10-26T17:21:21.219166Z","message":{"role":"assistant","content":"","tool_calls":[{"type":"function","function":{"index":0,"name":"get_temperature","arguments":{"city":"New York"}}},{"type":"function","function":{"index":1,"name":"get_conditions","arguments":{"city":"New York"}}}]},"done":false}
+{"model":"qwen3","created_at":"2025-10-26T17:21:21.231094Z","message":{"role":"assistant","content":"","tool_calls":[{"type":"function","function":{"index":2,"name":"get_temperature","arguments":{"city":"London"}}}]},"done":false}
+{"model":"qwen3","created_at":"2025-10-26T17:21:21.243561Z","message":{"role":"assistant","content":""},"done":true,"done_reason":"stop","total_duration":885095291,"load_duration":3753500,"prompt_eval_count":122,"prompt_eval_duration":328493000,"eval_count":33,"eval_duration":552222000}

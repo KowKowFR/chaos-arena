@@ -1,0 +1,246 @@
+/* Latency chart (design/reference/03-live.dc.html): title and latest value,
+   the 640 x 170 frame, the legend. The frame keeps the geometry of the
+   mockup; the two axes around it are added because the latency scale is
+   logarithmic and the time axis grows in steps (scale.ts). */
+.card {
+  padding: 18px 20px;
+}
+
+.header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+/* Card title of the mockup: 15 px / 500. */
+.title {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 500;
+}
+
+.now {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 14px;
+  margin: 0;
+  color: var(--mu);
+  font-size: 13px;
+}
+
+/* Latest value: Geist Mono 15 px / 500. It wears the text color: the side
+   of the threshold it is on is told by the dot in front of it. */
+.value {
+  color: var(--tx);
+  font-family: var(--font-mono);
+  font-size: 15px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.level {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  margin-right: -8px;
+  border-radius: 50%;
+}
+
+.above {
+  background: var(--re);
+}
+
+.within {
+  background: var(--gr);
+}
+
+/* Latency axis | frame, and the time axis under the frame. */
+.chart {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 6px 8px;
+  margin-top: 14px;
+}
+
+/* Room for "100 ms" in Geist Mono 11.5 px. */
+.scale {
+  position: relative;
+  width: 44px;
+}
+
+/* One label per grid line, centered on it: 11.5 px, muted, as the small
+   labels of the mockup. */
+.tick {
+  position: absolute;
+  right: 0;
+  transform: translateY(-50%);
+  color: var(--mu);
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.plot {
+  position: relative;
+  aspect-ratio: 640 / 170;
+}
+
+/* Three drawings on top of each other, each with the viewBox of the mockup:
+   the grid, the series, then the markers and the head. */
+.layer {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+
+.grid {
+  stroke: var(--bd);
+}
+
+/* Amber threshold of the mockup: dashes 4 6. */
+.threshold {
+  stroke: var(--am);
+  stroke-dasharray: 4 6;
+}
+
+/* Line drawing (design/DESIGN.md §5): the series is revealed from the left
+   up to `--reveal`, and the edge of the clip travels to each new sample
+   over `--tick`, linearly, at the pace of the head dot below, which hides
+   it. The edge runs 3 px ahead so the round end of the line is not cut;
+   the other three sides are left open for the stroke that goes over the
+   frame. */
+.series {
+  clip-path: inset(-12px calc(100% - var(--reveal, 0%) - 3px) -12px -12px);
+  transition: clip-path var(--tick, 0ms) linear;
+}
+
+/* Main series (design/DESIGN.md §3): Blue line 2.5, Blue tint under it. */
+.area {
+  fill: var(--blS);
+}
+
+.line {
+  fill: none;
+  stroke: var(--bl);
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 2.5;
+}
+
+/* Head dot: moves with `transform`, over the same time as the clip. */
+.head {
+  transform: translate(var(--head-x, 0), var(--head-y, 0));
+  transition: transform var(--tick, 0ms) linear;
+}
+
+.halo {
+  fill: var(--blS);
+}
+
+.dot {
+  fill: var(--bl);
+}
+
+/* Markers: a dashed line (2 4, as the mockup) under a glyph. Red for the
+   attack and green for a correct diagnosis, as the mockup; a diagnosis that
+   is not correct is neutral, and each is told apart by its glyph. */
+.attack {
+  color: var(--re);
+}
+
+.correct {
+  color: var(--gr);
+}
+
+.partial,
+.wrong {
+  color: var(--mu);
+}
+
+.markerLine {
+  stroke: currentcolor;
+  stroke-dasharray: 2 4;
+}
+
+.glyphSolid {
+  fill: currentcolor;
+}
+
+.glyphRing {
+  fill: var(--sf);
+  stroke: currentcolor;
+  stroke-width: 1.5;
+}
+
+.glyphMark {
+  fill: none;
+  stroke: currentcolor;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 1.8;
+}
+
+/* What the empty frame is waiting for. */
+.note {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin: 0;
+  color: var(--mu);
+  font-size: 13px;
+  text-align: center;
+}
+
+/* Time axis: the start of the round, the horizon, 11.5 px muted. */
+.time {
+  display: flex;
+  grid-column: 2;
+  justify-content: space-between;
+  gap: 8px;
+  color: var(--mu);
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  line-height: 1;
+}
+
+/* Legend of the mockup: 8 px under the chart, 12 px, muted, 18 px apart.
+   It wraps on a phone. */
+.legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 18px;
+  margin: 8px 0 0;
+  padding: 0;
+  font-size: 12px;
+  list-style: none;
+}
+
+/* The glyph keeps the color of its marker; the label is muted text. */
+.key {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--mu);
+}
+
+.swatch {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  overflow: visible;
+}
+
+.thresholdKey {
+  flex: none;
+  width: 12px;
+  border-top: 2px dashed var(--am);
+}
