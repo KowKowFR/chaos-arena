@@ -6,9 +6,10 @@ use anyhow::Context;
 use referee::bus::{EventBus, PgEventStore, Settings};
 use referee::cluster::{Cluster, KubeCluster, UnavailableCluster, ARENA_NAMESPACE};
 use referee::engine::{
-    self, Clock, Deps, Engine, LogOnlySync, NoScoring, PgGameStore, PrometheusSlo,
+    self, slo, Clock, Deps, Engine, LogOnlySync, NoScoring, PgGameStore, PrometheusSlo,
 };
 use referee::faults::Catalogue;
+use referee::tools::prometheus::HttpPrometheus;
 use referee::{db, server, telemetry, AppState, Config};
 use tokio::net::TcpListener;
 use tokio::sync::watch;
@@ -64,10 +65,13 @@ async fn main() -> anyhow::Result<()> {
     let engine = Engine::start(Deps {
         store: Arc::new(PgGameStore::new(pool.clone())),
         cluster,
-        slo: Arc::new(
-            PrometheusSlo::new(&config.prometheus_url)
-                .context("cannot build the client of Prometheus")?,
-        ),
+        // A client of its own, with a short evaluation timeout: a reading
+        // never waits behind a heavy query of Blue's `promql`.
+        slo: Arc::new(PrometheusSlo::new(Arc::new(
+            HttpPrometheus::new(&config.prometheus_url)
+                .context("cannot build the client of Prometheus")?
+                .with_timeout(slo::QUERY_TIMEOUT),
+        ))),
         sync: Arc::new(LogOnlySync),
         scoring: Arc::new(NoScoring),
         events: events.clone(),

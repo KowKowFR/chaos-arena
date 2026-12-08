@@ -31,22 +31,25 @@
 //! green. The thresholds come from the environment; the defaults are the
 //! ones the rules propose (0.01 and 150 ms), both provisional.
 //!
-//! # Overlap with the `promql` tool
+//! # Prometheus
 //!
-//! [`PrometheusSlo`] is a client of the Prometheus HTTP API reduced to the
-//! one query the engine needs. Blue's `promql` tool (M3-07) has its own,
-//! general one: when both are merged, this reader should become a caller of
-//! that client and keep only [`decode`].
+//! [`PrometheusSlo`] sends its one query through the client of the tools
+//! ([`Prometheus`], shared with Blue's `promql` tool) and only decodes the
+//! answer ([`decode`]). The referee gives it a client of its own with a
+//! short evaluation timeout ([`QUERY_TIMEOUT`]), so that a reading never
+//! waits behind the 10 s a query of Blue may take.
 
 use std::collections::BTreeMap;
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use async_trait::async_trait;
 use common::{Service, SloSample, Timestamp};
-use serde::Deserialize;
 use thiserror::Error;
-use url::Url;
+
+use crate::tools::prometheus::{
+    Labels, Prometheus, PrometheusError, QueryData, QueryResult, SampleValue,
+};
 
 /// The recorded series of the gateway error rate.
 pub const ERROR_RATE: &str = "slo:gateway_error_rate:30s";
@@ -62,22 +65,19 @@ pub const SERVICE_LATENCY_P95: &str = "slo:service_latency_p95:30s";
 pub const QUERY: &str =
     r#"{__name__=~"slo:(gateway_error_rate|gateway_latency_p95|service_latency_p95):30s"}[3s]"#;
 
-/// How long a reading may take before it counts as failed: under the 2 s
-/// between two readings.
-pub const READ_TIMEOUT: Duration = Duration::from_millis(1_500);
+/// The evaluation timeout of a reading, for the client the referee gives
+/// [`PrometheusSlo`] (`HttpPrometheus::with_timeout`). The client adds its
+/// transport margin: a reading that does not answer delays the next one,
+/// due 2 s later, by a few seconds at most.
+pub const QUERY_TIMEOUT: Duration = Duration::from_secs(1);
 
 /// Why there is no reading of the SLOs.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum SloError {
-    /// Prometheus could not be reached, or did not answer in time.
-    #[error("Prometheus cannot be reached: {0}")]
-    Unreachable(String),
-    /// Prometheus answered with an error.
-    #[error("Prometheus refused the query: {0}")]
-    Refused(String),
-    /// The answer is not what the Prometheus API returns.
-    #[error("the answer of Prometheus cannot be read: {0}")]
-    Malformed(String),
+    /// Prometheus did not answer the query: unreachable, too slow, or it
+    /// refused it.
+    #[error(transparent)]
+    Prometheus(#[from] PrometheusError),
     /// The error rate has no recent sample: the recording rules are not
     /// loaded, or not evaluated.
     #[error("`{ERROR_RATE}` has no sample in the last 3 s: the SLO rules are not evaluated")]
@@ -267,146 +267,67 @@ pub fn failing() -> SloSample {
     }
 }
 
-/// [`SloSource`] on the HTTP API of Prometheus: one instant query per
-/// reading ([`QUERY`]), decoded by [`decode`].
-#[derive(Debug, Clone)]
+/// [`SloSource`] on Prometheus: one instant query per reading ([`QUERY`]),
+/// sent through the client of the tools, and decoded by [`decode`].
+#[derive(Clone)]
 pub struct PrometheusSlo {
-    http: reqwest::Client,
-    query_url: Url,
+    prometheus: Arc<dyn Prometheus>,
 }
 
 impl PrometheusSlo {
-    /// A reader of the Prometheus at `base`, e.g.
-    /// `http://kube-prometheus-stack-prometheus.monitoring.svc.cluster.local:9090`.
-    ///
-    /// # Errors
-    ///
-    /// [`SloError::Unreachable`] when the HTTP client cannot be built.
-    pub fn new(base: &Url) -> Result<Self, SloError> {
-        let http = reqwest::Client::builder()
-            .timeout(READ_TIMEOUT)
-            .build()
-            .map_err(|error| SloError::Unreachable(error.to_string()))?;
-
-        let mut query_url = base.clone();
-        let path = format!("{}/api/v1/query", base.path().trim_end_matches('/'));
-        query_url.set_path(&path);
-        query_url.set_fragment(None);
-        query_url
-            .query_pairs_mut()
-            .clear()
-            .append_pair("query", QUERY);
-
-        Ok(Self { http, query_url })
+    /// A reader that queries `prometheus`: in the referee, an
+    /// `HttpPrometheus` with the evaluation timeout [`QUERY_TIMEOUT`].
+    #[must_use]
+    pub fn new(prometheus: Arc<dyn Prometheus>) -> Self {
+        Self { prometheus }
     }
 }
 
 #[async_trait]
 impl SloSource for PrometheusSlo {
     async fn read(&self) -> Result<SloSample, SloError> {
-        let response = self
-            .http
-            .get(self.query_url.clone())
-            .send()
-            .await
-            .map_err(|error| SloError::Unreachable(without_url(&error)))?;
-        let status = response.status();
-        let body = response
-            .bytes()
-            .await
-            .map_err(|error| SloError::Unreachable(without_url(&error)))?;
-
-        if !status.is_success() {
-            // Prometheus explains a refused query in the same JSON shape.
-            let reason = serde_json::from_slice::<Answer>(&body)
-                .ok()
-                .and_then(|answer| answer.error)
-                .unwrap_or_else(|| format!("HTTP {}", status.as_u16()));
-            return Err(SloError::Refused(reason));
-        }
-        decode(&body)
+        let answer = self.prometheus.query(QUERY).await?;
+        decode(&answer)
     }
 }
 
-/// The error of a request, without the URL `reqwest` adds to it.
-fn without_url(error: &reqwest::Error) -> String {
-    let mut text = error.to_string();
-    if let Some(url) = error.url() {
-        text = text.replace(url.as_str(), "Prometheus");
-    }
-    if error.is_timeout() {
-        format!("no answer within {} ms", READ_TIMEOUT.as_millis())
-    } else {
-        text
-    }
-}
-
-/// The JSON envelope of the Prometheus API.
-#[derive(Debug, Deserialize)]
-struct Answer {
-    status: String,
-    data: Option<Data>,
-    error: Option<String>,
-}
-
-#[derive(Debug, Deserialize)]
-struct Data {
-    result: Vec<Series>,
-}
-
-/// One series of a `matrix` (`values`) or a `vector` (`value`) result.
-#[derive(Debug, Deserialize)]
-struct Series {
-    #[serde(default)]
-    metric: BTreeMap<String, String>,
-    #[serde(default)]
-    values: Vec<(f64, String)>,
-    value: Option<(f64, String)>,
-}
-
-impl Series {
-    /// The newest value of the series, when it is a finite number.
-    fn newest(&self) -> Option<f64> {
-        let (_, text) = self.values.last().or(self.value.as_ref())?;
-        text.parse::<f64>().ok().filter(|value| value.is_finite())
-    }
-}
-
-/// Reads the answer of Prometheus to [`QUERY`].
+/// Reads the answer to [`QUERY`].
 ///
 /// The newest sample of each series counts: the error rate as it is, the
 /// percentiles in milliseconds, a series without a sample or with a value
 /// that is not a finite number as missing. A per-service series whose
-/// `service` is not one of the three is ignored.
+/// `service` is not one of the three is ignored. An instant vector is read
+/// the same way, one sample per series.
 ///
 /// # Errors
 ///
-/// [`SloError::Malformed`] when the body is not an answer of the Prometheus
-/// API, [`SloError::Refused`] when it reports an error, and
 /// [`SloError::NoReading`] when the error rate has no value.
-pub fn decode(body: &[u8]) -> Result<SloSample, SloError> {
-    let answer: Answer =
-        serde_json::from_slice(body).map_err(|error| SloError::Malformed(error.to_string()))?;
-    if answer.status != "success" {
-        return Err(SloError::Refused(
-            answer.error.unwrap_or_else(|| answer.status.clone()),
-        ));
-    }
-    let data = answer
-        .data
-        .ok_or_else(|| SloError::Malformed("the answer has no `data`".to_owned()))?;
+pub fn decode(answer: &QueryResult) -> Result<SloSample, SloError> {
+    let newest: Vec<(&Labels, Option<f64>)> = match &answer.data {
+        QueryData::Matrix(series) => series
+            .iter()
+            .map(|series| {
+                let value = series.points.last().and_then(|point| finite(point.value));
+                (&series.labels, value)
+            })
+            .collect(),
+        QueryData::Vector(samples) => samples
+            .iter()
+            .map(|sample| (&sample.labels, finite(sample.value)))
+            .collect(),
+        QueryData::Scalar(_) | QueryData::String(_) => Vec::new(),
+    };
 
     let mut sample = SloSample::default();
-    for series in &data.result {
-        let Some(value) = series.newest() else {
+    for (labels, value) in newest {
+        let Some(value) = value else {
             continue;
         };
-        match series.metric.get("__name__").map(String::as_str) {
+        match labels.get("__name__").map(String::as_str) {
             Some(ERROR_RATE) => sample.gateway_error_rate = Some(value),
             Some(LATENCY_P95) => sample.gateway_latency_p95_ms = Some(value * 1000.0),
             Some(SERVICE_LATENCY_P95) => {
-                let service = series
-                    .metric
+                let service = labels
                     .get("service")
                     .and_then(|service| service.parse::<Service>().ok());
                 if let Some(service) = service {
@@ -425,51 +346,79 @@ pub fn decode(body: &[u8]) -> Result<SloSample, SloError> {
     Ok(sample)
 }
 
+/// The value of a sample, when it is a finite number.
+fn finite(value: SampleValue) -> Option<f64> {
+    match value {
+        SampleValue::Float(value) if value.is_finite() => Some(value),
+        SampleValue::Float(_) | SampleValue::Histogram { .. } => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeMap;
-    use std::sync::{Arc, Mutex};
+    use std::sync::Arc;
     use std::time::Duration;
 
-    use axum::extract::{Query, State};
-    use axum::http::StatusCode;
-    use axum::routing::get;
-    use axum::Router;
     use common::{Service, SloSample, Timestamp};
-    use serde_json::{json, Value};
+    use serde_json::json;
     use url::Url;
+    use wiremock::matchers::{body_string_contains, method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
 
     use super::{
         calm, decode, failing, FakeSlo, GreenStreak, PrometheusSlo, SloError, SloSource,
-        SloThresholds, QUERY,
+        SloThresholds, QUERY, QUERY_TIMEOUT,
+    };
+    use crate::tools::prometheus::{
+        FakePrometheus, HttpPrometheus, Labels, Point, PrometheusError, QueryData, QueryResult,
+        RangeSeries, Sample, SampleValue,
     };
 
     fn at(seconds: i64) -> Timestamp {
         Timestamp::from_timestamp(1_796_654_700 + seconds, 0).unwrap()
     }
 
-    fn matrix(series: Value) -> Vec<u8> {
-        serde_json::to_vec(&json!({
-            "status": "success",
-            "data": { "resultType": "matrix", "result": series }
-        }))
-        .unwrap()
-    }
-
-    fn series(name: &str, values: &[&str]) -> Value {
-        let values: Vec<Value> = values
+    fn labels(pairs: &[(&str, &str)]) -> Labels {
+        pairs
             .iter()
-            .enumerate()
-            .map(|(index, value)| json!([1_796_654_700.0 + index as f64, value]))
-            .collect();
-        json!({ "metric": { "__name__": name }, "values": values })
+            .map(|(name, value)| ((*name).to_owned(), (*value).to_owned()))
+            .collect()
     }
 
-    fn per_service(service: &str, value: &str) -> Value {
-        json!({
-            "metric": { "__name__": "slo:service_latency_p95:30s", "service": service },
-            "values": [[1_796_654_700.0, value]]
-        })
+    /// A series of the matrix of [`QUERY`], with its samples oldest first.
+    fn series(name: &str, values: &[f64]) -> RangeSeries {
+        RangeSeries {
+            labels: labels(&[("__name__", name)]),
+            points: values
+                .iter()
+                .enumerate()
+                .map(|(index, value)| Point {
+                    at: 1_796_654_700.0 + index as f64,
+                    value: SampleValue::Float(*value),
+                })
+                .collect(),
+        }
+    }
+
+    fn per_service(service: &str, value: f64) -> RangeSeries {
+        RangeSeries {
+            labels: labels(&[
+                ("__name__", "slo:service_latency_p95:30s"),
+                ("service", service),
+            ]),
+            points: vec![Point {
+                at: 1_796_654_700.0,
+                value: SampleValue::Float(value),
+            }],
+        }
+    }
+
+    fn matrix(series: Vec<RangeSeries>) -> QueryResult {
+        QueryResult {
+            data: QueryData::Matrix(series),
+            ..QueryResult::default()
+        }
     }
 
     // --- Green -------------------------------------------------------------
@@ -573,15 +522,15 @@ mod tests {
 
     #[test]
     fn a_calm_answer_is_decoded_in_milliseconds() {
-        let body = matrix(json!([
-            series("slo:gateway_error_rate:30s", &["0"]),
-            series("slo:gateway_latency_p95:30s", &["0.0695", "0.069"]),
-            per_service("gateway", "0.069"),
-            per_service("tasks", "0.066"),
-            per_service("notifier", "0.07375"),
-        ]));
+        let answer = matrix(vec![
+            series("slo:gateway_error_rate:30s", &[0.0]),
+            series("slo:gateway_latency_p95:30s", &[0.0695, 0.069]),
+            per_service("gateway", 0.069),
+            per_service("tasks", 0.066),
+            per_service("notifier", 0.073_75),
+        ]);
 
-        let sample = decode(&body).unwrap();
+        let sample = decode(&answer).unwrap();
 
         assert_eq!(sample.gateway_error_rate, Some(0.0));
         let p95 = sample.gateway_latency_p95_ms.unwrap();
@@ -593,19 +542,16 @@ mod tests {
 
     #[test]
     fn the_newest_sample_of_a_series_counts() {
-        let body = matrix(json!([series(
-            "slo:gateway_error_rate:30s",
-            &["0", "0.2", "1"]
-        )]));
+        let answer = matrix(vec![series("slo:gateway_error_rate:30s", &[0.0, 0.2, 1.0])]);
 
-        assert_eq!(decode(&body).unwrap().gateway_error_rate, Some(1.0));
+        assert_eq!(decode(&answer).unwrap().gateway_error_rate, Some(1.0));
     }
 
     #[test]
     fn nothing_served_reads_an_error_rate_of_one_and_no_percentile() {
-        let body = matrix(json!([series("slo:gateway_error_rate:30s", &["1"])]));
+        let answer = matrix(vec![series("slo:gateway_error_rate:30s", &[1.0])]);
 
-        let sample = decode(&body).unwrap();
+        let sample = decode(&answer).unwrap();
 
         assert_eq!(sample.gateway_error_rate, Some(1.0));
         assert_eq!(sample.gateway_latency_p95_ms, None);
@@ -615,160 +561,153 @@ mod tests {
 
     #[test]
     fn without_an_error_rate_there_is_no_reading() {
-        let body = matrix(json!([series("slo:gateway_latency_p95:30s", &["0.069"])]));
+        let only_latency = matrix(vec![series("slo:gateway_latency_p95:30s", &[0.069])]);
+        let stopped = matrix(vec![series("slo:gateway_error_rate:30s", &[])]);
 
-        assert_eq!(decode(&body), Err(SloError::NoReading));
-        assert_eq!(decode(&matrix(json!([]))), Err(SloError::NoReading));
+        assert_eq!(decode(&only_latency), Err(SloError::NoReading));
+        assert_eq!(decode(&stopped), Err(SloError::NoReading));
+        assert_eq!(decode(&matrix(vec![])), Err(SloError::NoReading));
+        assert_eq!(decode(&QueryResult::scalar(0.0)), Err(SloError::NoReading));
     }
 
     #[test]
     fn values_that_are_not_finite_numbers_are_missing() {
-        let body = matrix(json!([
-            series("slo:gateway_error_rate:30s", &["NaN"]),
-            series("slo:gateway_latency_p95:30s", &["+Inf"]),
-        ]));
+        let answer = matrix(vec![
+            series("slo:gateway_error_rate:30s", &[f64::NAN]),
+            series("slo:gateway_latency_p95:30s", &[f64::INFINITY]),
+        ]);
+        let histogram = matrix(vec![RangeSeries {
+            labels: labels(&[("__name__", "slo:gateway_error_rate:30s")]),
+            points: vec![Point {
+                at: 1.0,
+                value: SampleValue::Histogram {
+                    count: 3.0,
+                    sum: 1.5,
+                },
+            }],
+        }]);
 
-        assert_eq!(decode(&body), Err(SloError::NoReading));
+        assert_eq!(decode(&answer), Err(SloError::NoReading));
+        assert_eq!(decode(&histogram), Err(SloError::NoReading));
     }
 
     #[test]
     fn unknown_series_and_services_are_ignored() {
-        let body = matrix(json!([
-            series("slo:gateway_error_rate:30s", &["0"]),
-            series("up", &["1"]),
-            per_service("postgres", "0.5"),
-        ]));
+        let answer = matrix(vec![
+            series("slo:gateway_error_rate:30s", &[0.0]),
+            series("up", &[1.0]),
+            per_service("postgres", 0.5),
+        ]);
 
-        let sample = decode(&body).unwrap();
+        let sample = decode(&answer).unwrap();
 
         assert!(sample.service_latency_p95_ms.is_empty());
     }
 
     #[test]
     fn an_instant_vector_is_read_too() {
-        let body = serde_json::to_vec(&json!({
-            "status": "success",
-            "data": {
-                "resultType": "vector",
-                "result": [{ "metric": { "__name__": "slo:gateway_error_rate:30s" }, "value": [1.0, "0.5"] }]
-            }
-        }))
-        .unwrap();
+        let answer = QueryResult::vector(vec![Sample::float(
+            &[("__name__", "slo:gateway_error_rate:30s")],
+            0.5,
+        )]);
 
-        assert_eq!(decode(&body).unwrap().gateway_error_rate, Some(0.5));
+        assert_eq!(decode(&answer).unwrap().gateway_error_rate, Some(0.5));
     }
 
-    #[test]
-    fn an_error_answer_or_a_body_of_another_shape_is_refused() {
-        let error = json!({ "status": "error", "errorType": "bad_data", "error": "parse error" });
-
-        assert_eq!(
-            decode(&serde_json::to_vec(&error).unwrap()),
-            Err(SloError::Refused("parse error".to_owned()))
-        );
-        assert!(matches!(decode(b"<html>"), Err(SloError::Malformed(_))));
-        assert!(matches!(
-            decode(br#"{"status":"success"}"#),
-            Err(SloError::Malformed(_))
-        ));
-    }
-
-    // --- Against a local fake Prometheus ------------------------------------
-
-    /// What the fake Prometheus answers, and the queries it received.
-    #[derive(Clone)]
-    struct Prometheus {
-        answer: Arc<Mutex<(StatusCode, Vec<u8>)>>,
-        queries: Arc<Mutex<Vec<String>>>,
-    }
-
-    async fn prometheus(status: StatusCode, body: Vec<u8>) -> (Url, Prometheus) {
-        let fake = Prometheus {
-            answer: Arc::new(Mutex::new((status, body))),
-            queries: Arc::new(Mutex::new(Vec::new())),
-        };
-        let app = Router::new()
-            .route(
-                "/prefix/api/v1/query",
-                get(
-                    |State(fake): State<Prometheus>,
-                     Query(query): Query<BTreeMap<String, String>>| async move {
-                        fake.queries
-                            .lock()
-                            .unwrap()
-                            .push(query.get("query").cloned().unwrap_or_default());
-                        fake.answer.lock().unwrap().clone()
-                    },
-                ),
-            )
-            .with_state(fake.clone());
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let addr = listener.local_addr().unwrap();
-        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-        (format!("http://{addr}/prefix/").parse().unwrap(), fake)
-    }
+    // --- The reader --------------------------------------------------------------
 
     #[tokio::test]
-    async fn a_reading_is_one_instant_query_of_the_three_series() {
-        let body = matrix(json!([
-            series("slo:gateway_error_rate:30s", &["0"]),
-            series("slo:gateway_latency_p95:30s", &["0.069"]),
-        ]));
-        let (url, fake) = prometheus(StatusCode::OK, body).await;
-        let slo = PrometheusSlo::new(&url).unwrap();
+    async fn a_reading_is_one_query_of_the_three_series() {
+        let prometheus = Arc::new(FakePrometheus::new());
+        prometheus.answer(
+            QUERY,
+            matrix(vec![
+                series("slo:gateway_error_rate:30s", &[0.0]),
+                series("slo:gateway_latency_p95:30s", &[0.069]),
+            ]),
+        );
+        let slo = PrometheusSlo::new(prometheus.clone());
 
         let sample = slo.read().await.unwrap();
 
         assert_eq!(sample.gateway_error_rate, Some(0.0));
-        assert_eq!(*fake.queries.lock().unwrap(), [QUERY]);
+        assert_eq!(prometheus.queries(), [QUERY]);
     }
 
     #[tokio::test]
-    async fn a_refused_query_is_no_reading() {
-        let body = serde_json::to_vec(&json!({
-            "status": "error", "errorType": "timeout", "error": "query timed out"
-        }))
-        .unwrap();
-        let (url, _) = prometheus(StatusCode::SERVICE_UNAVAILABLE, body).await;
-        let slo = PrometheusSlo::new(&url).unwrap();
+    async fn a_query_prometheus_does_not_answer_is_no_reading() {
+        let prometheus = Arc::new(FakePrometheus::new());
+        let failure = PrometheusError::Unreachable("connection refused".to_owned());
+        prometheus.fail_next(failure.clone());
+        let slo = PrometheusSlo::new(prometheus);
 
+        let error = slo.read().await.unwrap_err();
+
+        assert_eq!(error, SloError::Prometheus(failure));
         assert_eq!(
-            slo.read().await,
-            Err(SloError::Refused("query timed out".to_owned()))
-        );
-    }
-
-    #[tokio::test]
-    async fn an_error_status_without_a_json_body_is_refused_with_the_status() {
-        let (url, _) = prometheus(StatusCode::BAD_GATEWAY, b"bad gateway".to_vec()).await;
-        let slo = PrometheusSlo::new(&url).unwrap();
-
-        assert_eq!(
-            slo.read().await,
-            Err(SloError::Refused("HTTP 502".to_owned()))
+            error.to_string(),
+            "cannot reach Prometheus: connection refused"
         );
     }
 
     #[tokio::test]
     async fn rules_that_are_not_loaded_give_no_reading() {
-        let (url, _) = prometheus(StatusCode::OK, matrix(json!([]))).await;
-        let slo = PrometheusSlo::new(&url).unwrap();
+        // An unknown series is an empty answer, not an error.
+        let slo = PrometheusSlo::new(Arc::new(FakePrometheus::new()));
 
         assert_eq!(slo.read().await, Err(SloError::NoReading));
     }
 
     #[tokio::test]
-    async fn an_unreachable_prometheus_gives_no_reading() {
-        // A port that was free a moment ago: the connection is refused.
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let port = listener.local_addr().unwrap().port();
-        drop(listener);
-        let url: Url = format!("http://127.0.0.1:{port}").parse().unwrap();
-        let slo = PrometheusSlo::new(&url).unwrap();
+    async fn a_reading_over_http_sends_the_query_and_decodes_the_matrix() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/api/v1/query"))
+            .and(body_string_contains("query=%7B__name__%3D%7E%22slo%3A"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "status": "success",
+                "data": {
+                    "resultType": "matrix",
+                    "result": [
+                        {
+                            "metric": { "__name__": "slo:gateway_error_rate:30s" },
+                            "values": [[1796654700.0, "0.002"], [1796654701.0, "0"]]
+                        },
+                        {
+                            "metric": { "__name__": "slo:gateway_latency_p95:30s" },
+                            "values": [[1796654701.0, "0.069"]]
+                        },
+                        {
+                            "metric": { "__name__": "slo:service_latency_p95:30s", "service": "tasks" },
+                            "values": [[1796654701.0, "NaN"]]
+                        }
+                    ]
+                }
+            })))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let url: Url = server.uri().parse().unwrap();
+        let client = HttpPrometheus::new(&url)
+            .unwrap()
+            .with_timeout(QUERY_TIMEOUT);
+        let slo = PrometheusSlo::new(Arc::new(client));
 
-        let error = slo.read().await.unwrap_err();
+        let sample = slo.read().await.unwrap();
 
-        assert!(matches!(error, SloError::Unreachable(_)), "{error:?}");
-        assert!(!error.to_string().contains("127.0.0.1"), "{error}");
+        assert_eq!(
+            sample,
+            SloSample {
+                gateway_error_rate: Some(0.0),
+                gateway_latency_p95_ms: Some(69.0),
+                service_latency_p95_ms: BTreeMap::new(),
+            }
+        );
+        assert!(SloThresholds::default().is_green(&sample));
+    }
+
+    #[test]
+    fn a_reading_waits_less_than_the_time_between_two() {
+        assert!(QUERY_TIMEOUT < Duration::from_secs(2));
     }
 }
