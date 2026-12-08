@@ -3,12 +3,16 @@
  * it. The live store keeps the call and, once received, its result
  * (`ToolCallLive`); this turns the pair into what the terminal prints.
  */
+import {
+  formatCommand,
+  toolTag,
+  type ToolTag,
+} from "../../../format/command.ts";
+import { multiLine } from "../../../format/text.ts";
 import type { ToolCallLive } from "../../../live/index.ts";
 import type { GradedDiagnosis } from "../../../types/index.ts";
 import { formatClock, parseTime } from "../clock/roundClock.ts";
-import { formatCommand, toolTag, type ToolTag } from "./command.ts";
 import { inline } from "./labels.ts";
-import { multiLine } from "./text.ts";
 
 /**
  * What followed a call:
