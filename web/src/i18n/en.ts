@@ -615,6 +615,10 @@ export const en = {
         dropped: "Earlier lines are no longer shown.",
         // What a screen reader hears when a line is complete.
         announce: (name: string, line: string) => `${name}: ${line}`,
+        // Red's reasoning while its round is played. Fixed blocks: the same
+        // whatever Red wrote, they say nothing of it, not even its length.
+        masked: "████████ ██████ ███ ███████",
+        maskedLabel: "Hidden until the round is over.",
       },
 
       // Red's attack, at the top of its terminal: a key and its value.
