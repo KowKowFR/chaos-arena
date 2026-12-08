@@ -229,10 +229,11 @@ nothing that serves Blue may read this table.
 The contract is `docs/agent-api.md` ("Idempotency and retries"): a key seen
 with the same request returns the stored answer, with another request
 `idempotency_key_reused`. A key is written **in the transaction of the record
-its request produced** (the attack, the tool call), so that a crash cannot
-leave one without the other; a refused attack, which changes nothing else, is
-a row of its own. The engine serves one request at a time, so two requests
-with the same key are answered one after the other.
+its request produced** (the attack, the tool call, the usage of a model
+call), so that a crash cannot leave one without the other; a refused attack,
+which changes nothing else, is a row of its own. The engine serves one
+request at a time, so two requests with the same key are answered one after
+the other.
 
 The key of a tool call that the engine allows is written before the call
 runs, with the answer a replay gets if the result is lost (an `is_error`
@@ -336,35 +337,56 @@ is `diagnoses::count_for_round`; what a side used of its budget is
 | Column | Type | Notes |
 | --- | --- | --- |
 | `id` | `bigint` identity | Primary key; insertion order. |
-| `round_id` | `uuid` not null | References `rounds`. |
+| `round_id` | `uuid` not null | References `rounds`: the round the call was made for. |
 | `side` | `text` not null | |
+| `idempotency_key` | `uuid` not null | The `Idempotency-Key` the call was reported with: its identity (migration `0004`). |
 | `model` | `text` not null | |
 | `input_tokens`, `output_tokens`, `cache_creation_input_tokens`, `cache_read_input_tokens` | `bigint` not null | `>= 0`. The four counts do not overlap. |
 | `duration_ms` | `bigint` not null | `>= 0`. |
-| `cost_micro_usd` | `bigint` not null | `>= 0`. |
-| `created_at` | `timestamptz` not null | Default `now()`: when the referee received the report. |
+| `cost_micro_usd` | `bigint` not null | `>= 0`. The agent's estimate, as it was sent. |
+| `created_at` | `timestamptz` not null | When the referee received the report, given by the engine: also the `at` of its `llm.usage` event. |
 
+- `llm_calls_side_idempotency_key_key`: unique `(side, idempotency_key)`.
+  **One row per model call**: a report sent again cannot make a second row,
+  whatever path it takes. Keys are scoped by side, as in `idempotency_keys`.
 - `llm_calls_round_side_idx` on `(round_id, side)`: usage of a round, and of a
   tournament through `rounds_tournament_number_key`.
 - `llm_calls_created_at_idx`: usage of a period.
 - `llm_calls_round_id_fkey`: a report for an unknown round is refused.
 
+Written by M3-14 for `POST /agents/usage`, through the engine
+(`GameStore::record_usage`): the row (`llm_calls::insert`) and the answer to
+its key in `idempotency_keys` (status 204, no body) in one transaction, the
+answer first. A repeat with the same body is answered from `idempotency_keys`
+and writes nothing; with another body, or with a key the side used for
+another request, it is refused. The row is written in every phase, also
+after its round finished: a late report counts in the round it names, and in
+the month it was received.
+
 Totals are never stored, so "usage totals per round match the sum of calls"
-(M3-14) holds by construction. `sum()` of a `bigint` is a `numeric`: cast it
-back.
+(M3-14) holds by construction: `llm_calls::totals_for_round` adds the rows of
+a round up per side, in one statement, into a `UsageBySide`. `sum()` of a
+`bigint` is a `numeric`: cast it back, and bound it, since a sum of values
+that each fit can exceed the largest `bigint`.
 
 ```sql
--- GET /api/usage?period=round
-SELECT side, model, count(*) AS calls, sum(cost_micro_usd)::bigint AS cost_micro_usd
-FROM llm_calls WHERE round_id = $1 GROUP BY side, model
+-- GET /api/usage?period=round (llm_calls::totals_for_round, per side)
+SELECT side, count(*) AS calls,
+       LEAST(sum(cost_micro_usd), 9223372036854775807)::bigint AS cost_micro_usd
+FROM llm_calls WHERE round_id = $1 GROUP BY side
+-- per model:         GROUP BY side, model
 -- period=tournament: JOIN rounds r ON r.id = llm_calls.round_id WHERE r.tournament_id = $1
 -- period=month:      WHERE created_at >= date_trunc('month', now())
 ```
 
-The table does not deduplicate a report by itself: the `Idempotency-Key` of
-`POST /agents/usage` does, once M3-14 stores it in `idempotency_keys` in the
-transaction of the row (status 204, no body), as the attack and the tool
-calls do.
+The row is committed before its `llm.usage` event is published, as for
+every record (see `events` below): for a moment a call is in `llm_calls` and
+not on the stream yet, and if the referee stops in that moment, or the bus
+cannot store the event, the event is lost while the row stays. The rows are
+the source of the totals; the events carry each call once, with the `seq` and
+the instant of the stream. A report that counts the rows and gives the
+`last_seq` of the stream can therefore count a call whose event comes after
+that `seq`, until its next refresh.
 
 ### `events` (`common::Event`) and `event_seq`
 
@@ -455,7 +477,7 @@ serve this table to Blue.
 | M3-11 Scoring, through the engine | `tournaments.scoring` at creation; `rounds` (the score so far, then the final score with `detected_at` and `attack_effective`), `tool_calls.useless` | `events` of the round, `tournaments.scoring` to resume, `rounds` (the tournament total) |
 | M3-12 Cleanup | `injections` (`removed_at`), `tournaments` (`ended_at`, `stop_reason`) | `injections` pending |
 | M3-13 Event bus | `events`, for every other issue | `events` after a `seq`, the newest `seq`, the newest `round.opened` |
-| M3-14 Usage ingestion | `llm_calls`, `idempotency_keys` | |
+| M3-14 Usage ingestion | `llm_calls` (with the key of the call), `idempotency_keys` (204, no body) | `rounds` (that the round exists), `idempotency_keys` |
 | M3-15 Read API | `tournaments` (through the engine) | every table |
 | The engine at startup | `tournaments` (ends what it cannot resume), `injections` (sweeps) | the running tournament, its last round, `injections` pending, budgets |
 | M6-01 Runner | | `tournaments`, `rounds` to resume |

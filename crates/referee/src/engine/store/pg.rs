@@ -10,13 +10,13 @@ use common::{
 use sqlx::PgPool;
 
 use super::{
-    AcceptedAttack, CompletedCall, GameStore, KeyedAnswer, RecordedCall, RoundFacts, StoreError,
-    StoredAnswer, StoredRound, Used,
+    AcceptedAttack, CompletedCall, GameStore, KeyedAnswer, RecordedCall, RecordedUsage, RoundFacts,
+    StoreError, StoredAnswer, StoredRound, Used,
 };
 use crate::db::rounds::ScoringFacts;
 use crate::db::{
-    attacks, diagnoses, events, idempotency_keys, injections, rounds, tool_calls, tournaments,
-    DbError,
+    attacks, diagnoses, events, idempotency_keys, injections, llm_calls, rounds, tool_calls,
+    tournaments, DbError,
 };
 use crate::faults::Injection;
 use crate::scoring::ScoringRules;
@@ -247,6 +247,20 @@ impl GameStore for PgGameStore {
         if !idempotency_keys::replace(&mut *tx, answer.side, answer.key, &answer.answer).await? {
             return Err(conflict("the key was not stored for this request"));
         }
+        tx.commit().await.map_err(crate::db::DbError::from)?;
+        Ok(())
+    }
+
+    async fn record_usage(&self, recorded: &RecordedUsage) -> Result<(), StoreError> {
+        let mut tx = self.pool.begin().await.map_err(crate::db::DbError::from)?;
+        insert_answer(&mut tx, &recorded.answer).await?;
+        llm_calls::insert(
+            &mut *tx,
+            recorded.answer.key,
+            &recorded.usage,
+            recorded.received_at,
+        )
+        .await?;
         tx.commit().await.map_err(crate::db::DbError::from)?;
         Ok(())
     }

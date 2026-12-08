@@ -7,13 +7,13 @@ use async_trait::async_trait;
 use common::agent_api::{IdempotencyKey, PastAttack};
 use common::read_api::Tournament;
 use common::{
-    Attack, DiagnosisOutcome, Event, FaultKind, GradedDiagnosis, Phase, Round, RoundId, Score,
-    Side, Timestamp, ToolCall, ToolKind, ToolResult, ToolVerdict, TournamentId,
+    Attack, DiagnosisOutcome, Event, FaultKind, GradedDiagnosis, LlmUsage, Phase, Round, RoundId,
+    Score, Side, Timestamp, ToolCall, ToolKind, ToolResult, ToolVerdict, TournamentId,
 };
 
 use super::{
-    AcceptedAttack, CompletedCall, GameStore, KeyedAnswer, RecordedCall, RoundFacts, StoreError,
-    StoredAnswer, StoredRound, Used,
+    AcceptedAttack, CompletedCall, GameStore, KeyedAnswer, RecordedCall, RecordedUsage, RoundFacts,
+    StoreError, StoredAnswer, StoredRound, Used,
 };
 use crate::bus::MemoryEventStore;
 use crate::faults::Injection;
@@ -23,9 +23,9 @@ use crate::scoring::ScoringRules;
 ///
 /// It keeps the record the way the database does where the engine could
 /// tell the difference: one attack per round, one pending fault per round,
-/// one answer per key and side, a finished round that does not change, and
-/// a change of several rows that happens entirely or not at all. It checks
-/// nothing else.
+/// one answer per key and side (so one usage record per key and side), a
+/// finished round that does not change, and a change of several rows that
+/// happens entirely or not at all. It checks nothing else.
 ///
 /// [`set_available`](Self::set_available) makes every call fail, the way a
 /// database outage does; the events of a round are read from the
@@ -49,6 +49,8 @@ struct Memory {
     /// Every fault saved, in order, with when it was removed.
     injections: Vec<(Injection, Option<Timestamp>)>,
     calls: Vec<(RoundId, ToolCall, Option<ToolResult>)>,
+    /// Every model call recorded, in order, with when it was received.
+    usages: Vec<(LlmUsage, Timestamp)>,
     answers: HashMap<(Side, IdempotencyKey), KeyedAnswer>,
 }
 
@@ -113,6 +115,18 @@ impl MemoryGameStore {
     #[must_use]
     pub fn answer_count(&self) -> usize {
         self.lock().answers.len()
+    }
+
+    /// The model calls recorded for a round, in the order they were
+    /// received, with when they were.
+    #[must_use]
+    pub fn usages_of(&self, round: RoundId) -> Vec<(LlmUsage, Timestamp)> {
+        self.lock()
+            .usages
+            .iter()
+            .filter(|(usage, _)| usage.round_id == round)
+            .cloned()
+            .collect()
     }
 
     /// The scoring rules recorded with a tournament.
@@ -598,6 +612,22 @@ impl GameStore for MemoryGameStore {
         memory
             .answers
             .insert((answer.side, answer.key), answer.clone());
+        Ok(())
+    }
+
+    async fn record_usage(&self, recorded: &RecordedUsage) -> Result<(), StoreError> {
+        let mut memory = self.available()?;
+        let round = recorded.usage.round_id;
+        if !memory.rounds.iter().any(|stored| stored.round.id == round) {
+            return Err(conflict("the round does not exist"));
+        }
+        memory.check_answer(&recorded.answer)?;
+
+        memory
+            .usages
+            .push((recorded.usage.clone(), recorded.received_at));
+        let answer = recorded.answer.clone();
+        memory.answers.insert((answer.side, answer.key), answer);
         Ok(())
     }
 
