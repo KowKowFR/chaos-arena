@@ -1,13 +1,14 @@
 /**
- * How a tool call is printed in the terminal: a kind tag and a short command
+ * How a tool call is printed for spectators: a kind tag and a short command
  * (design/reference/03-live.dc.html: `promql <query>`, `k8s get pods -n
- * arena`, `logs tasks --tail 50`, `declare(...)`).
+ * arena`, `logs tasks --tail 50`, `declare(...)`). Every screen that prints
+ * a call uses it, so the same call reads the same everywhere.
  *
  * The arguments are JSON chosen by a model. The documented shape of each
  * tool is in docs/agent-api.md ("The tools and their arguments"); anything
  * else is printed raw, as the tool name followed by the arguments.
  */
-import type { JsonValue, ToolName } from "../../../types/index.ts";
+import type { JsonValue, ToolName } from "../types/index.ts";
 import { clip, singleLine } from "./text.ts";
 
 /**
