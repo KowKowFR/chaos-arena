@@ -19,7 +19,7 @@ k8s-openapi = { workspace = true, features = ["v1_33"] }
 # rustls with aws-lc-rs: what `reqwest` uses by default, so the workspace
 # builds a single TLS stack and a single crypto provider.
 kube = { workspace = true, features = ["client", "rustls-tls", "aws-lc-rs", "jsonpatch"] }
-# The client of the SLO reader (`engine::slo::PrometheusSlo`).
+# The Prometheus client of the `promql` tool and of the SLO readings.
 reqwest.workspace = true
 serde.workspace = true
 # `float_roundtrip`: a number read back from a JSON column is parsed to exactly
@@ -39,6 +39,7 @@ uuid = { workspace = true, features = ["v4"] }
 http.workspace = true
 tokio = { workspace = true, features = ["io-util", "test-util"] }
 tower = { workspace = true, features = ["util"] }
+wiremock.workspace = true
 
 [lints]
 workspace = true

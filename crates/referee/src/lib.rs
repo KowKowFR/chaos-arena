@@ -41,6 +41,7 @@ pub mod state;
 pub mod telemetry;
 #[cfg(test)]
 mod test_support;
+pub mod tools;
 
 pub use config::Config;
 pub use error::ApiError;

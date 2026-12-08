@@ -8,9 +8,9 @@
 //! | `LOG_LEVEL`              | no       | `info`         | `trace`, `debug`, `info`, `warn`, `error`     |
 //! | `DATABASE_URL`           | yes      |                | `postgres://user:password@host:port/database` |
 //! | `TEXT_BATCH_WINDOW_MS`   | no       | `100`          | milliseconds, `0` to `10000`                  |
+//! | `PROMETHEUS_URL`         | no       | in-cluster     | `http` or `https` URL                         |
 //! | `RED_AGENT_KEY`          | no       |                | at least 32 printable ASCII characters        |
 //! | `BLUE_AGENT_KEY`         | no       |                | the same, and not Red's                       |
-//! | `PROMETHEUS_URL`         | no       | the in-cluster Prometheus | `http://` or `https://` URL        |
 //! | `SLO_MAX_ERROR_RATE`     | no       | `0.01`         | ratio, `0` to `1`                             |
 //! | `SLO_MAX_LATENCY_P95_MS` | no       | `150`          | milliseconds, greater than `0`                |
 //!
@@ -24,14 +24,16 @@
 //! may reach the second one only, and never the stream, which shows Red's
 //! attack.
 //!
+//! `PROMETHEUS_URL` is the base URL of the Prometheus the `promql` tool and
+//! the SLO readings query ([`crate::tools::prometheus`]). The default,
+//! [`DEFAULT_PROMETHEUS_URL`], is its Service inside the cluster.
+//!
 //! `RED_AGENT_KEY` and `BLUE_AGENT_KEY` are the keys the agents present
 //! (see [`crate::auth`]): both or neither. Without them the referee starts,
 //! and the agent API refuses every request.
 //!
-//! `PROMETHEUS_URL` is where the SLO series are read; the default is the
-//! Prometheus of the cluster. `SLO_MAX_ERROR_RATE` and
-//! `SLO_MAX_LATENCY_P95_MS` are the thresholds of green, provisional (see
-//! [`crate::engine::slo`]).
+//! `SLO_MAX_ERROR_RATE` and `SLO_MAX_LATENCY_P95_MS` are the thresholds of
+//! green, provisional (see [`crate::engine::slo`]).
 //!
 //! A variable that is set to an empty value counts as not set.
 //!
@@ -58,9 +60,9 @@ const LOG_FORMAT: &str = "LOG_FORMAT";
 const LOG_LEVEL: &str = "LOG_LEVEL";
 const DATABASE_URL: &str = "DATABASE_URL";
 const TEXT_BATCH_WINDOW_MS: &str = "TEXT_BATCH_WINDOW_MS";
+const PROMETHEUS_URL: &str = "PROMETHEUS_URL";
 const RED_AGENT_KEY: &str = "RED_AGENT_KEY";
 const BLUE_AGENT_KEY: &str = "BLUE_AGENT_KEY";
-const PROMETHEUS_URL: &str = "PROMETHEUS_URL";
 const SLO_MAX_ERROR_RATE: &str = "SLO_MAX_ERROR_RATE";
 const SLO_MAX_LATENCY_P95_MS: &str = "SLO_MAX_LATENCY_P95_MS";
 
@@ -73,14 +75,15 @@ pub const DEFAULT_LISTEN_ADDR: SocketAddr =
 pub const DEFAULT_AGENTS_LISTEN_ADDR: SocketAddr =
     SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), 8081);
 
-/// Prometheus when `PROMETHEUS_URL` is not set: the one of
-/// `kube-prometheus-stack` in the cluster.
-pub const DEFAULT_PROMETHEUS_URL: &str =
-    "http://kube-prometheus-stack-prometheus.monitoring.svc.cluster.local:9090";
-
 /// Longest text window `TEXT_BATCH_WINDOW_MS` accepts: beyond that the
 /// reasoning would no longer look live.
 pub const MAX_TEXT_BATCH_WINDOW: Duration = Duration::from_secs(10);
+
+/// Prometheus when `PROMETHEUS_URL` is not set: the Service of
+/// kube-prometheus-stack in the namespace `monitoring` (arena-deploy,
+/// `platform/kube-prometheus-stack/README.md`).
+pub const DEFAULT_PROMETHEUS_URL: &str =
+    "http://kube-prometheus-stack-prometheus.monitoring.svc.cluster.local:9090";
 
 /// Everything the referee reads from its environment.
 #[derive(Debug, Clone, PartialEq)]
@@ -95,11 +98,11 @@ pub struct Config {
     pub database_url: DatabaseUrl,
     /// How long reasoning text is collected before it becomes one event.
     pub text_batch_window: Duration,
+    /// Base URL of Prometheus.
+    pub prometheus_url: Url,
     /// The keys of the two sides; `None` when neither is set, and the agent
     /// API then refuses every request.
     pub agent_keys: Option<AgentKeys>,
-    /// Where the SLO series are read.
-    pub prometheus_url: Url,
     /// What green is.
     pub slo_thresholds: SloThresholds,
 }
@@ -135,6 +138,9 @@ impl Config {
             Some(value) => parse_text_batch_window(&value)?,
             None => crate::bus::DEFAULT_TEXT_WINDOW,
         };
+        let prometheus_url = parse_prometheus_url(
+            &read(&lookup, PROMETHEUS_URL)?.unwrap_or_else(|| DEFAULT_PROMETHEUS_URL.to_owned()),
+        )?;
         let agents_listen_addr = match read(&lookup, AGENTS_LISTEN_ADDR)? {
             Some(value) => parse_addr(AGENTS_LISTEN_ADDR, &value, DEFAULT_AGENTS_LISTEN_ADDR)?,
             None => DEFAULT_AGENTS_LISTEN_ADDR,
@@ -143,10 +149,6 @@ impl Config {
             read(&lookup, RED_AGENT_KEY)?,
             read(&lookup, BLUE_AGENT_KEY)?,
         )?;
-        let prometheus_url = match read(&lookup, PROMETHEUS_URL)? {
-            Some(value) => parse_prometheus_url(&value)?,
-            None => parse_prometheus_url(DEFAULT_PROMETHEUS_URL)?,
-        };
         let defaults = SloThresholds::default();
         let slo_thresholds = SloThresholds {
             max_error_rate: match read(&lookup, SLO_MAX_ERROR_RATE)? {
@@ -165,8 +167,8 @@ impl Config {
             log: LogConfig { format, level },
             database_url,
             text_batch_window,
-            agent_keys,
             prometheus_url,
+            agent_keys,
             slo_thresholds,
         })
     }
@@ -337,23 +339,6 @@ fn parse_agent_keys(
     }
 }
 
-/// An `http` or `https` URL. The error does not repeat the value, which may
-/// hold credentials.
-fn parse_prometheus_url(value: &str) -> Result<Url, ConfigError> {
-    const EXPECTED: &str = "expected http://host:port";
-
-    let invalid = |reason: String| ConfigError::Invalid {
-        name: PROMETHEUS_URL,
-        reason,
-    };
-    let url =
-        Url::parse(value).map_err(|error| invalid(format!("not a URL ({error}); {EXPECTED}")))?;
-    match url.scheme() {
-        "http" | "https" => Ok(url),
-        _ => Err(invalid(format!("not an HTTP URL; {EXPECTED}"))),
-    }
-}
-
 fn parse_ratio(name: &'static str, value: &str) -> Result<f64, ConfigError> {
     value
         .parse::<f64>()
@@ -388,6 +373,22 @@ fn parse_log_level(value: &str) -> Result<Level, ConfigError> {
             reason: format!("{value:?} is not one of trace, debug, info, warn, error"),
         }),
     }
+}
+
+/// An `http` or `https` URL with a host.
+fn parse_prometheus_url(value: &str) -> Result<Url, ConfigError> {
+    let invalid = |reason: String| ConfigError::Invalid {
+        name: PROMETHEUS_URL,
+        reason,
+    };
+    let url =
+        Url::parse(value).map_err(|error| invalid(format!("{value:?} is not a URL ({error})")))?;
+    if !matches!(url.scheme(), "http" | "https") || url.host_str().is_none() {
+        return Err(invalid(format!(
+            "{value:?} is not an http or https URL with a host"
+        )));
+    }
+    Ok(url)
 }
 
 fn parse_text_batch_window(value: &str) -> Result<Duration, ConfigError> {
@@ -511,16 +512,14 @@ mod tests {
     }
 
     #[test]
-    fn prometheus_and_the_thresholds_of_green_can_be_set() {
+    fn the_thresholds_of_green_can_be_set() {
         let config = load(&[
             ("DATABASE_URL", URL),
-            ("PROMETHEUS_URL", "http://127.0.0.1:9090"),
             ("SLO_MAX_ERROR_RATE", "0.02"),
             ("SLO_MAX_LATENCY_P95_MS", "250"),
         ])
         .unwrap();
 
-        assert_eq!(config.prometheus_url.as_str(), "http://127.0.0.1:9090/");
         assert_eq!(
             config.slo_thresholds,
             SloThresholds {
@@ -531,18 +530,8 @@ mod tests {
     }
 
     #[test]
-    fn invalid_prometheus_urls_and_thresholds_are_rejected() {
+    fn invalid_thresholds_are_rejected() {
         let cases = [
-            (
-                "PROMETHEUS_URL",
-                "prometheus:9090",
-                "not an HTTP URL; expected http://host:port",
-            ),
-            (
-                "PROMETHEUS_URL",
-                "not a url",
-                "not a URL (relative URL without a base); expected http://host:port",
-            ),
             (
                 "SLO_MAX_ERROR_RATE",
                 "1.5",
@@ -580,6 +569,7 @@ mod tests {
             ("LOG_LEVEL", "debug"),
             ("DATABASE_URL", "postgresql://db.internal/arena"),
             ("TEXT_BATCH_WINDOW_MS", "250"),
+            ("PROMETHEUS_URL", "http://localhost:9090"),
         ])
         .unwrap();
 
@@ -591,6 +581,7 @@ mod tests {
             "postgresql://db.internal/arena"
         );
         assert_eq!(config.text_batch_window, Duration::from_millis(250));
+        assert_eq!(config.prometheus_url.as_str(), "http://localhost:9090/");
     }
 
     #[test]
@@ -622,6 +613,7 @@ mod tests {
             ("LOG_FORMAT", " "),
             ("LOG_LEVEL", ""),
             ("TEXT_BATCH_WINDOW_MS", " "),
+            ("PROMETHEUS_URL", ""),
             ("DATABASE_URL", URL),
         ])
         .unwrap();
@@ -709,6 +701,48 @@ mod tests {
             assert_eq!(
                 reason,
                 format!("{value:?} is not a number of milliseconds between 0 and 10000")
+            );
+        }
+    }
+
+    #[test]
+    fn prometheus_url_keeps_a_path_prefix() {
+        let config = load(&[
+            ("PROMETHEUS_URL", "https://metrics.example.com/prometheus"),
+            ("DATABASE_URL", URL),
+        ])
+        .unwrap();
+
+        assert_eq!(
+            config.prometheus_url.as_str(),
+            "https://metrics.example.com/prometheus"
+        );
+    }
+
+    #[test]
+    fn invalid_prometheus_url_is_rejected() {
+        let cases = [
+            (
+                "localhost:9090",
+                "\"localhost:9090\" is not an http or https URL with a host",
+            ),
+            (
+                "ftp://prometheus:9090",
+                "\"ftp://prometheus:9090\" is not an http or https URL with a host",
+            ),
+            (
+                "prometheus",
+                "\"prometheus\" is not a URL (relative URL without a base)",
+            ),
+        ];
+
+        for (value, expected) in cases {
+            let result = load(&[("PROMETHEUS_URL", value), ("DATABASE_URL", URL)]);
+
+            assert_eq!(
+                invalid_reason(result, "PROMETHEUS_URL"),
+                expected,
+                "{value}"
             );
         }
     }
