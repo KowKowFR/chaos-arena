@@ -15,9 +15,10 @@
 //! | `POST /agents/rounds/{id}/attack` | `attack` |
 //! | `POST /agents/rounds/{id}/tools` | `tools` |
 //! | `POST /agents/rounds/{id}/diagnosis` | `diagnosis` |
+//! | `POST /agents/rounds/{id}/text` | `text` |
 //!
-//! Not here yet: `POST /agents/rounds/{id}/text` and `POST /agents/usage`
-//! (M3-13, M3-14). They answer `not_found` until then.
+//! Not here yet: `POST /agents/usage` (M3-14). It answers `not_found`
+//! until then.
 //!
 //! To add an endpoint: create `routes/agents/<name>.rs` with a
 //! `pub(super) fn router() -> Router<AppState>` whose paths are relative to
@@ -47,6 +48,7 @@ mod attack;
 mod briefing;
 mod current;
 mod diagnosis;
+mod text;
 mod tools;
 
 pub(super) fn router() -> Router<AppState> {
@@ -56,6 +58,7 @@ pub(super) fn router() -> Router<AppState> {
         .merge(attack::router())
         .merge(diagnosis::router())
         .merge(tools::router())
+        .merge(text::router())
 }
 
 /// An error of the agent API: a code of the contract and a message for

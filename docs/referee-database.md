@@ -423,12 +423,18 @@ What the event bus (M3-13) must respect in return:
 The bus (`crates/referee/src/bus/`) does all four: one task appends each
 event in a statement of its own, then sends what `events::append` returned to
 the subscribers of `GET /api/live`. **Everything else publishes through it**
-(`state.events.publish(round_id, at, payload)`, `state.events.text(..)` for
-the agents' reasoning) and never calls `events::append` itself: an event
-appended behind the bus is stored but not sent, and spectators only get it
-from the table when the next event is published. The price is that an event
-is not in the transaction of the row it reports: write the row, commit, then
-publish.
+(`state.events.publish(round_id, at, payload)`, `state.events.text(..)` and
+`state.events.text_chunk(..)` for the agents' reasoning) and never calls
+`events::append` itself: an event appended behind the bus is stored but not
+sent, and spectators only get it from the table when the next event is
+published. The price is that an event is not in the transaction of the row it
+reports: write the row, commit, then publish.
+
+`agent.text` rows hold the agents' reasoning batched every 100 ms. Red's of a
+round are appended only at its end, right before its `round.phase` row to
+`finished`: the table never holds Red's reasoning while its round is played.
+For those rows `seq` is the order of the stream and `at` the instant the text
+began, earlier than the `at` of rows with smaller numbers.
 
 The live endpoint reads the table with `events::list_after`, and finds where
 a client without a position starts with `events::newest_round_opened_seq`

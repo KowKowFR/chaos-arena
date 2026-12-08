@@ -24,11 +24,12 @@
 //!
 //! # Secrecy
 //!
-//! The stream shows Red's attack in clear and is for spectators. This route
-//! is under `/api`, which nothing here authenticates: what keeps the agents
-//! out is that they only hold the client of `/agents`, and the network
-//! policy of the cluster. Never mount it under `/agents`, and never let an
-//! agent key open it.
+//! The stream shows Red's attack in clear and is for spectators; Red's
+//! reasoning only reaches it once its round is over ([`crate::bus`]). This
+//! route is under `/api`, which nothing here authenticates: what keeps the
+//! agents out is that they only hold the client of `/agents`, and the
+//! network policy of the cluster. Never mount it under `/agents`, and never
+//! let an agent key open it.
 
 use std::convert::Infallible;
 
