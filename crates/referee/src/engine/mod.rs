@@ -27,10 +27,13 @@
 //!    applied, and recorded as the answer sheet with the move to
 //!    `in_progress`, in one transaction (`red.attack`, then `round.phase`).
 //!    A refused attack changes nothing; Red may try again.
-//! 4. **`in_progress`**, Blue's turn. Each diagnosis ([`Engine::diagnosis`])
-//!    is a `declare` tool call, graded against the answer sheet (`tool.call`,
-//!    `tool.result`). A correct one lifts the fault and moves the round to
-//!    `recovering` (`round.phase`).
+//! 4. **`in_progress`**, Blue's turn. Blue observes and acts with its tools
+//!    ([`Engine::tool`]): each call is ruled on by the engine, then run
+//!    outside it, and recorded and published when it returns (`tool.call`,
+//!    `tool.result`). Each diagnosis ([`Engine::diagnosis`], or a `declare`
+//!    sent to the tools) is a `declare` tool call, graded against the answer
+//!    sheet (`tool.call`, `tool.result`). A correct one lifts the fault and
+//!    moves the round to `recovering` (`round.phase`).
 //! 5. **`recovering`.** Ten seconds of green readings in a row and the round
 //!    is recovered: Blue wins (`round.phase` to `finished`, then
 //!    `round.finished`).
@@ -60,7 +63,10 @@
 //! takes it: once the deadline of the phase has passed it gets
 //! `round_finished`, even before the timeout is recorded. The transitions a
 //! request causes are dated at that moment; a timeout is dated at its
-//! deadline, however late it is noticed.
+//! deadline, however late it is noticed. A tool call allowed before the
+//! deadline runs to its end, for [`settings::TOOL_TIMEOUT`] at most, and
+//! keeps its answer when the round ends meanwhile; the cleanup of the round
+//! waits for it before it removes the fault.
 //!
 //! # Restart
 //!
@@ -118,12 +124,14 @@ use common::agent_api::{
     ToolArgs, ToolRequest, ToolResponse,
 };
 use common::read_api::{ConfigError, Tournament, TournamentConfig};
-use common::{Attack, Diagnosis, LlmUsage, Round, RoundId, Side, Timestamp, TournamentId};
+use common::{
+    Attack, Diagnosis, LlmUsage, Round, RoundId, Side, Timestamp, ToolName, TournamentId,
+};
 use serde_json::{Map, Value};
 use thiserror::Error;
 use tokio::sync::{mpsc, oneshot, watch};
 
-use self::actor::{Actor, Command};
+use self::actor::{Actor, Command, Ruled};
 pub use self::clock::Clock;
 pub use self::rules::Fingerprint;
 pub use self::scoring::{FinalScore, NoScoring, Scoring};
@@ -134,17 +142,22 @@ pub use self::sync::{ArenaSync, LogOnlySync};
 use crate::bus::EventBus;
 use crate::cluster::Cluster;
 use crate::faults::Catalogue;
+use crate::tools::prometheus::Prometheus;
 
 /// Everything the engine works with. External systems are traits, so that
 /// tests give fakes: [`MemoryGameStore`], [`FakeCluster`](crate::cluster::FakeCluster),
+/// [`FakePrometheus`](crate::tools::prometheus::FakePrometheus),
 /// [`EventBus::in_memory`], [`FakeSlo`], and a [`Clock`] on Tokio's paused
 /// clock.
 #[derive(Clone)]
 pub struct Deps {
     /// The record of the game.
     pub store: Arc<dyn GameStore>,
-    /// The target application.
+    /// The target application, for the faults and Blue's tools.
     pub cluster: Arc<dyn Cluster>,
+    /// Prometheus, for Blue's `promql` tool: a client of its own, with the
+    /// timeout of a query of Blue's, not the short one of the SLO readings.
+    pub prometheus: Arc<dyn Prometheus>,
     /// The SLO series.
     pub slo: Arc<dyn SloSource>,
     /// The sync of `arena` after a round.
@@ -469,8 +482,8 @@ impl Engine {
 
     /// A `declare` tool call by `side`, with its raw arguments: the one
     /// operation behind the diagnosis endpoint, and behind a `declare` sent
-    /// to the tools endpoint (M3-09). That endpoint sends a request whose
-    /// tool is `declare` here, with
+    /// to the tools endpoint (M3-09). [`tool`](Self::tool) sends a request
+    /// whose tool is `declare` here, with
     /// [`tools_fingerprint`](Self::tools_fingerprint) and the request's
     /// `args`, before anything else: [`tools::execute`](crate::tools::execute)
     /// runs the ten other tools and refuses a `declare`.
@@ -504,11 +517,68 @@ impl Engine {
         .unwrap_or_else(|| Err(RequestError::Internal(stopped())))
     }
 
-    /// The fingerprint a `declare` sent to the tools endpoint has, for
-    /// [`declare`](Self::declare).
+    /// The fingerprint of a request to the tools endpoint: what its
+    /// idempotency key is checked against, for a `declare` sent to
+    /// [`declare`](Self::declare) as for any other tool.
     #[must_use]
     pub fn tools_fingerprint(round: RoundId, request: &ToolRequest) -> Fingerprint {
         Fingerprint::post(&paths::tools(round), request)
+    }
+
+    /// `POST /agents/rounds/{id}/tools`: one tool call of `side`, whichever
+    /// side: Red has no tool, and every call it makes is refused with
+    /// `tool_not_allowed`.
+    ///
+    /// A `declare` goes to [`declare`](Self::declare) with
+    /// [`tools_fingerprint`](Self::tools_fingerprint): the one place a
+    /// diagnosis is graded. Any other call is ruled on like the other
+    /// requests (the round, the key, the turn) and then by the guardrails of
+    /// [`guardrails::rule_tool`], in the order of the contract. A refusal is
+    /// an answer, recorded and published as `tool.call`. An allowed call is
+    /// recorded first, then the engine runs it with
+    /// [`tools::execute`](crate::tools::execute) on a task of its own, so
+    /// that a slow cluster or Prometheus holds up no other request, for
+    /// [`settings::TOOL_TIMEOUT`] at most, with the instant it was allowed as
+    /// its `now`; its end is recorded and published as `tool.call` and
+    /// `tool.result` when it returns, and answered. A request that goes away
+    /// meanwhile does not stop the call.
+    ///
+    /// A call allowed before the deadline of the phase keeps its answer when
+    /// the round ends while it runs, and the cleanup of the round waits for
+    /// it. The same request sent again while it runs gets its answer when it
+    /// returns; the tool runs once.
+    ///
+    /// # Errors
+    ///
+    /// `round_not_found`, `idempotency_key_reused`, `wrong_phase`,
+    /// `round_finished`, `internal`. A refused call is an answer.
+    pub async fn tool(
+        &self,
+        side: Side,
+        round: RoundId,
+        key: IdempotencyKey,
+        request: ToolRequest,
+    ) -> Result<ToolResponse, RequestError> {
+        if request.tool == ToolName::Declare {
+            let fingerprint = Self::tools_fingerprint(round, &request);
+            return self
+                .declare(side, round, key, fingerprint, request.args)
+                .await;
+        }
+        let ruled = self
+            .ask(|reply| Command::Tool {
+                side,
+                round,
+                key,
+                request,
+                reply,
+            })
+            .await
+            .unwrap_or_else(|| Err(RequestError::Internal(stopped())))?;
+        match ruled {
+            Ruled::Answered(response) => Ok(response),
+            Ruled::Waiting(answer) => actor::wait(answer).await,
+        }
     }
 
     /// `POST /agents/usage`: the usage of one model call, reported by `side`

@@ -27,6 +27,7 @@ This folder is the reference for the web UI (milestone M5). Build the screens to
 - Mark: `logo/mark-light.svg`, `logo/mark-dark.svg`, `logo/mark-mono.svg` (uses `currentColor`).
 - Lockup with wordmark "Chaos Arena" in Geist 600, letter-spacing −0.045em: `logo/lockup-light.svg`, `logo/lockup-dark.svg`.
 - Animated mark: `logo/mark-animated.svg`. Chevrons move 5 px toward the center and back (2.4 s, ease-in-out), the dot emits a fading halo (2.4 s), the ring rotates (22 s, linear). Used on the home hero and the brand page.
+- Favicon: the mark, served from `web/public/`. `favicon.svg` follows the browser's theme with the colours of `logo/mark-light.svg` and `logo/mark-dark.svg`. `favicon.ico` (32 px) is rendered from `logo/mark-light.svg` for browsers without SVG favicons. `apple-touch-icon.png` (180 px) is the same mark at 74 % on the light `--bg`, for home screens.
 - In the UI chrome (sidebar, header) the mark is 26–30 px, static, colors from tokens (`--re`, `--bl`, `--tx`, ring `--mu` at 55 % opacity).
 
 ## 3. Tokens
@@ -136,6 +137,7 @@ Top nav: logo, Live (with live dot), Tournaments, Usage, Brand, theme toggle, pr
    - Icon tile, side name, state line with colored dot ("Thinking…", "Investigating · 3 searches", "Waiting for green"), big score, model id in mono.
    - Reasoning terminal (fixed height, previous lines muted, current line typed with caret). Red's attack line shows masked parameters (`type=███████`) until reveal.
    - Footer stats: input tokens, output tokens, tool calls / 30 (Blue) or attacks (Red), actions / 4 or thinking time.
+   - Under them, across the card after a 1 px `--bd` rule: "Cost this round" with the amber "Estimate" badge, and the estimated cost of the side's model calls in the round at the right (Geist Mono 14 px). It starts at $0.00 with each round and moves with every `llm.usage` of the side; Red's is shown live, it is not secret. A screen reader hears "Red, estimated cost this round, $0.42".
 3. "Blue's searches, live": terminal listing each tool call: timestamp, colored kind tag (promql amber, k8s green, logs blue, declare red), command, and result line (red when it reveals a problem, green when it wins). Blinking cursor line at the bottom.
 4. Service traffic map: gateway → tasks → notifier, plus postgres under tasks; animated flow dots; the attacked edge turns red, dashed, slower, with a "+600 ms" label; three small cards with p95 per service.
 5. Latency chart: p95 of the gateway with grid, amber threshold, Blue area fill, attack marker (red dashed), diagnosis marker (green dashed), moving head dot, legend.
@@ -149,7 +151,7 @@ Header with tournament info and a sample-data badge; segmented tabs per matchup 
 Back link; title "Why Blue lost this round" with winner and fault pills; player card (previous, play/pause, next, "Step n of N", time / 10:00, progress bar, clickable step pills colored by actor); step detail card (actor chip, verdict pill green or red, title, agent reasoning, a code panel with the call sent to the referee and its result); side cards "Points at this step" (two animated bars) and "Analysis" (what went wrong and the prompt fix). Play advances every 1.8 s.
 
 ### 6.7 Usage — `06-usage.dc.html`
-Header with "Claude usage · plan API credits" and period segmented control (This round, This tournament, This month); four KPI cards (tokens consumed with live dot and count-up, credits used, tokens per won round, current rate with a moving sparkline); stacked token chart Red/Blue over the period with a left-to-right reveal; model donut (Opus, Sonnet, Haiku) with legend and roles; budget card (monthly credit ring, end-of-month projection bar, note that credits do not roll over); "Blue efficiency by model" bars (tokens per solved round, lower is better); recent calls list rotating; per-round table with stacked Red/Blue volume bars, cost and winner pill.
+Header with "Claude usage · plan API credits" and period segmented control (This round, This tournament, This month); four KPI cards (tokens consumed with live dot and count-up, credits used, tokens per won round, current rate with a moving sparkline); stacked token chart Red/Blue over the period with a left-to-right reveal; model donut (Opus, Sonnet, Haiku) with legend and roles, each model with its estimated cost at the right of its role line, split by side ("Red $0.05 · Blue $0.22") when both sides called it, and an "Estimate" badge by the title; budget card (monthly credit ring, end-of-month projection bar, note that credits do not roll over); "Blue efficiency by model" bars (tokens per solved round, lower is better); recent calls list rotating, each call with its tokens then its estimated cost, an "Estimate" badge by the title; per-round table with stacked Red/Blue volume bars, cost and winner pill.
 
 ## 7. Responsive behavior
 
@@ -167,6 +169,6 @@ Each screen reads the referee API listed in `ROADMAP.md` (M3-13 live stream, M3-
 | `red.attack` | Red card (masked until finished), answer sheet |
 | `agent.text` | Typed reasoning lines |
 | `tool.call`, `tool.result` | Blue's searches terminal, counters |
-| `llm.usage` | Token counters, usage card, usage page |
+| `llm.usage` | Token counters and cost of the agent cards, usage card, usage page |
 | `slo.sample` | Latency chart, traffic map, per-service p95 |
 | `score.updated` | Scores everywhere |

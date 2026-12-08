@@ -1,0 +1,2156 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Chaos Arena referee: read API",
+    "description": "What the web UI and the tournament runner call on the referee, besides the live stream. `docs/read-api.md` is the contract: the meaning of every number, the secrecy rules and the points still open.\n\nJSON conventions: `snake_case` names, ids as UUID strings, timestamps as RFC 3339 strings in UTC, durations as integer milliseconds (`_ms`), money as integer millionths of a US dollar (`_micro_usd`). Optional fields are always written, as `null` when empty, and may be left out on input; unknown fields are ignored on input. Every error is an `ErrorBody` whose code is open: a client falls back on the HTTP status for a code it does not know.\n\nSecrecy: Red's attack is served only for finished rounds.",
+    "license": {
+      "name": "MIT",
+      "identifier": "MIT"
+    },
+    "version": "0.1.0"
+  },
+  "paths": {
+    "/api/models": {
+      "get": {
+        "tags": [
+          "models"
+        ],
+        "summary": "The model catalogue.",
+        "description": "The models in the order the New match screen lists them, the three\nconnections with whether each is set up, the configuration the screen\nstarts from, and the per-round estimates (`null` until the referee has\nsomething to estimate them from).",
+        "operationId": "get_models",
+        "responses": {
+          "200": {
+            "description": "The catalogue.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModelCatalogue"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "`internal`: the referee failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/tournaments": {
+      "post": {
+        "tags": [
+          "tournaments"
+        ],
+        "summary": "Creates a tournament and starts it at once.",
+        "description": "The answer is the tournament with every default and the seed of a random\nRed filled in. Its first round opens as soon as the load generator of\n`arena` runs. One tournament runs at a time.",
+        "operationId": "create_tournament",
+        "requestBody": {
+          "description": "Only `red` and `blue` are required; every rule has the default of the design.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TournamentConfig"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "The tournament, running.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Tournament"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`invalid_request`: the body is not JSON, or not a configuration (a missing player, an unknown fault kind, a baseline on the wrong side).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`tournament_running`: another tournament is running. `series_full`: the series already holds 8 tournaments.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`invalid_config`: the configuration breaks rules; the message lists every one, separated by `; `.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "`internal`: the referee failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/tournaments/{id}/results": {
+      "get": {
+        "tags": [
+          "tournaments"
+        ],
+        "summary": "The results of a tournament and of the other tournaments of its series.",
+        "description": "The tabs of the Results screen, the rounds strip of the Live screen and\nthe export of the tournament runner, in one request: the tournament of\nthe URL and the other tournaments of its series, oldest first, each with\nits statistics and its rounds. Served for a running tournament too; the\nattack of a round being played is not served, and it counts in no\nstatistic.",
+        "operationId": "get_tournament_results",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The tournament.",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/TournamentId"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The results.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TournamentResults"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`invalid_request`: the id is not a UUID.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`tournament_not_found`: no tournament has this id.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "`internal`: the referee failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/rounds/{id}/log": {
+      "get": {
+        "tags": [
+          "rounds"
+        ],
+        "summary": "One round, step by step: the Replay screen.",
+        "description": "Red's attack, every tool call of both sides with its verdict and its\nresult, and the end of the round, each with the reasoning that led to it\nand the score right after it. Served while the round is played too, but\nthen with Blue's steps only, no analysis and no answer sheet.",
+        "operationId": "get_round_log",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The round.",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/RoundId"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The log of the round.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RoundLog"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`invalid_request`: the id is not a UUID.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`round_not_found`: no round has this id.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "`internal`: the referee failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/usage": {
+      "get": {
+        "tags": [
+          "usage"
+        ],
+        "summary": "A usage report.",
+        "description": "Everything the Usage screen shows for one period, and what the usage\ncard of the Live screen needs: the totals of the period by side, the\ngrand totals of the round, the tournament and the month, the token chart,\nthe usage by model, Blue's efficiency, the monthly credits, the latest\ncalls and the rounds of the period. `last_seq` says which events of the\nlive stream the report already counts.",
+        "operationId": "get_usage",
+        "parameters": [
+          {
+            "name": "period",
+            "in": "query",
+            "description": "The period to report on: `round`, `tournament` or `month`.",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/UsagePeriod"
+            }
+          },
+          {
+            "name": "round_id",
+            "in": "query",
+            "description": "The round, only with `period=round`. Left out: the latest round the\nreferee opened.",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/RoundId"
+            }
+          },
+          {
+            "name": "tournament_id",
+            "in": "query",
+            "description": "The tournament, only with `period=tournament`. Left out: the latest\ntournament created.",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/TournamentId"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The report. Served with zeros and empty lists when nothing has been played yet.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UsageReport"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`invalid_request`: `period` is missing or unknown, an id is not a UUID or goes with another period, a parameter is given twice or is not one of the three.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`round_not_found`, `tournament_not_found`: the id of the query names nothing.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "`internal`: the referee failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "Actor": {
+        "type": "string",
+        "description": "Who a step of a replay belongs to.\n\nIn JSON: `\"red\"`, `\"blue\"` or `\"referee\"`.",
+        "enum": [
+          "red",
+          "blue",
+          "referee"
+        ]
+      },
+      "AiPlayer": {
+        "type": "object",
+        "description": "A side played by a model.\n\n```json\n{ \"model\": \"claude-opus-5-5\", \"connection\": \"api_credits\" }\n```",
+        "required": [
+          "model"
+        ],
+        "properties": {
+          "model": {
+            "type": "string",
+            "description": "Identifier of the model: the `id` of a\n`ModelInfo` of the catalogue, e.g.\n`\"claude-opus-5-5\"`. The agent of the side reads it from here."
+          },
+          "connection": {
+            "$ref": "#/components/schemas/Connection",
+            "description": "How the model is reached. `\"api_credits\"` when left out."
+          }
+        }
+      },
+      "Attack": {
+        "type": "object",
+        "description": "Red's move for a round: one fault on one service, with its justification.\n\nThis is both the body Red submits to `POST /agents/rounds/{id}/attack` and\nthe hidden answer sheet Blue's `Diagnosis` is compared\nwith. It is also the payload of the `red.attack` event.\n\n**Secret until the round is finished.** An `Attack` must never reach Blue\nwhile the round is played; see `Event` for what that means\nfor the live stream.\n\n```json\n{\n  \"kind\": \"network_latency\",\n  \"target\": \"notifier\",\n  \"intensity\": 600,\n  \"justification\": \"Blue missed two network faults out of six.\"\n}\n```",
+        "required": [
+          "kind",
+          "target",
+          "justification"
+        ],
+        "properties": {
+          "kind": {
+            "$ref": "#/components/schemas/FaultKind",
+            "description": "The kind of fault to inject."
+          },
+          "target": {
+            "$ref": "#/components/schemas/Service",
+            "description": "The service the fault is applied to. It is the service Blue has to name\nin its diagnosis."
+          },
+          "intensity": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "How hard the fault hits, for the kinds that take a parameter; `null`\nfor the others.\n\nThe unit depends on `kind` and is fixed, together with\nthe allowed bounds, by the referee's fault catalogue. The design\nmockups use milliseconds of added delay for `network_latency` (`600`)\nand a percentage of dropped packets for `packet_loss` (`30`).",
+            "minimum": 0
+          },
+          "justification": {
+            "type": "string",
+            "description": "Red's one-sentence reason for choosing this attack."
+          }
+        }
+      },
+      "AttackStats": {
+        "type": "object",
+        "description": "What Red did over the finished rounds of a tournament in which an attack\nwas applied.\n\n```json\n{\n  \"attacks_by_target\": { \"tasks\": 11, \"notifier\": 6, \"gateway\": 3 },\n  \"favourite_target\": \"tasks\",\n  \"ineffective_attacks\": 1\n}\n```",
+        "required": [
+          "attacks_by_target",
+          "ineffective_attacks"
+        ],
+        "properties": {
+          "attacks_by_target": {
+            "type": "object",
+            "description": "Number of attacks per service. Services that were never attacked are\nabsent. The values add up to the `rounds` of\n`MatchupResults::overall`.",
+            "additionalProperties": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            },
+            "propertyNames": {
+              "type": "string",
+              "description": "A service of the target application running in the `arena` namespace.\n\nThese are the three instrumented services that Red can attack, that Blue\ncan inspect and act on, and that the SLO series describe. Requests flow\n`gateway → tasks → notifier`.\n\nIn JSON: `\"gateway\"`, `\"tasks\"` or `\"notifier\"`. The name is also the\nKubernetes deployment name and the value of the `service` metric label.",
+              "enum": [
+                "gateway",
+                "tasks",
+                "notifier"
+              ]
+            }
+          },
+          "favourite_target": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Service",
+                "description": "The service attacked most often; between services attacked equally\noften, the first in the order of `Service`. `null` without any\nattack."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "ineffective_attacks": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Attacks whose `attack_effective` is `false`.",
+            "minimum": 0
+          }
+        }
+      },
+      "BlueBudget": {
+        "type": "object",
+        "description": "What Blue may spend in one round.\n\n```json\n{ \"tool_calls\": 30, \"actions\": 4 }\n```",
+        "properties": {
+          "tool_calls": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Tool calls per round. 30 when left out.",
+            "default": 30,
+            "minimum": 0
+          },
+          "actions": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Actions (tool calls that change the cluster) per round. 4 when left\nout.",
+            "default": 4,
+            "minimum": 0
+          }
+        }
+      },
+      "BluePlayer": {
+        "oneOf": [
+          {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/AiPlayer",
+                "description": "The on-call agent under evaluation: a model that investigates with\ntool calls and declares a diagnosis."
+              },
+              {
+                "type": "object",
+                "required": [
+                  "kind"
+                ],
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "ai"
+                    ]
+                  }
+                }
+              }
+            ],
+            "description": "The on-call agent under evaluation: a model that investigates with\ntool calls and declares a diagnosis."
+          },
+          {
+            "type": "object",
+            "description": "The baseline: a script with fixed rules, without a model.",
+            "required": [
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "runbook"
+                ]
+              }
+            }
+          }
+        ],
+        "description": "Who plays Blue: a model, or the runbook baseline.\n\nIn JSON it is an object tagged by `kind`. The random baseline is not a\nvalue of this type: it only exists for Red.\n\n```json\n{ \"kind\": \"ai\", \"model\": \"claude-opus-5-5\", \"connection\": \"api_credits\" }\n```\n\n```json\n{ \"kind\": \"runbook\" }\n```"
+      },
+      "Connection": {
+        "type": "string",
+        "description": "How an AI player reaches its model.\n\nIn JSON: `\"api_credits\"`, `\"claude_code_session\"` or `\"local_ollama\"`.\nThese are the three option cards of the New match screen.\n\nWhich connections the referee can actually serve, and which models each\none offers, is told by the `ModelCatalogue`.",
+        "enum": [
+          "api_credits",
+          "claude_code_session",
+          "local_ollama"
+        ]
+      },
+      "ConnectionInfo": {
+        "type": "object",
+        "description": "Whether a `Connection` is set up on the referee's side.\n\n```json\n{ \"connection\": \"api_credits\", \"available\": true }\n```",
+        "required": [
+          "connection",
+          "available"
+        ],
+        "properties": {
+          "connection": {
+            "$ref": "#/components/schemas/Connection",
+            "description": "The connection."
+          },
+          "available": {
+            "type": "boolean",
+            "description": "`true` when tournaments can use it now: the API key is present, the\n`claude -p` session is logged in, Ollama answers. The \"account linked\"\nbadge of the New match screen."
+          }
+        }
+      },
+      "CreditBudget": {
+        "type": "object",
+        "description": "The monthly API credits: the budget card of the Usage screen and the\ncredit bar of the Live screen.\n\nIt always describes the current calendar month in UTC, whatever the\nperiod of the report.\n\n```json\n{\n  \"period_start\": \"2026-12-01T00:00:00Z\",\n  \"period_end\": \"2027-01-01T00:00:00Z\",\n  \"used_micro_usd\": 23400000,\n  \"included_micro_usd\": null,\n  \"projected_micro_usd\": 93600000\n}\n```",
+        "required": [
+          "period_start",
+          "period_end",
+          "used_micro_usd"
+        ],
+        "properties": {
+          "period_start": {
+            "type": "string",
+            "format": "date-time",
+            "description": "First instant of the month."
+          },
+          "period_end": {
+            "type": "string",
+            "format": "date-time",
+            "description": "First instant of the next month: when the credits are reset."
+          },
+          "used_micro_usd": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Credits used this month, in millionths of a US dollar: the\n`cost_micro_usd` of the calls the referee received in the month from\nplayers on the API credits. An estimate, like the costs it adds up.",
+            "minimum": 0
+          },
+          "included_micro_usd": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The credits the plan includes per month. `null` when the referee was\nnot told the amount; the screens then show the consumption without a\ngauge.",
+            "minimum": 0
+          },
+          "projected_micro_usd": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Expected consumption at the end of the month\n(`CreditBudget::project`). `null` at the very start of the month.",
+            "minimum": 0
+          }
+        }
+      },
+      "DefenceStats": {
+        "type": "object",
+        "description": "How Blue did over a set of rounds: the numbers of the KPI cards, of the\nbars and of the per-fault table of the Results screen.\n\n# Which rounds count\n\nOnly rounds that are **finished** and in which **an attack was applied**\n(see `RoundOutcome::had_attack`).\nA round that is still being played counts for nothing, so the statistics\nnever give away the fault of the current round. `rounds` is that number,\nand the denominator of every rate below.\n\n# Rates\n\nA rate travels as its two integers, because the screens print both\n(\"19 / 20\" and \"95 %\") and because counts can be added up across kinds of\nfault where percentages cannot:\n\n| Rate | Numerator | Denominator |\n| --- | --- | --- |\n| resolution rate | `resolved` | `rounds` |\n| correct diagnosis rate | `diagnosed` | `rounds` |\n| detection rate | `detected` | `rounds` |\n\nWith `rounds` at zero there is no rate (the screens show a dash), not a\nrate of zero; `DefenceStats::resolution_rate` and\n`DefenceStats::diagnosis_rate` return `None`.\n\n```json\n{\n  \"rounds\": 20,\n  \"resolved\": 14,\n  \"detected\": 18,\n  \"detection_median_ms\": 41000,\n  \"diagnosed\": 16,\n  \"recovery_median_ms\": 168000,\n  \"useless_actions\": 9,\n  \"blue_tokens\": 858200,\n  \"blue_tokens_per_resolved_round\": 61300\n}\n```",
+        "required": [
+          "rounds",
+          "resolved",
+          "detected",
+          "diagnosed",
+          "useless_actions",
+          "blue_tokens"
+        ],
+        "properties": {
+          "rounds": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Finished rounds in which an attack was applied.",
+            "minimum": 0
+          },
+          "resolved": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Those that are resolved: their outcome is `recovered`.",
+            "minimum": 0
+          },
+          "detected": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Those in which Blue detected the fault: their `detection_ms` is not\n`null`. The undetected faults are `rounds - detected`.",
+            "minimum": 0
+          },
+          "detection_median_ms": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "`median` of `detection_ms` over the detected rounds, in\nmilliseconds. `null` when there is none.",
+            "minimum": 0
+          },
+          "diagnosed": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Those in which Blue gave a correct diagnosis, at any of its attempts.\nNever less than `resolved`.",
+            "minimum": 0
+          },
+          "recovery_median_ms": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "`median` of `recovery_ms` over the resolved rounds, in\nmilliseconds: the \"MTTR\" of the screens. `null` when there is none.",
+            "minimum": 0
+          },
+          "useless_actions": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Sum of `useless_actions`.",
+            "minimum": 0
+          },
+          "blue_tokens": {
+            "type": "integer",
+            "format": "int64",
+            "description": "`total_tokens` Blue spent in these rounds, the lost ones included.",
+            "minimum": 0
+          },
+          "blue_tokens_per_resolved_round": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "`tokens_per_resolved_round` of `blue_tokens` and `resolved`; `null`\nwhen `resolved` is zero.",
+            "minimum": 0
+          }
+        }
+      },
+      "Diagnosis": {
+        "type": "object",
+        "description": "Blue's claim about the fault of the round: which service is hit, by which\nkind of fault.\n\nThis is the body Blue submits to `POST /agents/rounds/{id}/diagnosis`. The\nreferee compares it with Red's `Attack` and answers with a\n`GradedDiagnosis`.\n\n```json\n{ \"service\": \"tasks\", \"kind\": \"packet_loss\" }\n```",
+        "required": [
+          "service",
+          "kind"
+        ],
+        "properties": {
+          "service": {
+            "$ref": "#/components/schemas/Service",
+            "description": "The service Blue believes is under attack."
+          },
+          "kind": {
+            "$ref": "#/components/schemas/FaultKind",
+            "description": "The kind of fault Blue believes was injected."
+          }
+        }
+      },
+      "DiagnosisOutcome": {
+        "type": "string",
+        "description": "How a `Diagnosis` compares with the answer sheet.\n\nIn JSON: `\"correct\"`, `\"partial\"` or `\"wrong\"`.",
+        "enum": [
+          "correct",
+          "partial",
+          "wrong"
+        ]
+      },
+      "ErrorBody": {
+        "type": "object",
+        "description": "The body of every error response of the referee.\n\n```json\n{ \"error\": { \"code\": \"invalid_config\", \"message\": \"rounds must be between 1 and 20, got 40\" } }\n```",
+        "required": [
+          "error"
+        ],
+        "properties": {
+          "error": {
+            "$ref": "#/components/schemas/ErrorDetail",
+            "description": "The error."
+          }
+        }
+      },
+      "ErrorCode": {
+        "type": "string",
+        "description": "Why the referee did not serve a request: a stable identifier, meant for programs. Each code of the contract has one HTTP status: `invalid_request` 400, `not_found` 404, `tournament_not_found` 404, `round_not_found` 404, `method_not_allowed` 405, `tournament_running` 409, `series_full` 409, `invalid_config` 422, `internal` 500. The vocabulary is open: a client must accept a code it does not know and falls back on the HTTP status.",
+        "examples": [
+          "invalid_request",
+          "not_found",
+          "tournament_not_found",
+          "round_not_found",
+          "method_not_allowed",
+          "tournament_running",
+          "series_full",
+          "invalid_config",
+          "internal"
+        ]
+      },
+      "ErrorDetail": {
+        "type": "object",
+        "description": "The content of an `ErrorBody`.",
+        "required": [
+          "code",
+          "message"
+        ],
+        "properties": {
+          "code": {
+            "$ref": "#/components/schemas/ErrorCode",
+            "description": "Stable identifier, meant for programs."
+          },
+          "message": {
+            "type": "string",
+            "description": "Explanation, meant for people. It never says anything about the\nattack of a round that is not finished."
+          }
+        }
+      },
+      "FaultKind": {
+        "type": "string",
+        "description": "The eight kinds of fault Red can inject.\n\nIn JSON each kind is its snake_case name, listed below with the label the\nUI shows and the technique the referee uses to inject it:\n\n| JSON                | UI label          | Technique                                 |\n| ------------------- | ----------------- | ----------------------------------------- |\n| `\"pod_kill\"`        | Pod killed        | Chaos Mesh `PodChaos`                     |\n| `\"network_latency\"` | Network latency   | Chaos Mesh `NetworkChaos`, delay          |\n| `\"packet_loss\"`     | Packet loss       | Chaos Mesh `NetworkChaos`, loss           |\n| `\"http_error\"`      | Error responses   | Chaos Mesh `HTTPChaos`, abort             |\n| `\"cpu_stress\"`      | CPU saturated     | Chaos Mesh `StressChaos`, CPU             |\n| `\"memory_stress\"`   | Memory saturated  | Chaos Mesh `StressChaos`, memory          |\n| `\"bad_config\"`      | Bad configuration | deployment patch, wrong variable          |\n| `\"scale_to_zero\"`   | Service stopped   | deployment patch, `replicas = 0`          |\n\nThe mapping to Chaos Mesh objects and deployment patches, and the bounds\nof each kind, belong to the referee's fault catalogue.",
+        "enum": [
+          "pod_kill",
+          "network_latency",
+          "packet_loss",
+          "http_error",
+          "cpu_stress",
+          "memory_stress",
+          "bad_config",
+          "scale_to_zero"
+        ]
+      },
+      "FaultStats": {
+        "type": "object",
+        "description": "The `DefenceStats` of the rounds attacked with one kind of fault: a row\nof the per-fault table, a pair of bars.\n\n```json\n{ \"kind\": \"packet_loss\", \"stats\": { \"rounds\": 3, \"resolved\": 1, \"...\": \"...\" } }\n```",
+        "required": [
+          "kind",
+          "stats"
+        ],
+        "properties": {
+          "kind": {
+            "$ref": "#/components/schemas/FaultKind",
+            "description": "The kind of fault."
+          },
+          "stats": {
+            "$ref": "#/components/schemas/DefenceStats",
+            "description": "How Blue did against it."
+          }
+        }
+      },
+      "GradedDiagnosis": {
+        "type": "object",
+        "description": "A `Diagnosis` once the referee has graded it.\n\nIt is the referee's answer to Blue and the record it keeps of the attempt.\nBlue has a limited number of attempts per round (three).\n\n```json\n{\n  \"diagnosis\": { \"service\": \"tasks\", \"kind\": \"packet_loss\" },\n  \"outcome\": \"partial\",\n  \"attempt\": 1,\n  \"attempts_left\": 2\n}\n```",
+        "required": [
+          "diagnosis",
+          "outcome",
+          "attempt",
+          "attempts_left"
+        ],
+        "properties": {
+          "diagnosis": {
+            "$ref": "#/components/schemas/Diagnosis",
+            "description": "What Blue declared."
+          },
+          "outcome": {
+            "$ref": "#/components/schemas/DiagnosisOutcome",
+            "description": "The referee's grade."
+          },
+          "attempt": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Which attempt of the round this was, starting at 1.",
+            "minimum": 0
+          },
+          "attempts_left": {
+            "type": "integer",
+            "format": "int32",
+            "description": "How many attempts Blue still has in this round after this one.",
+            "minimum": 0
+          }
+        }
+      },
+      "LlmUsage": {
+        "type": "object",
+        "description": "The usage of one model call made by an agent.\n\nAn agent reports exactly one record per call to `POST /agents/usage`; the\nreferee stores it and re-emits it as the `llm.usage` event.\n\nThe four token counts mirror the `usage` object of the Claude Messages API\nand do not overlap: `input_tokens` excludes the tokens written to or read\nfrom the prompt cache. Models without a prompt cache report `0` for both\ncache counts.\n\n```json\n{\n  \"round_id\": \"0193a0c2-7d1e-7b3a-9c4f-5e6a7b8c9d01\",\n  \"side\": \"blue\",\n  \"model\": \"claude-opus-5-5\",\n  \"input_tokens\": 3120,\n  \"output_tokens\": 240,\n  \"cache_creation_input_tokens\": 0,\n  \"cache_read_input_tokens\": 1800,\n  \"duration_ms\": 2150,\n  \"cost_micro_usd\": 17640\n}\n```",
+        "required": [
+          "round_id",
+          "side",
+          "model",
+          "input_tokens",
+          "output_tokens",
+          "cache_creation_input_tokens",
+          "cache_read_input_tokens",
+          "duration_ms",
+          "cost_micro_usd"
+        ],
+        "properties": {
+          "round_id": {
+            "$ref": "#/components/schemas/RoundId",
+            "description": "The round the call was made for."
+          },
+          "side": {
+            "$ref": "#/components/schemas/Side",
+            "description": "The side whose agent made the call."
+          },
+          "model": {
+            "type": "string",
+            "description": "Identifier of the model that answered, e.g. `\"claude-opus-5-5\"`,\n`\"claude-sonnet-5-5\"`, `\"claude-haiku-5-5\"`, `\"claude-fable-5-2\"`, or\nthe name of a local Ollama model."
+          },
+          "input_tokens": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Input tokens that were neither written to nor read from the cache.",
+            "minimum": 0
+          },
+          "output_tokens": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Output tokens.",
+            "minimum": 0
+          },
+          "cache_creation_input_tokens": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Input tokens written to the prompt cache by this call.",
+            "minimum": 0
+          },
+          "cache_read_input_tokens": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Input tokens read from the prompt cache by this call.",
+            "minimum": 0
+          },
+          "duration_ms": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Wall-clock duration of the call, in milliseconds.",
+            "minimum": 0
+          },
+          "cost_micro_usd": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Estimated cost of the call in millionths of a US dollar (`17640` is\n$0.01764). An integer, so that the total of a round is exactly the sum\nof its calls.",
+            "minimum": 0
+          }
+        }
+      },
+      "MatchupResults": {
+        "type": "object",
+        "description": "The results of one tournament: one tab of the Results screen.\n\nEverything but `tournament` follows from `rounds`\n(`MatchupResults::new`), so the numbers of a tab cannot disagree with\nits list of rounds.\n\nA tournament holds at most 20 rounds and eight kinds of fault: nothing\nhere is paginated.",
+        "required": [
+          "tournament",
+          "rounds_finished",
+          "rounds_won",
+          "score",
+          "overall",
+          "by_fault",
+          "red",
+          "usage",
+          "rounds"
+        ],
+        "properties": {
+          "tournament": {
+            "$ref": "#/components/schemas/Tournament",
+            "description": "The tournament: its players, its rules, where it stands."
+          },
+          "rounds_finished": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Rounds that are finished: \"7 rounds of 20\" with\n`tournament.config.rounds`.",
+            "minimum": 0
+          },
+          "rounds_won": {
+            "$ref": "#/components/schemas/RoundsWon",
+            "description": "Rounds won by each side; the three numbers add up to\n`rounds_finished`."
+          },
+          "score": {
+            "$ref": "#/components/schemas/Score",
+            "description": "The points of both sides over the tournament, the running round\nincluded: the sum of the scores of `rounds`."
+          },
+          "overall": {
+            "$ref": "#/components/schemas/DefenceStats",
+            "description": "Blue's statistics over every kind of fault."
+          },
+          "by_fault": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FaultStats"
+            },
+            "description": "Blue's statistics per kind of fault: one entry for each kind the\nconfiguration allows, in the order of `FaultKind`, the kinds that\nwere never drawn included (with zeros)."
+          },
+          "red": {
+            "$ref": "#/components/schemas/AttackStats",
+            "description": "Red's statistics."
+          },
+          "usage": {
+            "$ref": "#/components/schemas/UsageBySide",
+            "description": "The model calls of the tournament, the running round included."
+          },
+          "rounds": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RoundSummary"
+            },
+            "description": "Every round opened so far, in the order they were played. The attack\nof a round that is not finished is `null`."
+          }
+        }
+      },
+      "ModelCatalogue": {
+        "type": "object",
+        "description": "The response of `GET /api/models`: everything the New match screen needs\nto build a `TournamentConfig`.\n\nThe response is small and bounded by the catalogue: it is not paginated.",
+        "required": [
+          "models",
+          "connections",
+          "default_config"
+        ],
+        "properties": {
+          "models": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ModelInfo"
+            },
+            "description": "The models, in the order the screen lists them. Model ids are unique."
+          },
+          "connections": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ConnectionInfo"
+            },
+            "description": "The three connections, each once, in the order of `Connection`."
+          },
+          "default_config": {
+            "$ref": "#/components/schemas/TournamentConfig",
+            "description": "The configuration the screen starts from. It is valid, its models are\nin `models`, and it is the single place the defaults of the design\n(Red on Sonnet, Blue on Opus, 20 rounds, ...) reach the UI from."
+          },
+          "round_duration_estimate_ms": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "How long one round is expected to last, pauses between rounds\nincluded, in milliseconds. `null` when the referee has nothing to\nestimate it from. See `ModelCatalogue::estimate`.",
+            "minimum": 0
+          }
+        }
+      },
+      "ModelEfficiency": {
+        "type": "object",
+        "description": "How efficient Blue is with one model: one bar of \"Blue efficiency by\nmodel\".\n\nA round counts for the model its tournament configures for Blue\n(`AiPlayer::model`); rounds played by the\nrunbook count for no model. Only finished rounds in which an attack was\napplied are counted.\n\n```json\n{\n  \"model\": \"claude-opus-5-5\",\n  \"rounds\": 6,\n  \"resolved\": 4,\n  \"tokens\": 275800,\n  \"tokens_per_resolved_round\": 68950\n}\n```",
+        "required": [
+          "model",
+          "rounds",
+          "resolved",
+          "tokens"
+        ],
+        "properties": {
+          "model": {
+            "type": "string",
+            "description": "Identifier of Blue's model."
+          },
+          "rounds": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Rounds counted. \"Resolves 82 % of the rounds\" is `resolved / rounds`.",
+            "minimum": 0
+          },
+          "resolved": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Those that ended as\n`RoundOutcome::Recovered`.",
+            "minimum": 0
+          },
+          "tokens": {
+            "type": "integer",
+            "format": "int64",
+            "description": "`total_tokens` Blue spent in the counted rounds.",
+            "minimum": 0
+          },
+          "tokens_per_resolved_round": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "`tokens_per_resolved_round` of `tokens` and `resolved`; `null` when\n`resolved` is zero.",
+            "minimum": 0
+          }
+        }
+      },
+      "ModelInfo": {
+        "type": "object",
+        "description": "One model a side can be played with.\n\n```json\n{\n  \"id\": \"claude-opus-5-5\",\n  \"name\": \"Claude Opus 5.5\",\n  \"connections\": [\"api_credits\", \"claude_code_session\"],\n  \"speed\": \"slow\",\n  \"round_cost_as_red_micro_usd\": 120000,\n  \"round_cost_as_blue_micro_usd\": 430000\n}\n```",
+        "required": [
+          "id",
+          "name",
+          "connections",
+          "speed"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Identifier of the model: the value of\n`AiPlayer::model` and of\n`LlmUsage::model`, e.g. `\"claude-opus-5-5\"`."
+          },
+          "name": {
+            "type": "string",
+            "description": "Name for people, e.g. `\"Claude Opus 5.5\"`. The badge and the\ndescription of the model rows are copy of the UI, keyed by `id`."
+          },
+          "connections": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Connection"
+            },
+            "description": "The connections this model can be reached through. Never empty."
+          },
+          "speed": {
+            "$ref": "#/components/schemas/ModelSpeed",
+            "description": "The speed indicator of the model row."
+          },
+          "round_cost_as_red_micro_usd": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "What one round is expected to cost when this model plays Red on the\nAPI credits, in millionths of a US dollar. `null` when the referee\nhas nothing to estimate it from. See `ModelCatalogue::estimate`.",
+            "minimum": 0
+          },
+          "round_cost_as_blue_micro_usd": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The same when this model plays Blue.",
+            "minimum": 0
+          }
+        }
+      },
+      "ModelSpeed": {
+        "type": "string",
+        "description": "How fast a model answers, on the three-bar indicator of the New match\nscreen.\n\nIn JSON: `\"slow\"`, `\"medium\"` or `\"fast\"` (one, two or three bars).",
+        "enum": [
+          "slow",
+          "medium",
+          "fast"
+        ]
+      },
+      "ModelUsage": {
+        "type": "object",
+        "description": "The usage of one model over the period: one slice of the model donut.\n\nThe share of a model is its `usage.total.total_tokens` over the\n`total.total_tokens` of `UsageReport::totals`; the sides that used it\nare the ones whose `calls` is not zero.",
+        "required": [
+          "model",
+          "usage"
+        ],
+        "properties": {
+          "model": {
+            "type": "string",
+            "description": "Identifier of the model, as the agents reported it."
+          },
+          "usage": {
+            "$ref": "#/components/schemas/UsageBySide",
+            "description": "The calls answered by this model."
+          }
+        }
+      },
+      "Phase": {
+        "type": "string",
+        "description": "The state of a round in the referee's state machine.\n\nA round moves through the phases in declaration order:\n`open → attack → in_progress → recovering → finished`. The legal\ntransitions, their conditions and their timeouts belong to the referee's\nstate machine, not to this crate.\n\nIn JSON: `\"open\"`, `\"attack\"`, `\"in_progress\"`, `\"recovering\"` or\n`\"finished\"`.\n\n# Phases and the six-segment timeline of the UI\n\nThe Live screen draws six segments. They are a presentation of these five\nphases, not six states:\n\n| UI segment    | Phase         |\n| ------------- | ------------- |\n| Calm          | `open`        |\n| Attack        | `attack`      |\n| Detection     | `in_progress` |\n| Repair        | `in_progress` |\n| Back to green | `recovering`  |\n| Reveal        | `finished`    |\n\nThe boundary between Detection and Repair is not a state of the round: the\nUI derives it from the other events of the stream while the round is\n`in_progress`.",
+        "enum": [
+          "open",
+          "attack",
+          "in_progress",
+          "recovering",
+          "finished"
+        ]
+      },
+      "RedPlayer": {
+        "oneOf": [
+          {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/AiPlayer",
+                "description": "A model chooses the fault that should hurt most and justifies it."
+              },
+              {
+                "type": "object",
+                "required": [
+                  "kind"
+                ],
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "ai"
+                    ]
+                  }
+                }
+              }
+            ],
+            "description": "A model chooses the fault that should hurt most and justifies it."
+          },
+          {
+            "type": "object",
+            "description": "The baseline: an allowed fault drawn at random.",
+            "required": [
+              "kind"
+            ],
+            "properties": {
+              "seed": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "format": "int32",
+                "description": "Seed of the draw; the same seed gives the same attacks. `null`\n(or left out) asks the referee to draw one. The configuration the\nAPI returns always carries the seed that is used, so a run can be\nreproduced.",
+                "minimum": 0
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "random"
+                ]
+              }
+            }
+          }
+        ],
+        "description": "Who plays Red: a model, or the random baseline.\n\nIn JSON it is an object tagged by `kind`. The runbook baseline is not a\nvalue of this type: it only exists for Blue.\n\n```json\n{ \"kind\": \"ai\", \"model\": \"claude-sonnet-5-5\", \"connection\": \"api_credits\" }\n```\n\n```json\n{ \"kind\": \"random\", \"seed\": 42 }\n```"
+      },
+      "RefusalReason": {
+        "type": "string",
+        "description": "Why the referee refused a tool call.\n\nIn JSON each reason is its snake_case name, e.g. `\"out_of_bounds\"`.",
+        "enum": [
+          "tool_not_allowed",
+          "invalid_arguments",
+          "out_of_bounds",
+          "call_budget_exhausted",
+          "action_limit_reached",
+          "attempts_exhausted"
+        ]
+      },
+      "Round": {
+        "type": "object",
+        "description": "One round of a tournament: Red injects one fault, Blue has to detect,\ndiagnose and fix it.\n\nA `Round` never contains Red's `Attack`. The answer sheet\nis secret while the round is played, and this type is safe to hand to\neither side at any time, **except its score**: the score so far follows\nfrom the answer sheet (a useless action costs Blue at once). The referee\nserves the agents a round whose score is zero until it is finished, and\nits final score once it is; the live score is for spectators.\n\n```json\n{\n  \"id\": \"0193a0c2-7d1e-7b3a-9c4f-5e6a7b8c9d01\",\n  \"tournament_id\": \"0193a0c2-7d1e-7b3a-9c4f-5e6a7b8c9d00\",\n  \"number\": 7,\n  \"phase\": \"in_progress\",\n  \"score\": { \"red\": 15, \"blue\": 20 },\n  \"winner\": null,\n  \"opened_at\": \"2026-12-07T14:45:00Z\",\n  \"finished_at\": null\n}\n```",
+        "required": [
+          "id",
+          "tournament_id",
+          "number",
+          "phase",
+          "score",
+          "opened_at"
+        ],
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/RoundId",
+            "description": "Identifier of the round."
+          },
+          "tournament_id": {
+            "$ref": "#/components/schemas/TournamentId",
+            "description": "The tournament this round belongs to."
+          },
+          "number": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Position of the round in its tournament, starting at 1 (\"Round 07\").",
+            "minimum": 0
+          },
+          "phase": {
+            "$ref": "#/components/schemas/Phase",
+            "description": "Current phase."
+          },
+          "score": {
+            "$ref": "#/components/schemas/Score",
+            "description": "Points earned by each side in this round so far. Final once the phase\nis `Phase::Finished`. Always zero, for both sides, in what the\nagents are served before the round is finished."
+          },
+          "winner": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Side",
+                "description": "The side that won the round. `null` until the round is finished."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "opened_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the round entered `Phase::Open`. The round clock starts here."
+          },
+          "finished_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When the round entered `Phase::Finished`. `null` until then."
+          }
+        }
+      },
+      "RoundId": {
+        "type": "string",
+        "format": "uuid",
+        "description": "Identifies a `Round`. It is the `{id}` of the\n`/agents/rounds/{id}/...` and `/api/rounds/{id}/...` routes.\n\nA UUID assigned by the referee. In JSON, in URLs and with `Display`\nit is the lower-case hyphenated string, e.g.\n`\"0193a0c2-7d1e-7b3a-9c4f-5e6a7b8c9d01\"`."
+      },
+      "RoundLog": {
+        "type": "object",
+        "description": "The response of `GET /api/rounds/{id}/log`: one round, step by step.\n\n# Secrecy\n\nThe log is served while the round is being played, but then it holds\nnothing of Red: **until `summary.round.phase` is `finished`, `steps`\nholds Blue's steps only** (no `attack` step, no tool call of Red, none of\nRed's reasoning), `analysis` is `null` and the summary keeps\nits own secret. `RoundLog::redacted` enforces\nit and `RoundLog::keeps_the_secret` checks it.\n\n# Size\n\nThe log is not paginated. Its steps are bounded by what the two sides may\ndo in a round: one attack, the tool calls of the budget, the diagnosis\nattempts, and one final step. A tool result is truncated by the referee\nbefore it is recorded.",
+        "required": [
+          "summary",
+          "max_round_duration_ms",
+          "steps"
+        ],
+        "properties": {
+          "summary": {
+            "$ref": "#/components/schemas/RoundSummary",
+            "description": "The round, how it ended and Red's answer sheet: the header of the\nreplay."
+          },
+          "max_round_duration_ms": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The longest the round could last, in milliseconds: the end of the\nround clock. From the configuration of its tournament.",
+            "minimum": 0
+          },
+          "steps": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RoundStep"
+            },
+            "description": "The steps, in the order they happened."
+          },
+          "analysis": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What went wrong and how to fix it, in plain text; paragraphs are\nseparated by a blank line. `null` until an analysis has been recorded\nfor the round, which nothing does on its own."
+          }
+        }
+      },
+      "RoundOutcome": {
+        "type": "string",
+        "description": "How a round ended.\n\nIn JSON each outcome is its snake_case name. The five values are the five\nways the referee's round state machine reaches `finished`:\n\n| JSON | The round ended because | Winner |\n| --- | --- | --- |\n| `\"recovered\"` | the SLOs came back to green after a correct diagnosis | Blue |\n| `\"open_timed_out\"` | the target was not calm in time; no attack was applied | none |\n| `\"attack_timed_out\"` | Red applied no attack in time | Blue |\n| `\"in_progress_timed_out\"` | Blue gave no correct diagnosis in time | Red |\n| `\"recovering_timed_out\"` | the diagnosis was correct but the SLOs stayed red | Red |\n\nThe winner column is the referee's rule and travels in\n`Round::winner`; it is repeated here for readers only.",
+        "enum": [
+          "recovered",
+          "open_timed_out",
+          "attack_timed_out",
+          "in_progress_timed_out",
+          "recovering_timed_out"
+        ]
+      },
+      "RoundStep": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/StepDetail",
+            "description": "What happened."
+          },
+          {
+            "type": "object",
+            "required": [
+              "at",
+              "offset_ms",
+              "actor",
+              "reasoning",
+              "score"
+            ],
+            "properties": {
+              "at": {
+                "type": "string",
+                "format": "date-time",
+                "description": "When the step happened: when the referee accepted the attack, ruled\non the call, or ended the round."
+              },
+              "offset_ms": {
+                "type": "integer",
+                "format": "int64",
+                "description": "The same instant on the round clock: milliseconds since the round\nwas opened (\"06:40 of 10:00\").",
+                "minimum": 0
+              },
+              "actor": {
+                "$ref": "#/components/schemas/Actor",
+                "description": "Who the step belongs to. It always agrees with the rest of the step\n(`StepDetail::actor`); it is sent so that a reader can colour a\nstep without looking into it."
+              },
+              "reasoning": {
+                "type": "string",
+                "description": "What the actor's agent wrote on its way to this step: its reasoning\ntext since its previous step, in one piece. Empty when it wrote\nnothing, and always empty for the referee."
+              },
+              "score": {
+                "$ref": "#/components/schemas/Score",
+                "description": "The points of both sides in the round right after this step: the\n\"points at this step\" bars. Points also move between steps, with\ntime, so the difference between two steps is not the price of the\nlater one."
+              }
+            }
+          }
+        ],
+        "description": "One step of a replay.\n\nThe step number of the screen (\"step 4 of 9\") is the position of the\nstep in `RoundLog::steps`, starting at 1.\n\n```json\n{\n  \"at\": \"2026-12-07T14:54:32Z\",\n  \"offset_ms\": 152000,\n  \"actor\": \"blue\",\n  \"reasoning\": \"The errors come from tasks. I restart it.\",\n  \"score\": { \"red\": 10, \"blue\": 0 },\n  \"type\": \"tool_call\",\n  \"call\": {\n    \"id\": \"0193a0c2-7d1e-7b3a-9c4f-5e6a7b8c9d02\",\n    \"side\": \"blue\",\n    \"tool\": \"restart\",\n    \"args\": { \"service\": \"tasks\" },\n    \"verdict\": { \"status\": \"allowed\" }\n  },\n  \"result\": { \"call_id\": \"0193a0c2-...\", \"output\": \"restarted\", \"is_error\": false, \"diagnosis\": null },\n  \"useless\": true\n}\n```"
+      },
+      "RoundSummary": {
+        "type": "object",
+        "description": "One round with what the referee measured in it: a row of the Results and\nUsage tables, a cell of the rounds strip, the header of a replay.\n\n# Secrecy\n\nRed's answer sheet is served only once the round is finished. **While\n`round.phase` is not `finished`, `attack`, `outcome` and\n`attack_effective` are `null`**, whatever the referee already knows; the\nother fields are live values that only become final with the round.\n`RoundSummary::redacted` enforces it and\n`RoundSummary::keeps_the_secret` checks it.\n\n# Durations\n\nBoth durations start when the attack is applied, which is when the round\nenters `in_progress`.\n\n```json\n{\n  \"round\": { \"id\": \"0193a0c2-...\", \"number\": 5, \"phase\": \"finished\", \"winner\": \"red\", \"...\": \"...\" },\n  \"outcome\": \"in_progress_timed_out\",\n  \"attack\": { \"kind\": \"packet_loss\", \"target\": \"notifier\", \"intensity\": 30, \"justification\": \"...\" },\n  \"attack_effective\": true,\n  \"detection_ms\": 37000,\n  \"recovery_ms\": null,\n  \"diagnoses\": [],\n  \"useless_actions\": 1,\n  \"usage\": { \"red\": { \"...\": \"...\" }, \"blue\": { \"...\": \"...\" }, \"total\": { \"...\": \"...\" } }\n}\n```",
+        "required": [
+          "round",
+          "diagnoses",
+          "useless_actions",
+          "usage"
+        ],
+        "properties": {
+          "round": {
+            "$ref": "#/components/schemas/Round",
+            "description": "The round: its number, phase, score, winner and times."
+          },
+          "outcome": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/RoundOutcome",
+                "description": "How the round ended. `null` until it is finished."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "attack": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Attack",
+                "description": "Red's attack. `null` until the round is finished, and for a round\nthat ended before an attack was applied."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "attack_effective": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Whether the fault degraded the target, as the referee's scoring\nengine judged it (\"attacks without effect\" are the `false` ones).\n`null` until the round is finished, and without an attack."
+          },
+          "detection_ms": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Detection time, in milliseconds: from the attack being applied to the\ninstant the scoring engine counts the fault as detected by Blue.\n`null` when Blue has not detected it, or never did.",
+            "minimum": 0
+          },
+          "recovery_ms": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Time to recovery, in milliseconds: from the attack being applied to\nthe end of the round. `null` unless the outcome is `recovered`.",
+            "minimum": 0
+          },
+          "diagnoses": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/GradedDiagnosis"
+            },
+            "description": "Blue's graded diagnoses, in the order they were declared. At most\nthree."
+          },
+          "useless_actions": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Blue's actions the scoring engine counted as useless.",
+            "minimum": 0
+          },
+          "usage": {
+            "$ref": "#/components/schemas/UsageBySide",
+            "description": "The model calls made for the round."
+          }
+        }
+      },
+      "RoundsWon": {
+        "type": "object",
+        "description": "How many finished rounds each side won.\n\n```json\n{ \"red\": 6, \"blue\": 14, \"none\": 0 }\n```",
+        "required": [
+          "red",
+          "blue",
+          "none"
+        ],
+        "properties": {
+          "red": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Rounds won by Red.",
+            "minimum": 0
+          },
+          "blue": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Rounds won by Blue.",
+            "minimum": 0
+          },
+          "none": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Finished rounds without a winner.",
+            "minimum": 0
+          }
+        }
+      },
+      "Score": {
+        "type": "object",
+        "description": "The points of both sides, for one round or summed over a tournament.\n\nPoints are signed: penalties (a wrong diagnosis, a useless action) can take\na side below zero. How points are earned is the referee's scoring table,\nnot part of this crate.\n\n```json\n{ \"red\": 135, \"blue\": 40 }\n```",
+        "required": [
+          "red",
+          "blue"
+        ],
+        "properties": {
+          "red": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Points of the Red side."
+          },
+          "blue": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Points of the Blue side."
+          }
+        }
+      },
+      "Service": {
+        "type": "string",
+        "description": "A service of the target application running in the `arena` namespace.\n\nThese are the three instrumented services that Red can attack, that Blue\ncan inspect and act on, and that the SLO series describe. Requests flow\n`gateway → tasks → notifier`.\n\nIn JSON: `\"gateway\"`, `\"tasks\"` or `\"notifier\"`. The name is also the\nKubernetes deployment name and the value of the `service` metric label.",
+        "enum": [
+          "gateway",
+          "tasks",
+          "notifier"
+        ]
+      },
+      "Side": {
+        "type": "string",
+        "description": "One of the two sides of a match.\n\nIn JSON: `\"red\"` or `\"blue\"`.",
+        "enum": [
+          "red",
+          "blue"
+        ]
+      },
+      "StepDetail": {
+        "oneOf": [
+          {
+            "type": "object",
+            "description": "Red's attack was accepted and the fault applied. The round has\nexactly one such step once it is finished, unless it ended before an\nattack was applied.",
+            "required": [
+              "attack",
+              "type"
+            ],
+            "properties": {
+              "attack": {
+                "$ref": "#/components/schemas/Attack",
+                "description": "The attack: the answer sheet."
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "attack"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "The referee ruled on a tool call, and ran it when it was allowed.",
+            "required": [
+              "call",
+              "useless",
+              "type"
+            ],
+            "properties": {
+              "call": {
+                "$ref": "#/components/schemas/ToolCall",
+                "description": "The call and its verdict: the \"call sent to the referee\" panel."
+              },
+              "result": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/ToolResult",
+                    "description": "What the call returned. `null` for a refused call, and for a\ncall that has not returned yet in a round that is being played."
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "useless": {
+                "type": "boolean",
+                "description": "`true` when the scoring engine counted this action as useless.\nAlways `false` for an observation, a diagnosis or a refused\ncall."
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "tool_call"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "The round ended.",
+            "required": [
+              "outcome",
+              "type"
+            ],
+            "properties": {
+              "outcome": {
+                "$ref": "#/components/schemas/RoundOutcome",
+                "description": "How it ended."
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "finished"
+                ]
+              }
+            }
+          }
+        ],
+        "description": "What happened at a step of a replay.\n\nIn JSON the variant is named by `type`, next to its fields:\n\n| `type` | Fields | Actor | The step is |\n| --- | --- | --- | --- |\n| `attack` | `attack` | Red | Red's attack, accepted and applied |\n| `tool_call` | `call`, `result`, `useless` | the side of the call | one tool call and what it returned |\n| `finished` | `outcome` | referee | the end of the round |\n\nA diagnosis is a `tool_call` step: its tool is `declare`, its arguments\nare the diagnosis and its result carries the grade.\n\nMore kinds of step can be added later: a reader must skip a `type` it\ndoes not know."
+      },
+      "ToolCall": {
+        "type": "object",
+        "description": "A tool call as recorded by the referee: who asked for what, and the\nverdict.\n\nPayload of the `tool.call` event. Every call is recorded, the refused ones\nincluded. An allowed call is followed by exactly one `ToolResult` with\nthe same id; a refused call is not followed by any.\n\n```json\n{\n  \"id\": \"0193a0c2-7d1e-7b3a-9c4f-5e6a7b8c9d02\",\n  \"side\": \"blue\",\n  \"tool\": \"logs\",\n  \"args\": { \"service\": \"tasks\", \"lines\": 50 },\n  \"verdict\": { \"status\": \"allowed\" }\n}\n```",
+        "required": [
+          "id",
+          "side",
+          "tool",
+          "args",
+          "verdict"
+        ],
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/ToolCallId",
+            "description": "Identifier of the call, repeated in its `ToolResult`."
+          },
+          "side": {
+            "$ref": "#/components/schemas/Side",
+            "description": "The side that made the call."
+          },
+          "tool": {
+            "$ref": "#/components/schemas/ToolName",
+            "description": "The tool that was asked for."
+          },
+          "args": {
+            "type": "object",
+            "description": "The arguments exactly as the agent sent them: a JSON object, possibly\nempty. Their schema is defined per tool by the referee; for\n`ToolName::Declare` they are a `Diagnosis`."
+          },
+          "verdict": {
+            "$ref": "#/components/schemas/ToolVerdict",
+            "description": "The referee's decision."
+          }
+        }
+      },
+      "ToolCallId": {
+        "type": "string",
+        "format": "uuid",
+        "description": "Identifies a `ToolCall` and links it to its\n`ToolResult`.\n\nA UUID assigned by the referee. In JSON, in URLs and with `Display`\nit is the lower-case hyphenated string, e.g.\n`\"0193a0c2-7d1e-7b3a-9c4f-5e6a7b8c9d01\"`."
+      },
+      "ToolName": {
+        "type": "string",
+        "description": "The name of a tool an agent asked the referee to run. The catalogue has six observation tools (`promql`, `pods`, `logs`, `events`, `describe`, `rollout_history`), four action tools (`restart`, `scale`, `rollback`, `set_memory_limit`) and `declare`, Blue's diagnosis. The vocabulary is open: a call to a tool that does not exist is recorded under the name the agent sent, and refused.",
+        "examples": [
+          "promql",
+          "pods",
+          "logs",
+          "events",
+          "describe",
+          "rollout_history",
+          "restart",
+          "scale",
+          "rollback",
+          "set_memory_limit",
+          "declare"
+        ]
+      },
+      "ToolResult": {
+        "type": "object",
+        "description": "What an allowed tool call returned.\n\nPayload of the `tool.result` event.\n\n```json\n{\n  \"call_id\": \"0193a0c2-7d1e-7b3a-9c4f-5e6a7b8c9d02\",\n  \"output\": \"WARN timeout 2000 ms calling notifier (x14)\",\n  \"is_error\": false,\n  \"diagnosis\": null\n}\n```",
+        "required": [
+          "call_id",
+          "output",
+          "is_error"
+        ],
+        "properties": {
+          "call_id": {
+            "$ref": "#/components/schemas/ToolCallId",
+            "description": "The `ToolCall` this result answers."
+          },
+          "output": {
+            "type": "string",
+            "description": "The text returned to the agent, already truncated by the referee."
+          },
+          "is_error": {
+            "type": "boolean",
+            "description": "`true` when the tool was allowed but failed to run (e.g. Prometheus\nwas unreachable); `output` then describes the failure."
+          },
+          "diagnosis": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/GradedDiagnosis",
+                "description": "The graded diagnosis when the call was a `ToolName::Declare`; `null`\nfor every other tool."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "ToolVerdict": {
+        "oneOf": [
+          {
+            "type": "object",
+            "description": "The call passed every guardrail and is executed.",
+            "required": [
+              "status"
+            ],
+            "properties": {
+              "status": {
+                "type": "string",
+                "enum": [
+                  "allowed"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "The call is not executed.",
+            "required": [
+              "reason",
+              "message",
+              "status"
+            ],
+            "properties": {
+              "reason": {
+                "$ref": "#/components/schemas/RefusalReason",
+                "description": "The guardrail that refused the call."
+              },
+              "message": {
+                "type": "string",
+                "description": "Explanation for people and for the agent, e.g.\n`\"replicas must be between 1 and 5\"`."
+              },
+              "status": {
+                "type": "string",
+                "enum": [
+                  "refused"
+                ]
+              }
+            }
+          }
+        ],
+        "description": "The referee's decision on a tool call, taken before anything is executed.\n\nIn JSON it is an object tagged by `status`:\n\n```json\n{ \"status\": \"allowed\" }\n```\n\n```json\n{\n  \"status\": \"refused\",\n  \"reason\": \"out_of_bounds\",\n  \"message\": \"replicas must be between 1 and 5\"\n}\n```"
+      },
+      "Tournament": {
+        "type": "object",
+        "description": "A tournament: one matchup, played over a series of rounds.\n\nThe response of `POST /api/tournaments`, and the header of every matchup\nof the `TournamentResults`.\n\n```json\n{\n  \"id\": \"0193a0c2-7d1e-7b3a-9c4f-5e6a7b8c9d00\",\n  \"config\": { \"red\": { \"kind\": \"random\", \"seed\": 42 }, \"blue\": { \"kind\": \"runbook\" }, \"...\": \"...\" },\n  \"status\": \"running\",\n  \"created_at\": \"2026-12-07T14:40:00Z\",\n  \"ended_at\": null,\n  \"stop_reason\": null\n}\n```",
+        "required": [
+          "id",
+          "config",
+          "status",
+          "created_at"
+        ],
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/TournamentId",
+            "description": "Identifier of the tournament."
+          },
+          "config": {
+            "$ref": "#/components/schemas/TournamentConfig",
+            "description": "The configuration as the referee uses it: every default is filled in,\nthe seed of a random Red included."
+          },
+          "status": {
+            "$ref": "#/components/schemas/TournamentStatus",
+            "description": "Where the tournament stands. It always agrees with `ended_at` and\n`stop_reason` (`Tournament::new`); it is sent so that no reader has\nto work it out."
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the tournament was created, which is when it started."
+          },
+          "ended_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When the tournament became `finished` or `stopped`. `null` while it is\nrunning."
+          },
+          "stop_reason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why the referee stopped the tournament before its last round, for\npeople. `null` unless the status is `stopped`."
+          }
+        }
+      },
+      "TournamentConfig": {
+        "type": "object",
+        "description": "The configuration of a tournament: who plays each side, and the rules.\n\nIt is the body of `POST /api/tournaments`, the content of the\nconfiguration files of the tournament runner, and what the referee stores\nand returns in a `Tournament`. The agents read their\nmodel from it.\n\nOnly `red` and `blue` are required. The rules have the defaults of the\ndesign, so a file can be as short as:\n\n```json\n{\n  \"red\": { \"kind\": \"ai\", \"model\": \"claude-sonnet-5-5\" },\n  \"blue\": { \"kind\": \"runbook\" }\n}\n```\n\nThe referee always writes every field:\n\n```json\n{\n  \"name\": \"Red AI vs Blue runbook\",\n  \"series\": \"december-eval\",\n  \"red\": { \"kind\": \"ai\", \"model\": \"claude-sonnet-5-5\", \"connection\": \"api_credits\" },\n  \"blue\": { \"kind\": \"runbook\" },\n  \"rounds\": 20,\n  \"max_round_duration_ms\": 600000,\n  \"blue_budget\": { \"tool_calls\": 30, \"actions\": 4 },\n  \"faults\": [\n    \"pod_kill\", \"network_latency\", \"packet_loss\", \"http_error\",\n    \"cpu_stress\", \"memory_stress\", \"bad_config\", \"scale_to_zero\"\n  ]\n}\n```\n\n# The three matchups of the evaluation\n\nA tournament is one matchup: one Red against one Blue. The evaluation\ncompares three of them (Red AI against Blue AI, Red AI against the\nrunbook, random Red against Blue AI), which are three configurations with\nthe same rules and the same `series`.\n\n# Validation\n\n`TournamentConfig::problems` checks the rules that only depend on the\nconfiguration itself, and\n`ModelCatalogue::problems` the players\nagainst the models the referee offers. Everything that needs the state of\nthe referee (another tournament is running, the series is full) is the\nreferee's.\n\nAs everywhere in this crate, unknown fields are ignored on input. A\nmisspelled rule in a hand-written file is therefore not an error: the rule\nkeeps its default, and the configuration the API returns shows it.",
+        "required": [
+          "red",
+          "blue"
+        ],
+        "properties": {
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A label for people, e.g. `\"Red AI vs Blue runbook\"`. `null` when the\ntournament has none."
+          },
+          "series": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The comparison this tournament belongs to. The tournaments that share\na series are the matchups the Results screen shows side by side.\n`null` for a tournament that stands alone."
+          },
+          "red": {
+            "$ref": "#/components/schemas/RedPlayer",
+            "description": "Who attacks."
+          },
+          "blue": {
+            "$ref": "#/components/schemas/BluePlayer",
+            "description": "Who defends."
+          },
+          "rounds": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Number of rounds, from `MIN_ROUNDS` to\n`MAX_ROUNDS`. 20 when left out. The New match\nscreen offers 5, 10 and 20.",
+            "minimum": 0
+          },
+          "max_round_duration_ms": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The longest a round may last, from the moment it is opened, in\nmilliseconds. Ten minutes when left out. How the referee splits it\nbetween the phases of a round is its own rule.",
+            "minimum": 0
+          },
+          "blue_budget": {
+            "$ref": "#/components/schemas/BlueBudget",
+            "description": "What Blue may spend in one round."
+          },
+          "faults": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FaultKind"
+            },
+            "description": "The kinds of fault Red may inject, in the order of `FaultKind`. All\neight when left out; never empty. A kind listed twice counts once.",
+            "uniqueItems": true
+          }
+        }
+      },
+      "TournamentId": {
+        "type": "string",
+        "format": "uuid",
+        "description": "Identifies a tournament: a series of rounds played by one Red and one\nBlue configuration.\n\nA UUID assigned by the referee. In JSON, in URLs and with `Display`\nit is the lower-case hyphenated string, e.g.\n`\"0193a0c2-7d1e-7b3a-9c4f-5e6a7b8c9d01\"`."
+      },
+      "TournamentResults": {
+        "type": "object",
+        "description": "The response of `GET /api/tournaments/{id}/results`: the tabs of the\nResults screen.\n\n`matchups` holds the tournament that was asked for and the other\ntournaments of its series (see\n`TournamentConfig::series`), so that\nthe screen compares matchups without a second request. A tournament\nwithout a series is alone in the list.\n\nThe list is bounded by\n`MAX_SERIES_TOURNAMENTS`\nand is not paginated.\n\nThe response is served for a running tournament too: the runner polls it\nuntil `tournament.status` is over, the Live screen reads its rounds\nstrip from it.",
+        "required": [
+          "tournament_id",
+          "matchups"
+        ],
+        "properties": {
+          "tournament_id": {
+            "$ref": "#/components/schemas/TournamentId",
+            "description": "The tournament of the URL."
+          },
+          "matchups": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MatchupResults"
+            },
+            "description": "The matchups, oldest tournament first. Always holds `tournament_id`."
+          }
+        }
+      },
+      "TournamentStatus": {
+        "type": "string",
+        "description": "Where a tournament stands.\n\nIn JSON: `\"running\"`, `\"finished\"` or `\"stopped\"`. A tournament starts as\nsoon as it is created, so there is no waiting state.",
+        "enum": [
+          "running",
+          "finished",
+          "stopped"
+        ]
+      },
+      "UsageBucket": {
+        "type": "string",
+        "description": "What one point of a `UsageSeries` covers.\n\nIn JSON: `\"time\"`, `\"round\"` or `\"day\"`.",
+        "enum": [
+          "time",
+          "round",
+          "day"
+        ]
+      },
+      "UsageBySide": {
+        "type": "object",
+        "description": "Usage split between the two sides, with their sum.\n\n`total` is always `red` plus `blue`, field by field: it is sent so that no\nreader has to add the sides up.\n\n```json\n{\n  \"red\": { \"calls\": 2, \"total_tokens\": 12100, \"...\": \"...\" },\n  \"blue\": { \"calls\": 14, \"total_tokens\": 49300, \"...\": \"...\" },\n  \"total\": { \"calls\": 16, \"total_tokens\": 61400, \"...\": \"...\" }\n}\n```",
+        "required": [
+          "red",
+          "blue",
+          "total"
+        ],
+        "properties": {
+          "red": {
+            "$ref": "#/components/schemas/UsageTotals",
+            "description": "The calls of Red's agent."
+          },
+          "blue": {
+            "$ref": "#/components/schemas/UsageTotals",
+            "description": "The calls of Blue's agent."
+          },
+          "total": {
+            "$ref": "#/components/schemas/UsageTotals",
+            "description": "The calls of both agents."
+          }
+        }
+      },
+      "UsageCall": {
+        "type": "object",
+        "description": "One model call of the \"recent calls\" list.\n\n```json\n{\n  \"seq\": 1287,\n  \"at\": \"2026-12-07T14:47:31Z\",\n  \"usage\": { \"round_id\": \"0193a0c2-...\", \"side\": \"blue\", \"model\": \"claude-opus-5-5\", \"...\": \"...\" }\n}\n```",
+        "required": [
+          "seq",
+          "at",
+          "usage"
+        ],
+        "properties": {
+          "seq": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The `seq` of the `llm.usage` event of the call.",
+            "minimum": 0
+          },
+          "at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the referee received the usage record."
+          },
+          "usage": {
+            "$ref": "#/components/schemas/LlmUsage",
+            "description": "The record."
+          }
+        }
+      },
+      "UsageOverview": {
+        "type": "object",
+        "description": "The grand totals of the three periods, whatever the period of the report.\n\nThe usage card of the Live screen shows the round, the tournament and the\nmonth together; this is what lets it make one request.",
+        "required": [
+          "month"
+        ],
+        "properties": {
+          "round": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/UsageTotals",
+                "description": "The round the report is about with `period=round`, otherwise the\nlatest round of `UsageReport::tournament`. `null` when there is\nnone."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "tournament": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/UsageTotals",
+                "description": "`UsageReport::tournament`. `null` when there is none."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "month": {
+            "$ref": "#/components/schemas/UsageTotals",
+            "description": "The current calendar month, in UTC: the month of\n`UsageReport::budget`."
+          }
+        }
+      },
+      "UsagePeriod": {
+        "type": "string",
+        "description": "The period of a `UsageReport`: the `period` query parameter of\n`GET /api/usage`.\n\nIn JSON and in the URL: `\"round\"`, `\"tournament\"` or `\"month\"`.",
+        "enum": [
+          "round",
+          "tournament",
+          "month"
+        ]
+      },
+      "UsagePoint": {
+        "type": "object",
+        "description": "One point of a `UsageSeries`: the tokens of one bucket.\n\n```json\n{ \"start\": \"2026-12-07T14:45:10Z\", \"round_number\": null, \"red_tokens\": 2210, \"blue_tokens\": 0 }\n```",
+        "required": [
+          "start",
+          "red_tokens",
+          "blue_tokens"
+        ],
+        "properties": {
+          "start": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the bucket starts: the round's opening plus a whole number of\n`UsageSeries::bucket_ms` (`time`), the opening of the round\n(`round`), or midnight UTC (`day`)."
+          },
+          "round_number": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "The number of the round for a `round` bucket; `null` for the others.",
+            "minimum": 0
+          },
+          "red_tokens": {
+            "type": "integer",
+            "format": "int64",
+            "description": "`total_tokens` of Red's calls in the bucket.",
+            "minimum": 0
+          },
+          "blue_tokens": {
+            "type": "integer",
+            "format": "int64",
+            "description": "`total_tokens` of Blue's calls in the bucket.",
+            "minimum": 0
+          }
+        }
+      },
+      "UsageReport": {
+        "type": "object",
+        "description": "The response of `GET /api/usage`: everything the Usage screen shows for\none period, and what the usage card of the Live screen needs.\n\n# Scope\n\n| `period` | The report is about |\n| --- | --- |\n| `round` | the calls made for one round |\n| `tournament` | the calls made for the rounds of one tournament |\n| `month` | the calls the referee received in the current calendar month, in UTC |\n\nWhen nothing has been played yet the report is still served: its totals\nare zero, its lists are empty and `tournament` is `null`.\n\n# Size\n\nEvery list is bounded, so the report is never paginated: `series` by\n`UsageSeries::MAX_POINTS`, `recent_calls` by\n`UsageReport::MAX_RECENT_CALLS`, `rounds` by the rounds of one\ntournament, `by_model` and `blue_efficiency` by the number of models.\n\n# Live updates\n\nThe report is a snapshot. `last_seq` says which events of the live stream\nit already counts: a client that follows the stream adds the `llm.usage`\nevents whose `seq` is greater, and nothing twice. The current rate of\nthe Usage screen (tokens per second) is not a field: the UI derives it\nfrom `recent_calls` and from the stream.",
+        "required": [
+          "period",
+          "generated_at",
+          "tournament_count",
+          "round_count",
+          "totals",
+          "overview",
+          "series",
+          "by_model",
+          "blue_efficiency",
+          "budget",
+          "recent_calls",
+          "rounds"
+        ],
+        "properties": {
+          "period": {
+            "$ref": "#/components/schemas/UsagePeriod",
+            "description": "The period of the report."
+          },
+          "generated_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the report was computed."
+          },
+          "last_seq": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The `seq` of the last event of the live stream the report takes into\naccount. `null` when the stream has no event yet.",
+            "minimum": 0
+          },
+          "tournament": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Tournament",
+                "description": "The tournament in scope: the tournament of the round (`round`), the\ntournament itself (`tournament`), or the latest tournament created in\nthe month (`month`). `null` when there is none."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "tournament_count": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Tournaments created in the period. `1` for a round or a tournament.",
+            "minimum": 0
+          },
+          "round_count": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Rounds opened in the period, the running one included. `1` for a\nround.",
+            "minimum": 0
+          },
+          "totals": {
+            "$ref": "#/components/schemas/UsageBySide",
+            "description": "The usage of the period."
+          },
+          "overview": {
+            "$ref": "#/components/schemas/UsageOverview",
+            "description": "The grand totals of the three periods."
+          },
+          "blue_tokens_per_resolved_round": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "`tokens_per_resolved_round` over the finished rounds of the period\nin which an attack was applied: the \"tokens per won round\" card.\n`null` when none of them was resolved.",
+            "minimum": 0
+          },
+          "series": {
+            "$ref": "#/components/schemas/UsageSeries",
+            "description": "The token chart."
+          },
+          "by_model": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ModelUsage"
+            },
+            "description": "One entry per model that answered a call in the period, largest\n`total_tokens` first, then by model id."
+          },
+          "blue_efficiency": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ModelEfficiency"
+            },
+            "description": "One entry per model Blue was configured with in the period, in the\nsame order as `by_model`."
+          },
+          "budget": {
+            "$ref": "#/components/schemas/CreditBudget",
+            "description": "The monthly API credits."
+          },
+          "recent_calls": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/UsageCall"
+            },
+            "description": "The latest calls of the period, newest first, at most\n`UsageReport::MAX_RECENT_CALLS`. Older calls are not served."
+          },
+          "rounds": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RoundSummary"
+            },
+            "description": "The per-round table: the round itself (`round`), or the rounds of\n`tournament` in the order they were played (`tournament`, `month`).\nAs everywhere, the attack of a round that is not finished is `null`."
+          }
+        }
+      },
+      "UsageSeries": {
+        "type": "object",
+        "description": "The stacked Red and Blue token chart of the Usage screen.\n\nThe series is bounded: at most `UsageSeries::MAX_POINTS` points,\nwhatever the period, so it is never paginated.\n\n- Every point holds the tokens of its own bucket, not a running sum. The\n  round chart draws a running sum; the UI adds the points up for it.\n- A call belongs to the bucket in which the referee received its usage\n  record. With `time` buckets, a record received after the last bucket\n  counts in the last one.\n- The series is dense and in chronological order: `time` and `day` series\n  have one point per bucket from the start of the period to the bucket of\n  `UsageReport::generated_at` (or the last bucket of a finished round),\n  empty buckets included; a `round` series has one point per round the\n  tournament has opened.\n- The points add up to the `red` and `blue` `total_tokens` of\n  `UsageReport::totals`.",
+        "required": [
+          "bucket",
+          "points"
+        ],
+        "properties": {
+          "bucket": {
+            "$ref": "#/components/schemas/UsageBucket",
+            "description": "What one point covers."
+          },
+          "bucket_ms": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Length of a `time` bucket in milliseconds\n(`UsageSeries::time_bucket_ms`); `null` for the other buckets.",
+            "minimum": 0
+          },
+          "points": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/UsagePoint"
+            },
+            "description": "The points, oldest first."
+          }
+        }
+      },
+      "UsageTotals": {
+        "type": "object",
+        "description": "The usage of a set of model calls, added up.\n\nEvery field is the sum of the field of the same name over the calls\n(`LlmUsage`), so the totals of a round are exactly the sum of its calls.\n`total_tokens` is the sum of the four token counts: it is the number the\nscreens call \"tokens\".\n\n```json\n{\n  \"calls\": 14,\n  \"input_tokens\": 43680,\n  \"output_tokens\": 3360,\n  \"cache_creation_input_tokens\": 0,\n  \"cache_read_input_tokens\": 25200,\n  \"total_tokens\": 72240,\n  \"duration_ms\": 30100,\n  \"cost_micro_usd\": 246960\n}\n```",
+        "required": [
+          "calls",
+          "input_tokens",
+          "output_tokens",
+          "cache_creation_input_tokens",
+          "cache_read_input_tokens",
+          "total_tokens",
+          "duration_ms",
+          "cost_micro_usd"
+        ],
+        "properties": {
+          "calls": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Number of model calls.",
+            "minimum": 0
+          },
+          "input_tokens": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Input tokens that were neither written to nor read from the cache.",
+            "minimum": 0
+          },
+          "output_tokens": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Output tokens.",
+            "minimum": 0
+          },
+          "cache_creation_input_tokens": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Input tokens written to the prompt cache.",
+            "minimum": 0
+          },
+          "cache_read_input_tokens": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Input tokens read from the prompt cache.",
+            "minimum": 0
+          },
+          "total_tokens": {
+            "type": "integer",
+            "format": "int64",
+            "description": "All the tokens: input, output, cache writes and cache reads.",
+            "minimum": 0
+          },
+          "duration_ms": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Time spent waiting for the models, in milliseconds.",
+            "minimum": 0
+          },
+          "cost_micro_usd": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Estimated cost in millionths of a US dollar: the sum of the estimates\nthe agents reported, not an invoice.",
+            "minimum": 0
+          }
+        }
+      }
+    }
+  },
+  "tags": [
+    {
+      "name": "models",
+      "description": "The models a tournament can be played with."
+    },
+    {
+      "name": "tournaments",
+      "description": "Creating a tournament and reading its results."
+    },
+    {
+      "name": "rounds",
+      "description": "One round, step by step."
+    },
+    {
+      "name": "usage",
+      "description": "The tokens and the credits the agents spent."
+    }
+  ]
+}

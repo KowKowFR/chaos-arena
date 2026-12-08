@@ -28,6 +28,7 @@ use referee::engine::{
     Clock, Deps, Engine, FakeSlo, LogOnlySync, NoScoring, PgGameStore, Settings, SloThresholds,
 };
 use referee::faults::Catalogue;
+use referee::tools::prometheus::FakePrometheus;
 use referee::{AppState, Config};
 use serde_json::{json, Value};
 use sqlx::types::Uuid;
@@ -80,6 +81,7 @@ async fn engine(pool: &PgPool, bus: &EventBus) -> Engine {
     Engine::start(Deps {
         store: Arc::new(PgGameStore::new(pool.clone())),
         cluster: cluster(),
+        prometheus: Arc::new(FakePrometheus::new()),
         slo: Arc::new(FakeSlo::green()),
         sync: Arc::new(LogOnlySync),
         scoring: Arc::new(NoScoring),

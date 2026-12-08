@@ -145,6 +145,17 @@ export const selectAgentUsage =
   (state) =>
     roundOf(state, id)?.agents[side].usage ?? null;
 
+/**
+ * What the side's model calls of the round cost, in millionths of a US
+ * dollar: the sum of the `cost_micro_usd` the agents estimated for the
+ * `llm.usage` events of that round, a late report included. `0` until the
+ * side's first call. A number, so a reader renders only when it changes.
+ */
+export const selectAgentCost =
+  (id: RoundId | null, side: Side): Selector<number | null> =>
+  (state) =>
+    roundOf(state, id)?.agents[side].usage.costMicroUsd ?? null;
+
 /** The side's tool calls with their results, oldest first. */
 export const selectToolCalls =
   (id: RoundId | null, side: Side): Selector<readonly ToolCallLive[]> =>

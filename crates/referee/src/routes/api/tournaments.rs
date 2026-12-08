@@ -13,7 +13,7 @@ use axum::extract::State;
 use axum::http::StatusCode;
 use axum::routing::post;
 use axum::{Json, Router};
-use common::read_api::{ErrorCode, Tournament, TournamentConfig};
+use common::read_api::{ErrorBody, ErrorCode, Tournament, TournamentConfig};
 
 use super::error::ReadApiError;
 use crate::engine::{self, CreateError};
@@ -24,7 +24,45 @@ pub(super) fn router() -> Router<AppState> {
     Router::new().route("/tournaments", post(create))
 }
 
-async fn create(
+/// Creates a tournament and starts it at once.
+///
+/// The answer is the tournament with every default and the seed of a random
+/// Red filled in. Its first round opens as soon as the load generator of
+/// `arena` runs. One tournament runs at a time.
+#[utoipa::path(
+    post,
+    path = "/api/tournaments",
+    operation_id = "create_tournament",
+    tag = "tournaments",
+    request_body(
+        content = TournamentConfig,
+        description = "Only `red` and `blue` are required; every rule has the default of the \
+                       design.",
+    ),
+    responses(
+        (status = 201, description = "The tournament, running.", body = Tournament),
+        (
+            status = 400,
+            description = "`invalid_request`: the body is not JSON, or not a configuration (a \
+                           missing player, an unknown fault kind, a baseline on the wrong side).",
+            body = ErrorBody,
+        ),
+        (
+            status = 409,
+            description = "`tournament_running`: another tournament is running. `series_full`: \
+                           the series already holds 8 tournaments.",
+            body = ErrorBody,
+        ),
+        (
+            status = 422,
+            description = "`invalid_config`: the configuration breaks rules; the message lists \
+                           every one, separated by `; `.",
+            body = ErrorBody,
+        ),
+        (status = 500, description = "`internal`: the referee failed.", body = ErrorBody),
+    ),
+)]
+pub(super) async fn create(
     State(state): State<AppState>,
     body: Result<Bytes, BytesRejection>,
 ) -> Result<(StatusCode, Json<Tournament>), ReadApiError> {

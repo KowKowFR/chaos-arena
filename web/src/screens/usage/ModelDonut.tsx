@@ -2,12 +2,14 @@ import { useId } from "react";
 import { messages } from "../../i18n/index.ts";
 import { AnimatedText } from "../../motion/AnimatedText.tsx";
 import type { UsageReport } from "../../types/index.ts";
+import { Badge } from "../../ui/Badge.tsx";
 import { Card } from "../../ui/Card.tsx";
+import { VisuallyHidden } from "../../ui/VisuallyHidden.tsx";
 import blocks from "./blocks.module.css";
 import { formatCompact, formatPercent } from "./format.ts";
 import styles from "./ModelDonut.module.css";
 import { ModelName } from "./ModelName.tsx";
-import { modelSlices, type ModelNames } from "./models.ts";
+import { modelCostLine, modelSlices, type ModelNames } from "./models.ts";
 
 const t = messages.usage;
 
@@ -25,8 +27,11 @@ interface ModelDonutProps {
 
 /**
  * Model donut (design/DESIGN.md §6.7): the share of the tokens of the
- * period each model answered, with a legend that names the model and the
- * sides that called it, both from the data (`models.ts`).
+ * period each model answered, with a legend that names the model, the
+ * sides that called it and what it cost, all from the data (`models.ts`).
+ *
+ * The costs are the agents' estimates, under the amber badge of the title.
+ * They do not count up: only the token shares grow with the donut.
  */
 export function ModelDonut({
   report,
@@ -59,9 +64,16 @@ export function ModelDonut({
 
   return (
     <Card as="section" className={blocks.card} aria-labelledby={titleId}>
-      <h2 id={titleId} className={blocks.title}>
-        {t.models.title}
-      </h2>
+      <div className={blocks.titleRow}>
+        <h2 id={titleId} className={blocks.title}>
+          {t.models.title}
+        </h2>
+        {slices.length > 0 && (
+          <Badge tone="amber" className={blocks.estimate}>
+            {t.estimate}
+          </Badge>
+        )}
+      </div>
       <div className={styles.body}>
         <svg
           className={styles.donut}
@@ -121,31 +133,43 @@ export function ModelDonut({
           <p className={blocks.empty}>{t.models.empty}</p>
         ) : (
           <ul className={styles.legend} role="list">
-            {slices.map((slice) => (
-              <li key={slice.model}>
-                <div className={styles.row}>
-                  <span className={styles.name}>
-                    <span
-                      className={styles.dot}
-                      style={{ background: colors.get(slice.model) }}
-                      aria-hidden="true"
-                    />
-                    <ModelName id={slice.model} names={names} />
-                  </span>
-                  <AnimatedText
-                    className={styles.percent}
-                    label={formatPercent(slice.share, 1)}
-                  >
-                    {formatPercent(slice.share * progress, 1)}
-                  </AnimatedText>
-                </div>
-                {slice.role !== null && (
-                  <div className={styles.role}>
-                    {t.models.roles[slice.role]}
+            {slices.map((slice) => {
+              const line = modelCostLine(slice);
+              return (
+                <li key={slice.model}>
+                  <div className={styles.row}>
+                    <span className={styles.name}>
+                      <span
+                        className={styles.dot}
+                        style={{ background: colors.get(slice.model) }}
+                        aria-hidden="true"
+                      />
+                      <ModelName id={slice.model} names={names} />
+                    </span>
+                    <AnimatedText
+                      className={styles.percent}
+                      label={formatPercent(slice.share, 1)}
+                    >
+                      {formatPercent(slice.share * progress, 1)}
+                    </AnimatedText>
                   </div>
-                )}
-              </li>
-            ))}
+                  {line !== null && (
+                    <div className={styles.detail}>
+                      <span className={styles.role} aria-hidden="true">
+                        {line.sides}
+                      </span>
+                      <span
+                        className={`tabular-nums ${styles.cost}`}
+                        aria-hidden="true"
+                      >
+                        {line.total}
+                      </span>
+                      <VisuallyHidden>{line.spoken}</VisuallyHidden>
+                    </div>
+                  )}
+                </li>
+              );
+            })}
           </ul>
         )}
       </div>

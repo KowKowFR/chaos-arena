@@ -12,6 +12,7 @@ use crate::{Timestamp, TournamentId};
 /// soon as it is created, so there is no waiting state.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum TournamentStatus {
     /// Rounds are being played.
@@ -68,6 +69,7 @@ impl TournamentStatus {
 /// ```
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct Tournament {
     /// Identifier of the tournament.
     pub id: TournamentId,
@@ -80,10 +82,15 @@ pub struct Tournament {
     pub status: TournamentStatus,
     /// When the tournament was created, which is when it started.
     #[cfg_attr(test, ts(as = "String"))]
+    #[cfg_attr(feature = "openapi", schema(value_type = String, format = DateTime))]
     pub created_at: Timestamp,
     /// When the tournament became `finished` or `stopped`. `null` while it is
     /// running.
     #[cfg_attr(test, ts(as = "Option<String>"))]
+    #[cfg_attr(
+        feature = "openapi",
+        schema(value_type = Option<String>, format = DateTime)
+    )]
     pub ended_at: Option<Timestamp>,
     /// Why the referee stopped the tournament before its last round, for
     /// people. `null` unless the status is `stopped`.

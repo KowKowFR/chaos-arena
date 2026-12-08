@@ -36,6 +36,43 @@
   font-size: 11.5px;
 }
 
+/* The estimated cost of the round: a row across the columns under the four
+   numbers, set off by a 1 px rule as the projection of the Usage budget
+   card. Its label and amber badge at the left, the amount at the right on
+   one line, both on the metrics of the numbers above. */
+.cost {
+  display: flex;
+  grid-column: 1 / -1;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 4px;
+  padding-top: 10px;
+  border-top: 1px solid var(--bd);
+}
+
+.costLabel {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  min-width: 0;
+  color: var(--mu);
+  font-size: 11.5px;
+}
+
+/* The shared badge, smaller, as next to the costs of the Usage screen.
+   Qualified by its element to win over the badge in any stylesheet order. */
+span.estimate {
+  padding: 2px 8px;
+  font-size: 11px;
+}
+
+.costValue {
+  margin: 0;
+  white-space: nowrap;
+}
+
 @media (min-width: 768px) {
   .stats {
     grid-template-columns: repeat(4, minmax(0, 1fr));

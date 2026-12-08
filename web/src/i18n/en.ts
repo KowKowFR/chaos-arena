@@ -658,6 +658,17 @@ export const en = {
           `${minutes} min ${seconds} s`,
         none: "nothing yet",
       },
+
+      // Under the numbers: what the side's model calls of the round cost,
+      // as the agents estimate it. No secret, Red's included.
+      cost: {
+        label: "Cost this round",
+        // Amber badge next to the label.
+        estimate: "Estimate",
+        // What a screen reader hears in place of the label and its badge,
+        // before the amount.
+        spoken: (side: string) => `${side}, estimated cost this round`,
+      },
     },
 
     // Blue's searches terminal (src/screens/live/searches).
@@ -1577,12 +1588,15 @@ export const en = {
       label: (parts: string) => `Tokens by model: ${parts}`,
       part: (model: string, percent: string) => `${model} ${percent}`,
       emptyLabel: "Tokens by model: no model call",
-      // The sides that called the model.
-      roles: {
-        red: "Red",
-        blue: "Blue",
-        both: "Red and Blue",
-      },
+      // Under a model in the legend, the sides that called it: the side
+      // alone (`usage.sides`), or both with what each spent.
+      sideCosts: (red: string, blue: string) => `Red ${red} · Blue ${blue}`,
+      // What a screen reader hears in place of that line and of the cost of
+      // the model at its right.
+      spokenCost: (side: string, cost: string) =>
+        `${side}, estimated cost ${cost}.`,
+      spokenCosts: (cost: string, red: string, blue: string) =>
+        `Red and Blue, estimated cost ${cost}: Red ${red}, Blue ${blue}.`,
       empty: "No model call in this period yet.",
     },
 
@@ -1624,8 +1638,14 @@ export const en = {
       tokens: (tokens: string) => `${tokens} tok`,
       // The whole list, as assistive technology reads it: it does not move.
       listLabel: "Latest model calls, newest first",
-      full: (side: string, model: string, tokens: string, time: string) =>
-        `${side}, ${model}, ${tokens} tokens, at ${time}`,
+      full: (
+        side: string,
+        model: string,
+        tokens: string,
+        cost: string,
+        time: string,
+      ) =>
+        `${side}, ${model}, ${tokens} tokens, estimated cost ${cost}, at ${time}`,
       empty: "No model call in this period yet.",
     },
 

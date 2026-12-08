@@ -28,6 +28,7 @@ use crate::{LlmUsage, RoundId, Side, Timestamp, TournamentId};
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct UsageTotals {
     /// Number of model calls.
     pub calls: u64,
@@ -96,6 +97,7 @@ impl UsageTotals {
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct UsageBySide {
     /// The calls of Red's agent.
     pub red: UsageTotals,
@@ -166,6 +168,7 @@ pub const fn tokens_per_resolved_round(tokens: u64, resolved: u32) -> Option<u64
 /// In JSON and in the URL: `"round"`, `"tournament"` or `"month"`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum UsagePeriod {
     /// One round.
@@ -194,12 +197,16 @@ wire_names!(UsagePeriod as "usage period" {
 /// `period=month` the report is always about the current month.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(feature = "openapi", derive(utoipa::IntoParams))]
+#[cfg_attr(feature = "openapi", into_params(parameter_in = Query))]
 pub struct UsageQuery {
-    /// The period to report on.
+    /// The period to report on: `round`, `tournament` or `month`.
     pub period: UsagePeriod,
-    /// The round, for `period=round`.
+    /// The round, only with `period=round`. Left out: the latest round the
+    /// referee opened.
     pub round_id: Option<RoundId>,
-    /// The tournament, for `period=tournament`.
+    /// The tournament, only with `period=tournament`. Left out: the latest
+    /// tournament created.
     pub tournament_id: Option<TournamentId>,
 }
 
@@ -264,6 +271,7 @@ impl UsageQuery {
 /// month together; this is what lets it make one request.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct UsageOverview {
     /// The round the report is about with `period=round`, otherwise the
     /// latest round of [`UsageReport::tournament`]. `null` when there is
@@ -281,6 +289,7 @@ pub struct UsageOverview {
 /// In JSON: `"time"`, `"round"` or `"day"`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum UsageBucket {
     /// A slice of the round, [`UsageSeries::bucket_ms`] long. The series of
@@ -305,11 +314,13 @@ wire_names!(UsageBucket as "usage bucket" {
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct UsagePoint {
     /// When the bucket starts: the round's opening plus a whole number of
     /// [`UsageSeries::bucket_ms`] (`time`), the opening of the round
     /// (`round`), or midnight UTC (`day`).
     #[cfg_attr(test, ts(as = "String"))]
+    #[cfg_attr(feature = "openapi", schema(value_type = String, format = DateTime))]
     pub start: Timestamp,
     /// The number of the round for a `round` bucket; `null` for the others.
     pub round_number: Option<u32>,
@@ -338,6 +349,7 @@ pub struct UsagePoint {
 ///   [`UsageReport::totals`].
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct UsageSeries {
     /// What one point covers.
     pub bucket: UsageBucket,
@@ -386,6 +398,7 @@ impl UsageSeries {
 /// are the ones whose `calls` is not zero.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct ModelUsage {
     /// Identifier of the model, as the agents reported it.
     pub model: String,
@@ -412,6 +425,7 @@ pub struct ModelUsage {
 /// ```
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct ModelEfficiency {
     /// Identifier of Blue's model.
     pub model: String,
@@ -444,12 +458,15 @@ pub struct ModelEfficiency {
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct CreditBudget {
     /// First instant of the month.
     #[cfg_attr(test, ts(as = "String"))]
+    #[cfg_attr(feature = "openapi", schema(value_type = String, format = DateTime))]
     pub period_start: Timestamp,
     /// First instant of the next month: when the credits are reset.
     #[cfg_attr(test, ts(as = "String"))]
+    #[cfg_attr(feature = "openapi", schema(value_type = String, format = DateTime))]
     pub period_end: Timestamp,
     /// Credits used this month, in millionths of a US dollar: the
     /// `cost_micro_usd` of the calls the referee received in the month from
@@ -503,11 +520,13 @@ impl CreditBudget {
 /// ```
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct UsageCall {
     /// The `seq` of the `llm.usage` event of the call.
     pub seq: u64,
     /// When the referee received the usage record.
     #[cfg_attr(test, ts(as = "String"))]
+    #[cfg_attr(feature = "openapi", schema(value_type = String, format = DateTime))]
     pub at: Timestamp,
     /// The record.
     pub usage: LlmUsage,
@@ -543,11 +562,13 @@ pub struct UsageCall {
 /// from `recent_calls` and from the stream.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct UsageReport {
     /// The period of the report.
     pub period: UsagePeriod,
     /// When the report was computed.
     #[cfg_attr(test, ts(as = "String"))]
+    #[cfg_attr(feature = "openapi", schema(value_type = String, format = DateTime))]
     pub generated_at: Timestamp,
     /// The `seq` of the last event of the live stream the report takes into
     /// account. `null` when the stream has no event yet.

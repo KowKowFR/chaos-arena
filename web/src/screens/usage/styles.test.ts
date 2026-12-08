@@ -167,6 +167,21 @@ describe("Usage values from the mockup", () => {
     expect(rule(calls, ".dot")).toContain("width: 7px");
   });
 
+  it("write the costs in Geist Mono 12 px: a model's under its share, a call's after its tokens", () => {
+    const detail = rule(donut, ".detail");
+    expect(detail).toContain("justify-content: space-between");
+    expect(detail).toContain("font-size: 12px");
+    expect(detail).toContain("padding-left: 16px");
+    expect(rule(donut, ".role")).toContain("color: var(--mu)");
+    expect(rule(donut, ".cost")).toContain("font-family: var(--font-mono)");
+
+    const cost = rule(calls, ".cost");
+    expect(cost).toContain("font-family: var(--font-mono)");
+    expect(cost).toContain("font-size: 12px");
+    expect(cost).toContain("text-align: right");
+    expect(cost).toContain("min-width: 6ch");
+  });
+
   it("set the table in 13.5 px with 12.5 px headers on --sf2", () => {
     expect(rule(table, ".table")).toContain("font-size: 13.5px");
     expect(rule(table, ".table thead tr")).toContain("background: var(--sf2)");

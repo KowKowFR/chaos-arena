@@ -5,6 +5,14 @@
   flex-direction: column;
 }
 
+/* At the right of the title: the Estimate badge of the costs, then the
+   live dot. */
+.status {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
 .liveDot {
   flex: none;
   width: 6px;
@@ -58,5 +66,16 @@
   color: var(--mu);
   font-family: var(--font-mono);
   font-size: 12px;
+  white-space: nowrap;
+}
+
+/* What the call cost, after its tokens: Geist Mono 12 px in the color of
+   the text, right-aligned on six characters ("<$0.01", "$12.34") so that
+   the amounts of the rows line up. */
+.cost {
+  min-width: 6ch;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  text-align: right;
   white-space: nowrap;
 }

@@ -137,6 +137,29 @@ impl fmt::Display for ErrorCode {
     }
 }
 
+/// An open vocabulary: a string in the schema, not an enum.
+#[cfg(feature = "openapi")]
+impl utoipa::PartialSchema for ErrorCode {
+    fn schema() -> utoipa::openapi::RefOr<utoipa::openapi::schema::Schema> {
+        crate::openapi::open_vocabulary(
+            "Why the referee did not serve a request: a stable identifier, meant for \
+             programs. Each code of the contract has one HTTP status: `invalid_request` 400, \
+             `not_found` 404, `tournament_not_found` 404, `round_not_found` 404, \
+             `method_not_allowed` 405, `tournament_running` 409, `series_full` 409, \
+             `invalid_config` 422, `internal` 500. The vocabulary is open: a client must \
+             accept a code it does not know and falls back on the HTTP status.",
+            Self::KNOWN.iter().map(Self::as_str),
+        )
+    }
+}
+
+#[cfg(feature = "openapi")]
+impl utoipa::ToSchema for ErrorCode {
+    fn name() -> std::borrow::Cow<'static, str> {
+        std::borrow::Cow::Borrowed("ErrorCode")
+    }
+}
+
 /// The body of every error response of the referee.
 ///
 /// ```json
@@ -144,6 +167,7 @@ impl fmt::Display for ErrorCode {
 /// ```
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct ErrorBody {
     /// The error.
     pub error: ErrorDetail,
@@ -165,6 +189,7 @@ impl ErrorBody {
 /// The content of an [`ErrorBody`].
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct ErrorDetail {
     /// Stable identifier, meant for programs.
     pub code: ErrorCode,

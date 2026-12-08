@@ -12,6 +12,7 @@ use crate::Side;
 /// In JSON: `"slow"`, `"medium"` or `"fast"` (one, two or three bars).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum ModelSpeed {
     /// One bar.
@@ -42,6 +43,7 @@ wire_names!(ModelSpeed as "model speed" {
 /// ```
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct ModelInfo {
     /// Identifier of the model: the value of
     /// [`AiPlayer::model`](super::AiPlayer::model) and of
@@ -80,6 +82,7 @@ impl ModelInfo {
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct ConnectionInfo {
     /// The connection.
     pub connection: Connection,
@@ -95,6 +98,7 @@ pub struct ConnectionInfo {
 /// The response is small and bounded by the catalogue: it is not paginated.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct ModelCatalogue {
     /// The models, in the order the screen lists them. Model ids are unique.
     pub models: Vec<ModelInfo>,

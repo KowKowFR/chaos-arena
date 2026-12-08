@@ -50,6 +50,8 @@ jobs:
               - '.github/actions/**'
               # Rewritten by the tests of `common`; this job checks that it is up to date.
               - 'web/src/types/generated/**'
+              # Rewritten by the tests of `referee`; this job checks that it is up to date.
+              - 'docs/read-api.openapi.json'
             web:
               - 'web/**'
               - 'design/tokens.css'
@@ -136,6 +138,17 @@ jobs:
             echo "$stale"
             git diff -- web/src/types/generated
             echo "::error::web/src/types/generated is out of date: run 'cargo test -p common' and commit the result"
+            exit 1
+          fi
+      # The tests of `referee` rewrite the OpenAPI description of the read API
+      # from the handlers and the types of `common`: the same check.
+      - name: OpenAPI description is up to date
+        run: |
+          stale="$(git status --porcelain -- docs/read-api.openapi.json)"
+          if [ -n "$stale" ]; then
+            echo "$stale"
+            git diff -- docs/read-api.openapi.json
+            echo "::error::docs/read-api.openapi.json is out of date: run 'cargo test -p referee' and commit the result"
             exit 1
           fi
       - name: Audit

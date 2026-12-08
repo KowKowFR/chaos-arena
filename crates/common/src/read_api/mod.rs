@@ -43,7 +43,8 @@
 //! The endpoints, their queries and the OpenAPI description, which belong to
 //! the referee. The types are plain serde types on purpose: structs, string
 //! enums and enums tagged by one field, which an OpenAPI schema can describe
-//! as they are.
+//! as they are. With the feature `openapi` they derive their schemas, from
+//! which the referee builds the description (`docs/read-api.openapi.json`).
 //!
 //! The rules of the game are the referee's too. Where a response carries a
 //! number that follows from them (a detection time, a useless action, an

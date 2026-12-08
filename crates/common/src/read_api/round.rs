@@ -23,6 +23,7 @@ use crate::{Attack, DiagnosisOutcome, GradedDiagnosis, Phase, Round};
 /// [`Round::winner`]; it is repeated here for readers only.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum RoundOutcome {
     /// The fault was diagnosed, lifted, and the SLOs came back to green.
@@ -95,6 +96,7 @@ impl RoundOutcome {
 /// ```
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct RoundSummary {
     /// The round: its number, phase, score, winner and times.
     pub round: Round,
