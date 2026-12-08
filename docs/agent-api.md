@@ -218,7 +218,7 @@ Response, `ToolResponse`:
 
 | Field | Meaning |
 | --- | --- |
-| `call` | The `ToolCall` exactly as the referee recorded it and emits it in `tool.call`: its id, the side, the tool and arguments as sent, and the `ToolVerdict` |
+| `call` | The `ToolCall` exactly as the referee recorded it and emits it in `tool.call`: its id, the side, the tool and arguments as sent (but for U+0000, see [In the referee](#in-the-referee)), and the `ToolVerdict` |
 | `result` | The `ToolResult` of an allowed call, as emitted in `tool.result`; `null` for a refused call. `output` is already truncated to 2,000 characters. `is_error: true` means the tool was allowed but failed to run (Prometheus unreachable, object not found): it is still a `200` |
 | `budget` | The budget of the calling side after this call, so the agent loop can tell its model what is left |
 
@@ -461,7 +461,7 @@ It has no clock, no scoring and no simulated cluster. It does not serve HTTP: te
 
 ## In the referee
 
-The round engine (`crates/referee/src/engine/`) implements `GET /agents/rounds/current`, the briefing, the attack, the diagnosis and the usage. The text endpoint is `routes/agents/text.rs` over the event bus (`EventBus::text_chunk`); the tools endpoint answers `not_found` until its issue. Where this contract leaves a choice to the referee, it made these, all in one place of the code:
+The round engine (`crates/referee/src/engine/`) implements `GET /agents/rounds/current`, the briefing, the attack, the tools, the diagnosis and the usage. The text endpoint is `routes/agents/text.rs` over the event bus (`EventBus::text_chunk`). Where this contract leaves a choice to the referee, it made these, all in one place of the code:
 
 | Point | The referee's choice | Where |
 | --- | --- | --- |
@@ -474,6 +474,15 @@ The round engine (`crates/referee/src/engine/`) implements `GET /agents/rounds/c
 | Same kind twice | Refused (`kind_unavailable`), unless the tournament allows a single kind of fault: it is then played every round | `engine::rules::AttackRules` |
 | A request at the deadline | Ruled on with the referee's clock when the engine takes it; from the deadline of the phase on it gets `round_finished`. The transitions a request causes are dated at that instant | `engine/actor.rs` |
 | A correct diagnosis whose fault cannot be lifted | `500`, nothing recorded, the attempt not used: the same request can be sent again | `engine/actor.rs` |
+| Where a tool call runs | The engine rules on the call (the round, the key, the turn, then the five guardrails) and records an allowed call **before it runs**, counted against the budget, with the answer its key gives if the result is lost. Then the engine runs it with the tool executor on a task of its own: a slow cluster or Prometheus holds up no other request, no SLO reading and no deadline. A request that goes away meanwhile does not stop the call | `engine/actor/calls.rs` |
+| How long a tool call runs | 25 s at most, under the 30 s the client waits, above the timeout of one request to the cluster (15 s) or one query to Prometheus (12 s). Past it the call is allowed and failed: `is_error: true`, `<tool> failed: no answer within 25 s`, and for an action `: the change may have been made all the same` | `engine::settings::TOOL_TIMEOUT` |
+| A tool call running at the deadline | Ruled on before the deadline, it runs to its end and keeps its answer, as the contract says of a request ruled on before the round ended. The round still ends at its deadline (requests after it get `round_finished`); the call's events come after the end of the round, which is scored without them. The cleanup of the round waits until none of its calls runs before it removes the fault, so that the removal is the last change of the round to the cluster | `engine/actor/calls.rs` |
+| The same request while its call runs | Waits for the answer of the call and gets it; the tool runs once. The same key with another request is `idempotency_key_reused` at once | `engine/actor/calls.rs` |
+| A tool that refuses from what it reads | `logs` or `describe` of a pod that does not exist, or is hidden, is refused (`invalid_arguments`) by the tool once it read the pods. The call is answered, recorded and published refused; it counts as a call either way | `tools`, `engine/actor/calls.rs` |
+| `tool.call` and `tool.result` | A call refused by the guardrails is published as `tool.call` at once. A call that runs is published when it returns: `tool.call` with its final verdict, then `tool.result`, both dated then, so that a verdict on the stream never changes and the stream stays in time order. After each, the engine scores the round again, as after a diagnosis: a refused call or a useless action counts at once (`score.updated`), not at the next SLO sample | `engine/actor/calls.rs` |
+| A lost result | A call recorded as allowed whose end could not be recorded (the referee stopped while it ran, or the database failed then) answers its key with `is_error: true`, `<tool> failed: its result was lost when the referee stopped, and the call is not run again`, and stays without a result in `tool_calls`. The request that was waiting gets `500` | `engine::rules::lost_result` |
+| Arguments holding U+0000 | PostgreSQL cannot store that character. The guardrails rule on the arguments as sent (a PromQL query or a name holding it is refused), and the call is recorded, answered and published with every U+0000 of a key or a string, and of a tool name outside the catalogue, written `\u{0}`, as the tool outputs escape it. The idempotency key still compares the request as sent | `tools::storable_args` |
+| Refusal messages of the allow-lists | `` `<tool>` is not a red tool `` for every call of Red, `` `<tool>` is not a blue tool `` for a name outside the catalogue | `engine::guardrails::rule_tool` |
 | Text and the phase | Judged on the status the engine shows (the round, its phase and the deadline of the phase) and the engine's clock, without waiting for the engine, which may be busy with the cluster; a round that is not the one shown is looked up in the record | `routes/agents/text.rs` |
 | Limits on text | At most 16 KiB of UTF-8 per chunk; no rate limit: the bus batches the text of a side every 100 ms whatever the pace of the chunks | `routes/agents/text.rs` |
 | Text numbering | The highest `seq` of each side is kept in memory, for the 8 most recent rounds. After a restart of the referee the next chunk of a round is accepted whatever its number, so a chunk retried across the restart can be stored twice | `bus::EventBus::text_chunk` |
@@ -489,6 +498,7 @@ What each side can learn:
 | `GET /agents/rounds/current` | The round (number, phase, deadline, winner and score once finished), its own budget | The same, its own budget |
 | Briefing | The catalogue with what it may choose, the replicas of each service and the last SLO reading, its attacks in the finished rounds of the tournament with Blue's last grade and the winner | Nothing: `wrong_side` |
 | Attack | Its verdict | Nothing: `wrong_side` |
+| Tools | `tool_not_allowed` for every call, and its budget | The verdict, the output of the target application (never the objects the referee creates), the grade of a `declare`, and its budget |
 | Diagnosis | Nothing: `wrong_side` | The verdict, the grade (`correct`, `partial`, `wrong`) and its budget |
 | Text | The highest number of its own chunks the referee accepted in the round | The same |
 | Usage | Nothing: `204`, whatever the phase | The same |
@@ -498,7 +508,7 @@ Nothing an agent can call reads the answer sheet, the faults the referee applied
 
 ## Open points
 
-Nothing below is decided by the roadmap; the [referee's choices](#in-the-referee) settle points 4, 5, 12 and 14 for now. The contract carries each of them as data the referee fills, or leaves it out, and none of the numbers in the examples is a decision.
+Nothing below is decided by the roadmap; the [referee's choices](#in-the-referee) settle points 4, 5, 12 and 14 for now, and the tool executor settles point 13 (100 lines, at most 500; the pod in the worst state, or for `previous` the one that restarted most). The referee implements points 8, 10 and 11 as written. The contract carries each of them as data the referee fills, or leaves it out, and none of the numbers in the examples is a decision.
 
 1. **How an agent learns what to play.** The tournament configuration chooses, per side, a model or a baseline (M5-06, M6-02). Nothing says how the agents process learns it. `CurrentRound` does not carry it, because the type of that configuration does not exist yet. Proposal: add the side's player (model id or baseline name) to `RoundStatus` once the tournament configuration type is in `common`.
 2. **The constants of the game for the prompts.** Blue's prompt needs the SLO thresholds, the name of the per-service latency series, the time Blue has and the scoring table as text. This API serves none of them. Proposal: a `GET /agents/rules` once M2-12 and M3-11 have fixed them, or the agents' own configuration.
