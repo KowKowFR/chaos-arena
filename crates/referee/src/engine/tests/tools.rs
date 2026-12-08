@@ -1035,6 +1035,58 @@ async fn a_call_the_record_refuses_runs_nothing_and_one_it_cannot_finish_is_answ
     assert!(game.published_calls().is_empty());
 }
 
+// --- The score ----------------------------------------------------------------------------
+
+#[tokio::test(start_paused = true)]
+async fn a_tool_call_counts_in_the_score_as_soon_as_it_is_published() {
+    let game = Game::scored(Arc::new(crate::scoring::ScoringRules::standard())).await;
+    let round = game.blue_to_play(1).await;
+    let before = game.score_updates().len();
+
+    // No time passes: no SLO sample comes between the calls.
+    game.engine
+        .tool(
+            Side::Blue,
+            round.id,
+            key(5),
+            request("scale", json!({ "service": "tasks", "replicas": 40 })),
+        )
+        .await
+        .unwrap();
+    let after_refusal = game.score_updates();
+    // `tasks` is not the target: a useless action.
+    game.engine
+        .tool(
+            Side::Blue,
+            round.id,
+            key(6),
+            request("restart", json!({ "service": "tasks" })),
+        )
+        .await
+        .unwrap();
+    let after_restart = game.score_updates();
+
+    assert_eq!(after_refusal.len(), before + 1);
+    assert_eq!(after_refusal.last().unwrap().round.blue, -5);
+    assert_eq!(after_restart.len(), before + 2);
+    assert_eq!(after_restart.last().unwrap().round.blue, -15);
+    assert_eq!(
+        game.store.rounds()[0].round.score,
+        after_restart.last().unwrap().round
+    );
+    let names = game.names();
+    assert_eq!(
+        &names[names.len() - 5..],
+        [
+            "tool.call",
+            "score.updated",
+            "tool.call",
+            "tool.result",
+            "score.updated"
+        ]
+    );
+}
+
 // --- What is recorded and published -----------------------------------------------------
 
 #[tokio::test(start_paused = true)]

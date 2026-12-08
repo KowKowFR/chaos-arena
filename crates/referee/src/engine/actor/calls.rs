@@ -22,6 +22,12 @@
 //!    change, publishes `tool.call` then `tool.result`, both dated when the
 //!    call returned, and answers every request waiting for it.
 //!
+//! After each call it publishes, the engine scores the round again, as it
+//! does after a diagnosis: a refused call or a useless action counts at
+//! once, not at the next SLO sample. The scoring judges whether an action
+//! was useless from the events; the engine records that flag with the end
+//! of the round.
+//!
 //! A request waits for the answer of its call ([`Ruled::Waiting`]); so does
 //! the same request sent again while the call runs: two requests with one
 //! key are answered one after the other, and the tool runs once.
@@ -196,6 +202,7 @@ impl Actor {
                     "tool call refused"
                 );
                 self.publish(round, now, EventPayload::ToolCall(call)).await;
+                self.rescore(now).await;
                 self.show_play();
                 Ok(Ruled::Answered(response))
             }
@@ -333,6 +340,11 @@ impl Actor {
                 if let Some(result) = result {
                     self.publish(round, now, EventPayload::ToolResult(result))
                         .await;
+                }
+                // Counted in the score at once, while the round is played;
+                // nothing is scored after its end.
+                if self.live().is_some_and(|live| live.round.id == round) {
+                    self.rescore(now).await;
                 }
                 answer.send_replace(Some(Ok(response)));
             }
