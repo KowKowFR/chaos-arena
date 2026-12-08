@@ -2,6 +2,8 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { createBrowserRouter } from "react-router";
 import { RouterProvider } from "react-router/dom";
+import { ApiProvider } from "./api/ApiProvider.tsx";
+import { createApiQueryClient } from "./api/client.ts";
 import { routes } from "./routing/routes.tsx";
 import "./styles/index.css";
 import { initTheme } from "./theme/theme.ts";
@@ -15,11 +17,15 @@ if (!container) {
   throw new Error("Root element #root is missing from index.html");
 }
 
-// Created once, outside React: the router owns the history subscription.
+// Created once, outside React: the router owns the history subscription,
+// the query client the cache of the referee's REST API.
 const router = createBrowserRouter(routes);
+const queryClient = createApiQueryClient();
 
 createRoot(container).render(
   <StrictMode>
-    <RouterProvider router={router} />
+    <ApiProvider client={queryClient}>
+      <RouterProvider router={router} />
+    </ApiProvider>
   </StrictMode>,
 );

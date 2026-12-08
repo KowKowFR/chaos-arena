@@ -47,6 +47,88 @@ export const en = {
     backHome: "Back to home",
   },
 
+  // --- Referee API (src/api): what a block shows while its data loads, when
+  // it could not be loaded and when it could not be refreshed. Shared by
+  // every screen, so the same situation reads the same everywhere. ---
+  api: {
+    loading: "Loading…",
+    // Replaces the loading label once an attempt failed and another follows.
+    stillTrying: "The referee is not answering. Trying again…",
+    retry: "Try again",
+    retrying: "Trying again…",
+    // Keyed by kind of failure (src/api/error.ts).
+    errors: {
+      unreachable: {
+        title: "The referee is not reachable",
+        text: "Nothing answered in its place. Check that the referee is running, then try again.",
+      },
+      timeout: {
+        title: "The referee did not answer in time",
+        text: "The request was given up. The referee may be busy or stuck: try again in a moment.",
+      },
+      server: {
+        title: "The referee failed",
+        text: "It could not serve the request. The cause is in its logs, not here.",
+      },
+      not_found: {
+        title: "Not found",
+        text: "The referee has nothing at this address. It may be another version than this app.",
+      },
+      rejected: {
+        title: "The referee refused the request",
+        text: "It cannot serve the request as it was sent.",
+      },
+      invalid_response: {
+        title: "Unexpected answer",
+        text: "What came back is not what this app expects. Another server may have answered in place of the referee, or the two are different versions.",
+      },
+      aborted: {
+        title: "Request cancelled",
+        text: "The request was cancelled before it was answered.",
+      },
+    },
+    // Keyed by error code (ErrorCode in src/types), where the code says more
+    // than the kind of failure does. Any other code gets the wording of its
+    // kind.
+    codes: {
+      tournament_not_found: {
+        title: "This tournament does not exist",
+        text: "The referee knows no tournament with this id. The link may be wrong, or its data was reset.",
+      },
+      round_not_found: {
+        title: "This round does not exist",
+        text: "The referee knows no round with this id. The link may be wrong, or its data was reset.",
+      },
+      tournament_running: {
+        title: "A tournament is already running",
+        text: "The referee plays one tournament at a time. Wait for the current one to end, or follow it on the Live screen.",
+      },
+      series_full: {
+        title: "This series is full",
+        text: "The series already holds as many tournaments as it can. Pick another series.",
+      },
+      invalid_config: {
+        title: "The configuration was refused",
+        text: "It breaks a rule of the referee, named below.",
+      },
+      unavailable: {
+        title: "The referee is unavailable",
+        text: "It cannot serve requests right now, for instance while it starts or stops. Try again in a moment.",
+      },
+    },
+    // A request that changes something got no usable answer: it may have
+    // gone through.
+    unknownOutcome: {
+      title: "No answer from the referee",
+      text: "The request may have gone through all the same: check the Live screen before sending it again.",
+    },
+    // The message of the referee's error body, written for people.
+    refereeSaid: (message: string) => `The referee says: ${message}`,
+    // Above data that stays on screen after a refresh failed.
+    staleSince: (reason: string, time: string) =>
+      `${reason}. Showing what was loaded at ${time}.`,
+  },
+
   // --- Home (src/screens/home) ---
   home: {
     title: "Home",
