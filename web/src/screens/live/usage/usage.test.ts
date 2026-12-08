@@ -266,25 +266,31 @@ describe("creditsUsedPercent", () => {
   it("is the share of the monthly allowance used", () => {
     expect(creditsUsedPercent(SAMPLE_CREDITS)).toBe(23.4);
     expect(
-      creditsUsedPercent({ usedMicroUsd: 0, includedMicroUsd: 100_000_000 }),
+      creditsUsedPercent({
+        used_micro_usd: 0,
+        included_micro_usd: 100_000_000,
+      }),
     ).toBe(0);
   });
 
   it("stops at 100 % when the allowance is exceeded", () => {
     expect(
       creditsUsedPercent({
-        usedMicroUsd: 130_000_000,
-        includedMicroUsd: 100_000_000,
+        used_micro_usd: 130_000_000,
+        included_micro_usd: 100_000_000,
       }),
     ).toBe(100);
   });
 
   it("has no share when the allowance is not known", () => {
     expect(
-      creditsUsedPercent({ usedMicroUsd: 5_000_000, includedMicroUsd: null }),
+      creditsUsedPercent({
+        used_micro_usd: 5_000_000,
+        included_micro_usd: null,
+      }),
     ).toBeNull();
     expect(
-      creditsUsedPercent({ usedMicroUsd: 5_000_000, includedMicroUsd: 0 }),
+      creditsUsedPercent({ used_micro_usd: 5_000_000, included_micro_usd: 0 }),
     ).toBeNull();
   });
 });

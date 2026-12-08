@@ -20,6 +20,7 @@ import {
 import { ingest, liveStore, type LiveEvent } from "../../../live/index.ts";
 import { initialLiveState } from "../../../live/store.ts";
 import { renderApp } from "../../../test/renderApp.tsx";
+import { samples } from "../../../types/generated/samples.ts";
 import { playSampleMatch } from "../demo/playSampleMatch.ts";
 import { UsageCard } from "./UsageCard.tsx";
 import styles from "./UsageCard.module.css";
@@ -243,7 +244,10 @@ describe("UsageCard, the monthly credits", () => {
   it("show the amount used against the monthly allowance when they are given", () => {
     render(
       <UsageCard
-        credits={{ usedMicroUsd: 23_400_000, includedMicroUsd: 100_000_000 }}
+        credits={{
+          used_micro_usd: 23_400_000,
+          included_micro_usd: 100_000_000,
+        }}
       />,
     );
 
@@ -251,10 +255,20 @@ describe("UsageCard, the monthly credits", () => {
     expect(bar(styles.credits)?.style.width).toBe("23.4%");
   });
 
+  it("take the budget of the usage API as it is served", () => {
+    // `budget` of GET /api/usage, from the samples of the Rust serializer.
+    const [budget] = samples.CreditBudget;
+
+    render(<UsageCard credits={budget} />);
+
+    expect(figure("API credits this month")).toHaveTextContent("$0.31 / $100");
+    expect(bar(styles.credits)?.style.width).toBe("0.3%");
+  });
+
   it("show the amount used alone when the allowance is not known", () => {
     render(
       <UsageCard
-        credits={{ usedMicroUsd: 5_000_000, includedMicroUsd: null }}
+        credits={{ used_micro_usd: 5_000_000, included_micro_usd: null }}
       />,
     );
 

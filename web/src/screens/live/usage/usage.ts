@@ -7,6 +7,7 @@
  * the agents' own estimates, in millionths of a US dollar.
  */
 import type { LiveState, UsageTotals } from "../../../live/index.ts";
+import type { CreditBudget } from "../../../types/index.ts";
 
 /** All the tokens of `usage`: input, output, cache writes and cache reads. */
 export function totalTokens(usage: UsageTotals | null): number {
@@ -170,31 +171,32 @@ export function createTournamentUsageSelector(): (
 }
 
 /**
- * The monthly API credits, as `GET /api/usage` serves them (`budget`, a
- * `CreditBudget`: `used_micro_usd`, `included_micro_usd`).
+ * The monthly API credits: what the card reads of the `budget` of
+ * `GET /api/usage`, which can be passed as it is. `used_micro_usd` is an
+ * estimate, like the costs it adds up; `included_micro_usd` is `null` when
+ * the referee was not told the allowance of the plan.
  */
-export type MonthlyCredits = {
-  /** Credits used this month. An estimate, like the costs it adds up. */
-  usedMicroUsd: number;
-  /** Credits the plan includes per month; `null` when the referee was not told. */
-  includedMicroUsd: number | null;
-};
+export type MonthlyCredits = Pick<
+  CreditBudget,
+  "used_micro_usd" | "included_micro_usd"
+>;
 
 /**
  * SAMPLE DATA, for the sample round of `/live?demo=1` only: the month of the
  * mockup ($23.40 used out of $100) before the rounds played on screen.
  */
 export const SAMPLE_CREDITS: MonthlyCredits = {
-  usedMicroUsd: 23_400_000,
-  includedMicroUsd: 100_000_000,
+  used_micro_usd: 23_400_000,
+  included_micro_usd: 100_000_000,
 };
 
 /** Share of the monthly credits used, in percent, between 0 and 100. */
 export function creditsUsedPercent(credits: MonthlyCredits): number | null {
-  if (credits.includedMicroUsd === null || credits.includedMicroUsd <= 0) {
+  const included = credits.included_micro_usd;
+  if (included === null || included <= 0) {
     return null;
   }
-  const share = (credits.usedMicroUsd / credits.includedMicroUsd) * 100;
+  const share = (credits.used_micro_usd / included) * 100;
   return Number(Math.min(100, Math.max(0, share)).toFixed(1));
 }
 

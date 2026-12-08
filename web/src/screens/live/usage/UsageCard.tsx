@@ -36,9 +36,9 @@ const selectIsSample = (state: LiveState) =>
 
 interface UsageCardProps {
   /**
-   * The monthly API credits: the `budget` of `GET /api/usage`. The live
-   * stream says nothing about them and the screen does not read the API
-   * yet, so it passes nothing and the card says the credits are not
+   * The monthly API credits: the `budget` of `GET /api/usage`, as served.
+   * The live stream says nothing about them and the screen does not read
+   * the API yet, so it passes nothing and the card says the credits are not
    * available: an amount is never shown as if it were known.
    */
   credits?: MonthlyCredits | null;
@@ -87,7 +87,8 @@ export function UsageCard({ credits = null }: UsageCardProps) {
     (isSample
       ? {
           ...SAMPLE_CREDITS,
-          usedMicroUsd: SAMPLE_CREDITS.usedMicroUsd + tournament.costMicroUsd,
+          used_micro_usd:
+            SAMPLE_CREDITS.used_micro_usd + tournament.costMicroUsd,
         }
       : null);
   const monthPercent = month === null ? null : creditsUsedPercent(month);
@@ -149,11 +150,11 @@ export function UsageCard({ credits = null }: UsageCardProps) {
               <span className={styles.missing}>{t.credits.unavailable}</span>
             ) : (
               <span className={`tabular-nums ${styles.figure}`}>
-                {month.includedMicroUsd === null
-                  ? t.credits.used(formatUsd(month.usedMicroUsd))
+                {month.included_micro_usd === null
+                  ? t.credits.used(formatUsd(month.used_micro_usd))
                   : t.credits.of(
-                      formatUsd(month.usedMicroUsd),
-                      formatUsdShort(month.includedMicroUsd),
+                      formatUsd(month.used_micro_usd),
+                      formatUsdShort(month.included_micro_usd),
                     )}
               </span>
             )}
