@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
-import type { CreditBudget } from "../../types/index.ts";
-import { budgetView } from "./budget.ts";
+import { samples } from "../../types/generated/samples.ts";
+import type { CreditBalance, CreditBudget } from "../../types/index.ts";
+import { balanceView, budgetView } from "./budget.ts";
 
 function budget(
   used: number,
@@ -16,6 +17,51 @@ function budget(
     balance: null,
   };
 }
+
+// The prepaid credits of the samples: $200 from December 8, seen eight
+// hours in with six rounds finished, and at the instant they start.
+const [seen, fresh] = samples.CreditBalance as CreditBalance[];
+
+describe("balanceView", () => {
+  it("fills the ring with the share of the amount used and passes on the projection", () => {
+    const view = balanceView(seen);
+
+    expect(view.amount).toBe(200_000_000);
+    expect(view.used).toBe(610_000);
+    expect(view.left).toBe(199_390_000);
+    expect(view.since).toBe("2026-12-08T00:00:00Z");
+    expect(view.ring).toBeCloseTo(0.00305);
+    expect(view.perDay).toBe(1_830_000);
+    expect(view.roundsFinished).toBe(6);
+    expect(view.perRound).toBe(90_000);
+    expect(view.roundsLeft).toBe(2215);
+    expect(view.usedUp).toBe(false);
+  });
+
+  it("has nothing to project before a round is finished", () => {
+    const view = balanceView(fresh);
+
+    expect(view.ring).toBe(0);
+    expect(view.left).toBe(view.amount);
+    expect(view.perDay).toBeNull();
+    expect(view.perRound).toBeNull();
+    expect(view.roundsLeft).toBeNull();
+    expect(view.usedUp).toBe(false);
+  });
+
+  it("says the credits are used up once nothing is left, the ring full", () => {
+    const view = balanceView({
+      ...seen,
+      used_micro_usd: 212_000_000,
+      left_micro_usd: 0,
+      rounds_left: 0,
+    });
+
+    expect(view.ring).toBe(1);
+    expect(view.usedUp).toBe(true);
+    expect(view.roundsLeft).toBe(0);
+  });
+});
 
 describe("budgetView with an allowance", () => {
   it("fills the ring and the bar with the share of the allowance used", () => {

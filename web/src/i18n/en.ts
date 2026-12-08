@@ -1600,7 +1600,8 @@ export const en = {
       empty: "No model call in this period yet.",
     },
 
-    // The monthly API credits.
+    // The API credits: the prepaid balance when the referee is told one
+    // (`budget.balance`), otherwise the month.
     budget: {
       title: "Budget",
       credits: "API credits this month",
@@ -1617,6 +1618,29 @@ export const en = {
       overPace:
         "At this pace, the allowance runs out before the end of the month.",
       noRollover: "Credits do not roll over.",
+
+      // Prepaid credits: an amount bought once, counted from a day, which
+      // does not reset.
+      prepaid: {
+        credits: "API credits",
+        usedOf: (used: string, amount: string, day: string) =>
+          `${used} used of ${amount} since ${day}`,
+        left: (left: string) => `${left} left`,
+        gauge: (percent: string) => `${percent} of the API credits used`,
+        pace: "Spending",
+        perDay: (amount: string) => `${amount} a day`,
+        roundsLeft: "Rounds left at the average",
+        about: (rounds: string) => `about ${rounds}`,
+        // Under the rounds left: the average they are counted with.
+        average: (cost: string, rounds: number, day: string) =>
+          rounds === 1
+            ? `${cost} for the one round finished on the credits since ${day}.`
+            : `${cost} a round on average, over the ${rounds} rounds finished on the credits since ${day}.`,
+        noAverage:
+          "No round finished on the credits yet, so no average to count the rounds left with.",
+        usedUp: "By this estimate, the credits are used up.",
+        bill: "Estimated from the agents' own costs: the bill is the one in the Claude Console.",
+      },
     },
 
     // "Blue efficiency by model".
