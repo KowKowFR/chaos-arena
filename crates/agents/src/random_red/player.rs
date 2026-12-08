@@ -122,9 +122,10 @@ pub struct Turn {
     pub outcome: TurnOutcome,
 }
 
-/// What a failed request means for the player.
+/// What a failed request means for a Red player. Shared with the
+/// model-driven Red agent, which talks to the referee the same way.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Failure {
+pub(crate) enum Failure {
     /// The round moved on without the request.
     OutOfTurn,
     /// The key or the client is wrong.
@@ -136,7 +137,7 @@ enum Failure {
 }
 
 impl Failure {
-    fn of(error: &RefereeError) -> Self {
+    pub(crate) fn of(error: &RefereeError) -> Self {
         match error {
             RefereeError::OutOfTurn { .. } => Self::OutOfTurn,
             RefereeError::Unauthorized { .. }
@@ -153,6 +154,76 @@ impl Failure {
 /// The pause that follows `pause`.
 fn next_pause(pause: Duration) -> Duration {
     pause.saturating_mul(2).min(MAX_PAUSE)
+}
+
+/// Waits until the referee waits for the side of `referee`, and returns
+/// that state (see [`wait_for_turn`] for `after` and `poll`).
+///
+/// A referee that cannot be reached is asked again, after a pause that
+/// starts at `first_pause` and doubles up to 30 seconds, for as long as it
+/// takes. Only an error that waiting cannot fix is returned: a key the
+/// referee rejects, or a client that cannot send anything.
+pub(crate) async fn wait_patiently<R>(
+    referee: &R,
+    after: Option<Cursor>,
+    poll: Duration,
+    first_pause: Duration,
+) -> Result<CurrentRound, RefereeError>
+where
+    R: Referee + ?Sized,
+{
+    let mut pause = first_pause;
+    loop {
+        match wait_for_turn(referee, after.clone(), poll).await {
+            Ok(current) => return Ok(current),
+            Err(error) if Failure::of(&error) == Failure::Fatal => return Err(error),
+            Err(error) => {
+                warn!(
+                    error = %error,
+                    pause_ms = pause.as_millis(),
+                    "could not ask the referee whose turn it is; asking again"
+                );
+                tokio::time::sleep(pause).await;
+                pause = next_pause(pause);
+            }
+        }
+    }
+}
+
+/// Sends one request, and sends it again, unchanged, while no usable answer
+/// comes back and `resend_limit` resends are not used up. The pause before
+/// the first resend is `first_pause`; it doubles after each one, up to 30
+/// seconds.
+///
+/// `request` must build the same request every time, idempotency key
+/// included: the referee then answers it once whatever the number of copies.
+pub(crate) async fn send_patiently<T, F, Fut>(
+    resend_limit: u32,
+    first_pause: Duration,
+    mut request: F,
+) -> Result<T, RefereeError>
+where
+    F: FnMut() -> Fut,
+    Fut: Future<Output = Result<T, RefereeError>>,
+{
+    let mut pause = first_pause;
+    let mut resends = 0;
+    loop {
+        match request().await {
+            Err(error) if Failure::of(&error) == Failure::Transient && resends < resend_limit => {
+                resends += 1;
+                warn!(
+                    error = %error,
+                    resend = resends,
+                    pause_ms = pause.as_millis(),
+                    "no answer from the referee; sending the same request again"
+                );
+                tokio::time::sleep(pause).await;
+                pause = next_pause(pause);
+            }
+            answer => return answer,
+        }
+    }
 }
 
 /// The random Red baseline: a Red player that submits, in each round, a
@@ -237,27 +308,18 @@ impl<R: Referee> RandomRed<R> {
     /// Waits until the referee waits for Red. A referee that cannot be
     /// reached is asked again, with a pause, for as long as it takes.
     async fn wait_for_red(&self) -> Result<CurrentRound, RandomRedError> {
-        let mut pause = self.config.resend_pause;
-        loop {
-            match wait_for_turn(&self.referee, self.after.clone(), self.config.poll).await {
-                Ok(current) if current.side != Side::Red => {
-                    return Err(RandomRedError::NotRed { side: current.side });
-                }
-                Ok(current) => return Ok(current),
-                Err(error) if Failure::of(&error) == Failure::Fatal => {
-                    return Err(RandomRedError::Referee(error));
-                }
-                Err(error) => {
-                    warn!(
-                        error = %error,
-                        pause_ms = pause.as_millis(),
-                        "random Red could not ask the referee whose turn it is; asking again"
-                    );
-                    tokio::time::sleep(pause).await;
-                    pause = next_pause(pause);
-                }
-            }
+        let current = wait_patiently(
+            &self.referee,
+            self.after.clone(),
+            self.config.poll,
+            self.config.resend_pause,
+        )
+        .await
+        .map_err(RandomRedError::Referee)?;
+        if current.side != Side::Red {
+            return Err(RandomRedError::NotRed { side: current.side });
         }
+        Ok(current)
     }
 
     /// Plays Red's turn in `round`.
@@ -342,32 +404,12 @@ impl<R: Referee> RandomRed<R> {
 
     /// Sends one request, and sends it again, unchanged, while no usable
     /// answer comes back and the limit is not reached.
-    async fn send<T, F, Fut>(&self, mut request: F) -> Result<T, RefereeError>
+    async fn send<T, F, Fut>(&self, request: F) -> Result<T, RefereeError>
     where
         F: FnMut() -> Fut,
         Fut: Future<Output = Result<T, RefereeError>>,
     {
-        let mut pause = self.config.resend_pause;
-        let mut resends = 0;
-        loop {
-            match request().await {
-                Err(error)
-                    if Failure::of(&error) == Failure::Transient
-                        && resends < self.config.resend_limit =>
-                {
-                    resends += 1;
-                    warn!(
-                        error = %error,
-                        resend = resends,
-                        pause_ms = pause.as_millis(),
-                        "random Red got no answer from the referee; sending the same request again"
-                    );
-                    tokio::time::sleep(pause).await;
-                    pause = next_pause(pause);
-                }
-                answer => return answer,
-            }
-        }
+        send_patiently(self.config.resend_limit, self.config.resend_pause, request).await
     }
 
     /// The end of a turn whose request failed with `error`.

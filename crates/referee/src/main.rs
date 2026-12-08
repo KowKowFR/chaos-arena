@@ -4,8 +4,15 @@ use std::sync::Arc;
 
 use anyhow::Context;
 use referee::bus::{EventBus, PgEventStore, Settings};
+use referee::cluster::{Cluster, KubeCluster, UnavailableCluster, ARENA_NAMESPACE};
+use referee::engine::{
+    self, slo, Clock, Deps, Engine, LogOnlySync, NoScoring, PgGameStore, PrometheusSlo,
+};
+use referee::faults::Catalogue;
+use referee::tools::prometheus::HttpPrometheus;
 use referee::{db, server, telemetry, AppState, Config};
 use tokio::net::TcpListener;
+use tokio::sync::watch;
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
@@ -19,9 +26,15 @@ async fn main() -> anyhow::Result<()> {
     let addr = listener
         .local_addr()
         .context("failed to read the listening address")?;
+    let agents_listener = TcpListener::bind(config.agents_listen_addr)
+        .await
+        .with_context(|| format!("failed to listen on {}", config.agents_listen_addr))?;
+    let agents_addr = agents_listener
+        .local_addr()
+        .context("failed to read the listening address of the agent API")?;
 
-    // The address is taken first: it is checked at once, while the database
-    // may take a while to answer.
+    // The addresses are taken first: they are checked at once, while the
+    // database may take a while to answer.
     let pool = db::connect(&config.database_url)
         .await
         .context("cannot connect to PostgreSQL")?;
@@ -37,18 +50,72 @@ async fn main() -> anyhow::Result<()> {
             ..Settings::default()
         },
     );
-    let app = referee::app(AppState::new(config, pool.clone(), events.clone()));
+    let cluster: Arc<dyn Cluster> = match KubeCluster::connect(ARENA_NAMESPACE).await {
+        Ok(cluster) => Arc::new(cluster),
+        Err(error) => {
+            tracing::warn!(%error, "no Kubernetes configuration: every operation on the cluster will fail");
+            Arc::new(UnavailableCluster::new(error.to_string()))
+        }
+    };
+    if config.agent_keys.is_none() {
+        tracing::warn!(
+            "RED_AGENT_KEY and BLUE_AGENT_KEY are not set: the agent API refuses every request"
+        );
+    }
+    let engine = Engine::start(Deps {
+        store: Arc::new(PgGameStore::new(pool.clone())),
+        cluster,
+        // A client of its own, with a short evaluation timeout: a reading
+        // never waits behind a heavy query of Blue's `promql`.
+        slo: Arc::new(PrometheusSlo::new(Arc::new(
+            HttpPrometheus::new(&config.prometheus_url)
+                .context("cannot build the client of Prometheus")?
+                .with_timeout(slo::QUERY_TIMEOUT),
+        ))),
+        sync: Arc::new(LogOnlySync),
+        scoring: Arc::new(NoScoring),
+        events: events.clone(),
+        clock: Clock::system(),
+        settings: engine::Settings::default(),
+        thresholds: config.slo_thresholds,
+        catalogue: Catalogue::standard(),
+    })
+    .await
+    .context("cannot restore the state of the game")?;
+
+    let state = AppState::new(config, pool.clone(), events.clone(), engine.clone());
+    let app = referee::app(state.clone());
+    let agents_app = referee::agents_app(state);
+
+    // One signal stops both listeners: the open live streams and the held
+    // requests of the agents are ended first, so that neither keeps a
+    // listener waiting.
+    let (stopping, stop) = watch::channel(false);
+    tokio::spawn({
+        let events = events.clone();
+        let engine = engine.clone();
+        async move {
+            server::closing_streams(shutdown, events).await;
+            engine.release_waits();
+            stopping.send_replace(true);
+        }
+    });
+    let stopped = |mut stop: watch::Receiver<bool>| async move {
+        // An error means the sender is gone, which only happens once it sent.
+        let _ = stop.wait_for(|stopping| *stopping).await;
+    };
 
     tracing::info!(%addr, "listening");
-    server::serve(
-        listener,
-        app,
-        server::closing_streams(shutdown, events.clone()),
+    tracing::info!(addr = %agents_addr, "agent API listening");
+    tokio::try_join!(
+        server::serve(listener, app, stopped(stop.clone())),
+        server::serve(agents_listener, agents_app, stopped(stop)),
     )
-    .await
     .context("server failed")?;
-    // Every request is answered: what the agents said last is stored before
-    // the database is let go.
+    // Every request is answered: the engine stops where the game stands, to
+    // be resumed by the next start, and what the agents said last is stored
+    // before the database is let go.
+    engine.shutdown().await;
     events.shutdown().await;
     pool.close().await;
     tracing::info!("stopped");

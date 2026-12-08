@@ -13,13 +13,14 @@
   --tx: #0B0C0F;        /* primary text, primary button background */
   --mu: #5B616E;        /* secondary text (passes 4.5:1 on --bg and --sf) */
 
-  /* Semantic */
-  --re: #E5484D;        /* Red side: attack, errors, degraded */
-  --bl: #3E63DD;        /* Blue side: defence, primary data series */
-  --gr: #2F9E68;        /* healthy SLO, success, allowed */
-  --am: #C9761F;        /* thresholds, warnings, sample-data badges */
-  --reS: #E5484D14;     /* Red tint (badges, selected cards, chart area) */
-  --blS: #3E63DD14;     /* Blue tint */
+  /* Semantic. As text, each passes 4.5:1 on --bg, --sf, --sf2 and on its own
+     tints over them (DESIGN.md §3, web/src/styles/contrast.test.ts). */
+  --re: #BA162A;        /* Red side: attack, errors, degraded */
+  --bl: #3456CF;        /* Blue side: defence, primary data series */
+  --gr: #036F44;        /* healthy SLO, success, allowed */
+  --am: #925001;        /* thresholds, warnings, sample-data badges */
+  --reS: #BA162A14;     /* Red tint (badges, selected cards, chart area) */
+  --blS: #3456CF14;     /* Blue tint */
 
   /* Elevation */
   --sh: 0 1px 2px #0B0C0F0A, 0 12px 32px #0B0C0F12;

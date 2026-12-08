@@ -1,0 +1,73 @@
+/* Model donut (design/reference/06-usage.dc.html): a 150 px donut and its
+   legend side by side, 20 px apart, the legend under it when narrow. */
+.body {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 20px;
+  margin-top: 18px;
+}
+
+.donut {
+  flex: none;
+}
+
+.track {
+  stroke: var(--sf2);
+}
+
+.total {
+  fill: var(--tx);
+  font-family: var(--font-sans);
+}
+
+.unit {
+  fill: var(--mu);
+  font-family: var(--font-sans);
+}
+
+.legend {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 140px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.row {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 13.5px;
+}
+
+.name {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+/* The color of the slice: 8 px, radius 3, as a side chip. */
+.dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 3px;
+}
+
+.percent {
+  font-family: var(--font-mono);
+  white-space: nowrap;
+}
+
+.role {
+  margin-top: 2px;
+  padding-left: 16px;
+  color: var(--mu);
+  font-size: 12px;
+}

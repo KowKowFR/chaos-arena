@@ -615,6 +615,10 @@ export const en = {
         dropped: "Earlier lines are no longer shown.",
         // What a screen reader hears when a line is complete.
         announce: (name: string, line: string) => `${name}: ${line}`,
+        // Red's reasoning while its round is played. Fixed blocks: the same
+        // whatever Red wrote, they say nothing of it, not even its length.
+        masked: "████████ ██████ ███ ███████",
+        maskedLabel: "Hidden until the round is over.",
       },
 
       // Red's attack, at the top of its terminal: a key and its value.
@@ -1228,11 +1232,447 @@ export const en = {
   // --- Replay (src/screens/replay) ---
   replay: {
     title: "Replay",
+    loading: "Loading the round…",
+    // The link above the title.
+    back: "Tournament results",
+
+    // Without a round in the URL (the sidebar link): the read API cannot
+    // list rounds, so the screen sends the reader to the results.
+    noRound: {
+      title: "Choose a round to replay",
+      text: "A replay opens from the results of a tournament: pick a round there to step through it.",
+      action: "Go to the results",
+    },
+
+    // Header: the line above the title, the title and its two pills
+    // (src/screens/replay/header.ts).
+    eyebrow: "Replay",
+    eyebrowRound: (round: string) => `Replay · Round ${round}`,
+    headings: {
+      lost: "Why Blue lost this round",
+      won: "How Blue won this round",
+      forfeit: "Why Red forfeited this round",
+      noWinner: "Why this round had no winner",
+      running: "This round is still being played",
+    },
+    winner: {
+      red: "Won by Red",
+      blue: "Won by Blue",
+      none: "No winner",
+      running: "In progress",
+    },
+    fault: (fault: string, target: string) => `${fault} · ${target}`,
+    noAttack: "No attack applied",
+    secretAttack: "Fault hidden until the end",
+    // Under the header while the round is played.
+    running: {
+      text: "Only Blue's steps are shown while the round is played: Red's attack and reasoning stay secret until it is over. This page updates by itself.",
+      live: "Watch it live",
+    },
+
+    // The player card (src/screens/replay/Player.tsx).
+    player: {
+      label: "Round playback",
+      previous: "Previous step",
+      // A toggle: pressed while the replay plays.
+      play: "Play",
+      next: "Next step",
+      // "Step 4 of 9", the number in the primary color.
+      step: "Step",
+      of: (total: number) => `of ${total}`,
+      clock: (time: string, limit: string) => `${time} / ${limit}`,
+      clockSpoken: (time: string, limit: string) =>
+        `Round clock ${time} of ${limit}`,
+      steps: "Steps of the round",
+      // Accessible name of a step pill, which shows the time only.
+      pill: (time: string, actor: string, title: string) =>
+        `${time}, ${actor}: ${title}`,
+      // Said by a screen reader when the reader changes the step.
+      announce: (
+        position: number,
+        total: number,
+        time: string,
+        actor: string,
+        title: string,
+      ) => `Step ${position} of ${total}, ${time}, ${actor}: ${title}`,
+      empty: {
+        running:
+          "Blue has not called a tool yet. Its steps appear here as the round goes on.",
+        finished: "This round has no step to replay.",
+      },
+    },
+
+    // Keyed by actor (Actor in src/types).
+    actors: {
+      red: "Red",
+      blue: "Blue",
+      referee: "Referee",
+    },
+
+    // Title of a step (src/screens/replay/title.ts). The log has none: these
+    // only name what the step is.
+    titles: {
+      attack: (fault: string, target: string) =>
+        `Attack · ${fault} on ${target}`,
+      attackUnknown: "Attack",
+      about: (label: string, target: string) => `${label} · ${target}`,
+      promql: "Prometheus query",
+      pods: "Pods",
+      logs: "Logs",
+      events: "Events",
+      describe: "Description",
+      // What `describe` reads: "pod tasks-7d9f".
+      described: (kind: string, name: string) => `${kind} ${name}`,
+      rolloutHistory: "Rollout history",
+      restart: "Restart",
+      scale: "Scale",
+      rollback: "Rollback",
+      memoryLimit: "Memory limit",
+      diagnosis: "Diagnosis",
+      diagnosisAttempt: (attempt: number) => `Diagnosis ${attempt}`,
+      diagnosed: (fault: string, service: string) => `${fault} on ${service}`,
+      unknownTool: (tool: string) => `Unknown tool · ${tool}`,
+      finished: (outcome: string) => `Round finished · ${outcome}`,
+    },
+
+    // The pill at the top of the step card (src/screens/replay/verdict.ts).
+    verdicts: {
+      applied: "Applied",
+      allowed: "Allowed",
+      refused: "Refused",
+      useless: "Useless action",
+      failed: "Failed",
+      running: "Waiting for the result",
+      noResult: "No result",
+      // Keyed by grade (DiagnosisOutcome in src/types).
+      grades: {
+        correct: "Correct diagnosis",
+        partial: "Partial diagnosis",
+        wrong: "Wrong diagnosis",
+      },
+      graded: (grade: string) => `Diagnosis: ${grade}`,
+      won: "Won by Blue",
+      lost: "Lost by Blue",
+      noWinner: "No winner",
+    },
+
+    // The text of the step card under its title.
+    statement: {
+      // An agent wrote nothing before the step.
+      none: "Nothing was written before this step.",
+      // The referee writes nothing: what it ruled at the end, keyed by
+      // outcome (RoundOutcome in src/types).
+      ruling: {
+        recovered:
+          "Blue's diagnosis was correct and the SLOs came back to green.",
+        open_timed_out:
+          "The target was not calm in time, so no attack was applied.",
+        attack_timed_out: "Red applied no attack in time.",
+        in_progress_timed_out:
+          "Time ran out before Blue gave a correct diagnosis.",
+        recovering_timed_out:
+          "Blue's diagnosis was correct, but the SLOs stayed red until the end.",
+      },
+      over: "The round is over.",
+      answerSheet: (fault: string, target: string) =>
+        `Red's answer sheet: ${fault} on ${target}.`,
+    },
+
+    // The code panel of the step card (src/screens/replay/panel.ts). Calls
+    // are printed as on the Live screen (src/format/command.ts).
+    panel: {
+      call: "Call sent to the referee",
+      attack: "Attack sent to the referee",
+      // Before the result, for screen readers only.
+      result: "Result:",
+      // Kind tags, keyed by ToolTag (src/format/command.ts), and Red's.
+      tags: {
+        promql: "promql",
+        k8s: "k8s",
+        logs: "logs",
+        action: "action",
+        declare: "declare",
+        unknown: "unknown",
+        attack: "attack",
+      },
+      // The intensity has no unit: the log does not say which one.
+      attackLine: (kind: string, target: string, intensity: number | null) =>
+        intensity === null
+          ? `type=${kind} target=${target}`
+          : `type=${kind} target=${target} intensity=${intensity}`,
+      why: (text: string) => `why: ${text}`,
+      applied: "accepted and applied",
+      running: "running…",
+      noResult: "no result recorded",
+      noOutput: "(no output)",
+      error: "error:",
+      refused: "refused",
+      refusal: (reason: string, message: string) =>
+        message === "" ? reason : `${reason}: ${message}`,
+      // Keyed by refusal reason (RefusalReason in src/types).
+      reasons: {
+        tool_not_allowed: "tool not allowed",
+        invalid_arguments: "invalid arguments",
+        out_of_bounds: "out of bounds",
+        call_budget_exhausted: "call budget exhausted",
+        action_limit_reached: "action limit reached",
+        attempts_exhausted: "no diagnosis attempt left",
+      },
+      // Keyed by grade (DiagnosisOutcome in src/types).
+      grades: {
+        correct: "correct",
+        partial: "partial",
+        wrong: "wrong",
+      },
+      // After the grade of a diagnosis: "Packet loss on tasks · attempt 1 ·
+      // 2 attempts left".
+      graded: (diagnosis: string, attempt: string, left: string) =>
+        `${diagnosis} · ${attempt} · ${left}`,
+      diagnosis: (fault: string, service: string) => `${fault} on ${service}`,
+      attempt: (number: string) => `attempt ${number}`,
+      attemptsLeft: (left: number) => {
+        if (left === 0) {
+          return "no attempt left";
+        }
+        return left === 1 ? "1 attempt left" : `${left} attempts left`;
+      },
+    },
+
+    // The side card with the score after the step.
+    points: {
+      title: "Points at this step",
+      red: "Red",
+      blue: "Blue",
+    },
+
+    // The side card with the analysis of the round.
+    analysis: {
+      title: "Analysis",
+      none: "No analysis has been recorded for this round.",
+      running: "No analysis while the round is being played.",
+    },
+
+    // Keyed by fault kind (FaultKind in src/types).
+    faults: {
+      pod_kill: "Pod killed",
+      network_latency: "Network latency",
+      packet_loss: "Packet loss",
+      http_error: "Error responses",
+      cpu_stress: "CPU saturated",
+      memory_stress: "Memory saturated",
+      bad_config: "Bad configuration",
+      scale_to_zero: "Service stopped",
+    },
+    // How a round ended, keyed by outcome (RoundOutcome in src/types).
+    outcomes: {
+      recovered: "Back to green",
+      open_timed_out: "Target never calm",
+      attack_timed_out: "No attack in time",
+      in_progress_timed_out: "No correct diagnosis in time",
+      recovering_timed_out: "SLOs stayed red",
+    },
   },
 
   // --- Usage (src/screens/usage) ---
   usage: {
     title: "Usage",
+    // The two lines of the header. The screen name above is the <h1>.
+    eyebrow: "Claude usage · plan API credits",
+    heading: "Tokens and credits",
+    loading: "Loading the usage…",
+
+    // The segmented control, keyed by period (UsagePeriod in src/types).
+    periods: {
+      label: "Period",
+      round: "This round",
+      tournament: "This tournament",
+      month: "This month",
+    },
+
+    sides: {
+      red: "Red",
+      blue: "Blue",
+    },
+    // Amber badge next to every cost: the agents' own estimates.
+    estimate: "Estimate",
+    none: "–",
+    percent: (value: number) => `${value}%`,
+    // A share that is not zero but rounds to 0%.
+    lessThanOne: "<1%",
+
+    // State of the live stream, next to the tokens; keyed by status.
+    live: {
+      open: "live",
+      connecting: "connecting…",
+      reconnecting: "reconnecting…",
+      closed: "offline",
+    },
+
+    // Where the report stands, keyed by TournamentStatus.
+    statuses: {
+      running: "in progress",
+      finished: "finished",
+      stopped: "stopped",
+    },
+
+    // The four figures at the top.
+    kpis: {
+      tokens: "Tokens consumed",
+      credits: "Credits used",
+      perWin: "Tokens per won round",
+      rate: "Current rate",
+      rateUnit: "tok/s",
+      rateWindow: "Tokens per second over the last minute.",
+      // Under "Tokens consumed".
+      round: (number: string, status: string) => `Round ${number} · ${status}`,
+      noRound: "No round played yet",
+      tournament: (played: number, total: number, status: string) =>
+        `${played} of ${total} rounds · ${status}`,
+      noTournament: "No tournament played yet",
+      month: (tournaments: number, rounds: number) =>
+        `${tournaments === 1 ? "1 tournament" : `${tournaments} tournaments`} · ${rounds === 1 ? "1 round" : `${rounds} rounds`}`,
+      // Under "Credits used".
+      sideCosts: (red: string, blue: string) => `Red ${red} · Blue ${blue}`,
+      noCall: "No model call yet",
+      // Under "Tokens per won round".
+      perWinPeriod: "Blue, average over the period",
+      noWin: "No round resolved yet",
+    },
+
+    // The stacked token chart.
+    chart: {
+      title: {
+        round: (number: string) => `Cumulative tokens · round ${number}`,
+        roundNone: "Cumulative tokens",
+        tournament: (name: string) => `Tokens per round · ${name}`,
+        tournamentNone: "Tokens per round",
+        month: (month: string) => `Tokens per day · ${month}`,
+        // A tournament without a name, by the day it was created.
+        unnamed: (day: string) => `tournament of ${day}`,
+      },
+      label: "Tokens over the period, Blue stacked above Red",
+      legend: "Sides",
+      roundAxis: (number: string) => `R${number}`,
+      empty: "No tokens used in this period yet.",
+      // Text alternative: sentences put one after the other.
+      summary: {
+        empty: "No tokens used in this period yet.",
+        round: (number: string, red: string, blue: string) =>
+          `Running total of round ${number}: Red ${red} tokens, Blue ${blue} tokens.`,
+        rounds: (count: number, red: string, blue: string) =>
+          `Over ${count === 1 ? "1 round" : `${count} rounds`}: Red ${red} tokens, Blue ${blue} tokens.`,
+        days: (count: number, red: string, blue: string) =>
+          `Over ${count === 1 ? "1 day" : `${count} days`}: Red ${red} tokens, Blue ${blue} tokens.`,
+        peakRound: (number: string, tokens: string) =>
+          `Round ${number} used the most: ${tokens} tokens.`,
+        peakDay: (day: string, tokens: string) =>
+          `${day} used the most: ${tokens} tokens.`,
+      },
+    },
+
+    // The model donut.
+    models: {
+      title: "Breakdown by model",
+      center: "tokens",
+      label: (parts: string) => `Tokens by model: ${parts}`,
+      part: (model: string, percent: string) => `${model} ${percent}`,
+      emptyLabel: "Tokens by model: no model call",
+      // The sides that called the model.
+      roles: {
+        red: "Red",
+        blue: "Blue",
+        both: "Red and Blue",
+      },
+      empty: "No model call in this period yet.",
+    },
+
+    // The monthly API credits.
+    budget: {
+      title: "Budget",
+      credits: "API credits this month",
+      of: (used: string, included: string) => `${used} of ${included}`,
+      used: (used: string) => `${used} used`,
+      noAllowance: "Allowance not configured on the referee",
+      resets: (day: string) => `Resets on ${day}`,
+      gauge: (percent: string) => `${percent} of this month's API credits used`,
+      gaugeNoAllowance: (used: string) =>
+        `${used} of API credits used this month, no allowance configured`,
+      projection: "End-of-month projection",
+      tooEarly: "Too early in the month to project.",
+      usedUp: "The monthly allowance is used up.",
+      overPace:
+        "At this pace, the allowance runs out before the end of the month.",
+      noRollover: "Credits do not roll over.",
+    },
+
+    // "Blue efficiency by model".
+    efficiency: {
+      title: "Blue efficiency by model",
+      subtitle: "Tokens spent per resolved round · lower is better",
+      resolves: (percent: number, rounds: number) =>
+        `Resolves ${percent}% of ${rounds === 1 ? "1 round" : `${rounds} rounds`}`,
+      noRound: "No finished round counted yet",
+      noResolved: (rounds: number) => `No round resolved out of ${rounds}`,
+      empty: "No model played Blue in this period.",
+    },
+
+    // The rotating list of the latest model calls.
+    calls: {
+      title: "Recent calls",
+      live: "live",
+      call: (side: string, model: string) => `${side} · ${model}`,
+      tokens: (tokens: string) => `${tokens} tok`,
+      // The whole list, as assistive technology reads it: it does not move.
+      listLabel: "Latest model calls, newest first",
+      full: (side: string, model: string, tokens: string, time: string) =>
+        `${side}, ${model}, ${tokens} tokens, at ${time}`,
+      empty: "No model call in this period yet.",
+    },
+
+    // The per-round table.
+    table: {
+      title: (name: string) => `Per-round detail · ${name}`,
+      titleNone: "Per-round detail",
+      monthNote: "Latest tournament of the month",
+      columns: {
+        round: "Round",
+        fault: "Fault",
+        red: "Red tokens",
+        blue: "Blue tokens",
+        volume: "Volume",
+        cost: "Cost",
+        winner: "Winner",
+      },
+      // Red's attack is served once the round is finished.
+      hidden: "hidden until the end",
+      noAttack: "no attack",
+      volume: (total: string, red: number, blue: number) =>
+        `${total} tokens: Red ${red}%, Blue ${blue}%`,
+      noTokens: "no tokens",
+      winners: {
+        red: "Red",
+        blue: "Blue",
+        playing: "in progress",
+        none: "no winner",
+      },
+      empty: "No round played yet.",
+    },
+
+    // Keyed by fault kind (FaultKind in src/types).
+    faults: {
+      pod_kill: "Pod killed",
+      network_latency: "Network latency",
+      packet_loss: "Packet loss",
+      http_error: "Error responses",
+      cpu_stress: "CPU saturated",
+      memory_stress: "Memory saturated",
+      bad_config: "Bad configuration",
+      scale_to_zero: "Service stopped",
+    },
+
+    // Under the page: what the numbers are.
+    notes:
+      "Costs and credits are the agents' own estimates, not an invoice. Tokens count input, output, cache writes and cache reads. Tokens per won round divides all of Blue's tokens, lost rounds included, by the rounds it resolved. The current rate counts the tokens received over the last minute.",
   },
 
   // --- Brand (src/screens/brand): internal page showing the design tokens ---
