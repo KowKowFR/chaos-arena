@@ -1,8 +1,9 @@
 /**
- * Text of the terminal. Commands are built from arguments chosen by a model
- * and outputs come from a cluster an adversary has tampered with: both are
- * shown as plain text, and nothing in them may hide, reorder or overwrite
- * what is around it.
+ * Text that comes from the players, made safe to print. Commands are built
+ * from arguments chosen by a model, reasoning is written by one, and outputs
+ * come from a cluster an adversary has tampered with: all of it is shown as
+ * plain text, and nothing in it may hide, reorder or overwrite what is
+ * around it.
  */
 
 /**

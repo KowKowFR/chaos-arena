@@ -1,6 +1,6 @@
 /** Words of the terminal for values of the stream, with a safe fallback. */
+import { clip, singleLine } from "../../../format/text.ts";
 import { messages } from "../../../i18n/index.ts";
-import { clip, singleLine } from "./text.ts";
 
 const t = messages.live.searches;
 
