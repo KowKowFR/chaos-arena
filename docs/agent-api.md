@@ -322,7 +322,9 @@ Response, `TextAck`: `{ "last_seq": 3 }`, the highest `seq` accepted from this s
 - **Lost**: when an agent gives up on a chunk, it goes on with the next number. The referee accepts the gap: a `seq` greater than `last_seq` is appended whatever the distance. That text is missing from the stream, and an older chunk that arrives later is dropped.
 - **Batching**: an agent does not send one request per token. It collects the deltas of its model and sends at most one chunk per 100 ms (`TextSequencer` numbers them).
 - **Never blocking**: text decides nothing. An agent logs a failure of this endpoint and carries on; it never stops a round over it.
-- An empty `text` or a `seq` of `0` gets `400 invalid_request`.
+- An empty `text` or a `seq` of `0` gets `400 invalid_request`, and so does a `text` of more than 16 KiB (16,384 bytes of UTF-8). The agents send at most 2,000 characters a chunk, 8,000 bytes at most.
+- **Phases**: a chunk for the round being played is accepted until the deadline of its phase. From the deadline on, and for any other round that exists, the answer is `409 round_finished`, a chunk sent twice included.
+- **Red's text is sealed**: it names Red's attack, so the referee does not stream it before the round is finished. It keeps it, then stores it whole right before the end of the round (the `round.phase` event to `finished`), each `agent.text` event dated when its text began. Blue's text is streamed as it comes.
 
 ## `POST /agents/usage`
 
@@ -414,6 +416,7 @@ Nothing that reveals Red's attack may reach Blue before the round is finished:
 - The grade of a diagnosis says `correct`, `partial` or `wrong` and nothing more.
 - The observation tools show the target application, not the referee's work: `describe` is limited to deployments and pods, and the outputs of `pods`, `events` and `describe` must not show the objects the referee creates to inject a fault. This is a requirement on M3-07.
 - The spectator event stream (`/api/live`) is not part of this API and must not be reachable with a side key.
+- Red's reasoning text names its attack in its own words. It reaches the spectator stream only once the round is finished (see the text endpoint), so it is not in the referee's record or on the stream while the round is played.
 
 ## The fake referee
 
@@ -439,7 +442,7 @@ It has no clock, no scoring and no simulated cluster. It does not serve HTTP: te
 
 ## In the referee
 
-The round engine (`crates/referee/src/engine/`) implements `GET /agents/rounds/current`, the briefing, the attack and the diagnosis; the tools, the text and the usage endpoints answer `not_found` until their issues. Where this contract leaves a choice to the referee, it made these, all in one place of the code:
+The round engine (`crates/referee/src/engine/`) implements `GET /agents/rounds/current`, the briefing, the attack and the diagnosis. The text endpoint is `routes/agents/text.rs` over the event bus (`EventBus::text_chunk`); the tools and the usage endpoints answer `not_found` until their issues. Where this contract leaves a choice to the referee, it made these, all in one place of the code:
 
 | Point | The referee's choice | Where |
 | --- | --- | --- |
@@ -452,6 +455,10 @@ The round engine (`crates/referee/src/engine/`) implements `GET /agents/rounds/c
 | Same kind twice | Refused (`kind_unavailable`), unless the tournament allows a single kind of fault: it is then played every round | `engine::rules::AttackRules` |
 | A request at the deadline | Ruled on with the referee's clock when the engine takes it; from the deadline of the phase on it gets `round_finished`. The transitions a request causes are dated at that instant | `engine/actor.rs` |
 | A correct diagnosis whose fault cannot be lifted | `500`, nothing recorded, the attempt not used: the same request can be sent again | `engine/actor.rs` |
+| Text and the phase | Judged on the status the engine shows (the round, its phase and the deadline of the phase) and the engine's clock, without waiting for the engine, which may be busy with the cluster; a round that is not the one shown is looked up in the record | `routes/agents/text.rs` |
+| Limits on text | At most 16 KiB of UTF-8 per chunk; no rate limit: the bus batches the text of a side every 100 ms whatever the pace of the chunks | `routes/agents/text.rs` |
+| Text numbering | The highest `seq` of each side is kept in memory, for the 8 most recent rounds. After a restart of the referee the next chunk of a round is accepted whatever its number, so a chunk retried across the restart can be stored twice | `bus::EventBus::text_chunk` |
+| Red's text | Held off the stream until the round is finished, then stored right before its end (`round.phase` to `finished`, or `round.finished`), at most 1 MiB per round. A restart of the referee in the middle of a round loses what was held, rather than show it early | `bus` (`sealed.rs`) |
 
 What each side can learn:
 
@@ -461,13 +468,14 @@ What each side can learn:
 | Briefing | The catalogue with what it may choose, the replicas of each service and the last SLO reading, its attacks in the finished rounds of the tournament with Blue's last grade and the winner | Nothing: `wrong_side` |
 | Attack | Its verdict | Nothing: `wrong_side` |
 | Diagnosis | Nothing: `wrong_side` | The verdict, the grade (`correct`, `partial`, `wrong`) and its budget |
+| Text | The highest number of its own chunks the referee accepted in the round | The same |
 | Errors | The phase and the round number, never anything about the attack | The same |
 
 Nothing an agent can call reads the answer sheet, the faults the referee applied, the events or the SLO samples of the stream.
 
 ## Open points
 
-Nothing below is decided by the roadmap; the [referee's choices](#in-the-referee) settle points 4, 5 and 14 for now. The contract carries each of them as data the referee fills, or leaves it out, and none of the numbers in the examples is a decision.
+Nothing below is decided by the roadmap; the [referee's choices](#in-the-referee) settle points 4, 5, 12 and 14 for now. The contract carries each of them as data the referee fills, or leaves it out, and none of the numbers in the examples is a decision.
 
 1. **How an agent learns what to play.** The tournament configuration chooses, per side, a model or a baseline (M5-06, M6-02). Nothing says how the agents process learns it. `CurrentRound` does not carry it, because the type of that configuration does not exist yet. Proposal: add the side's player (model id or baseline name) to `RoundStatus` once the tournament configuration type is in `common`.
 2. **The constants of the game for the prompts.** Blue's prompt needs the SLO thresholds, the name of the per-service latency series, the time Blue has and the scoring table as text. This API serves none of them. Proposal: a `GET /agents/rules` once M2-12 and M3-11 have fixed them, or the agents' own configuration.
