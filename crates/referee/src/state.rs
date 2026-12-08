@@ -4,6 +4,7 @@ use std::sync::Arc;
 
 use sqlx::PgPool;
 
+use crate::bus::EventBus;
 use crate::config::Config;
 
 /// What handlers can reach through `axum::extract::State<AppState>`.
@@ -21,15 +22,21 @@ pub struct AppState {
     /// The connection pool of the referee's database. Pass it to the queries
     /// of [`crate::db`] as `&state.db`. Clones share the same connections.
     pub db: PgPool,
+    /// The event bus: where everything a round produces is published
+    /// (`state.events.publish(..)`, `state.events.text(..)`), and what the
+    /// live stream is served from. Clones are the same bus.
+    pub events: EventBus,
 }
 
 impl AppState {
-    /// Builds the state from the validated configuration and the connection
-    /// pool opened from it (see [`crate::db::connect`]).
-    pub fn new(config: Config, db: PgPool) -> Self {
+    /// Builds the state from the validated configuration, the connection
+    /// pool opened from it (see [`crate::db::connect`]) and the event bus
+    /// started on that pool (see [`crate::bus`]).
+    pub fn new(config: Config, db: PgPool, events: EventBus) -> Self {
         Self {
             config: Arc::new(config),
             db,
+            events,
         }
     }
 }
@@ -44,7 +51,7 @@ mod tests {
         let config = test_support::config();
         let db = crate::db::connect_lazy(&config.database_url).unwrap();
 
-        let state = AppState::new(config.clone(), db);
+        let state = AppState::new(config.clone(), db, EventBus::in_memory().0);
 
         assert_eq!(*state.config, config);
     }
@@ -66,5 +73,28 @@ mod tests {
         clone.db.close().await;
 
         assert!(state.db.is_closed());
+    }
+
+    #[tokio::test]
+    async fn clones_share_the_event_bus() {
+        use crate::bus::testing::{at, phase, round_id};
+
+        let (events, store) = EventBus::in_memory();
+        let state = test_support::state_with(events);
+        let mut subscriber = state.events.subscribe();
+
+        let clone = state.clone();
+        let event = clone
+            .events
+            .publish(
+                round_id(1),
+                at("2026-12-07T14:45:08Z"),
+                phase(common::Phase::Attack),
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(*subscriber.try_recv().unwrap(), event);
+        assert_eq!(store.events(), [event]);
     }
 }

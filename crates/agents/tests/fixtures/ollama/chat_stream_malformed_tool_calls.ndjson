@@ -1,0 +1,3 @@
+{"model":"llama3.2","created_at":"2025-07-07T20:22:19.184789Z","message":{"role":"assistant","content":"","tool_calls":[{"function":{"name":"restart_everything","arguments":{}}},{"function":{"name":"logs","arguments":"{\"service\": \"tasks\"}"}},{"function":{"name":"logs","arguments":"{\"service\": \"noti"}}]},"done":false}
+{"model":"llama3.2","created_at":"2025-07-07T20:22:19.190112Z","message":{"role":"assistant","content":"","tool_calls":[{"id":"call_x9","function":{"name":"scale","arguments":{"replicas":"three"}}},{"function":{}}]},"done":false}
+{"model":"llama3.2","created_at":"2025-07-07T20:22:19.19314Z","message":{"role":"assistant","content":""},"done_reason":"stop","done":true}
