@@ -9,8 +9,9 @@
 //!
 //! # Secrecy
 //!
-//! [`rounds`] reads Red's attack of finished rounds only: the answer sheet
-//! of a round being played is never read for the read API.
+//! [`rounds`] reads Red's attack, and the facts the scoring stored with the
+//! end of a round, for finished rounds only: the answer sheet of a round
+//! being played is never read for the read API.
 
 use std::collections::HashMap;
 
@@ -22,7 +23,7 @@ use sqlx::types::{Json, Uuid};
 use sqlx::{PgExecutor, Row};
 
 use super::{diagnoses, from_stored, parse_name, to_bigint, DbError};
-use crate::read_api::rounds::RoundRecord;
+use crate::read_api::rounds::{RoundRecord, ScoringFacts};
 use crate::read_api::usage::{BucketTokens, CallGroup};
 
 /// A set of rounds.
@@ -47,6 +48,21 @@ pub enum CallScope {
     RoundsOpenedBetween(Timestamp, Timestamp),
     /// The calls the referee received in `[start, end)`.
     ReceivedBetween(Timestamp, Timestamp),
+}
+
+/// The tournaments of `series`, oldest first: the matchups the results of
+/// any of them show.
+pub async fn series_tournaments(
+    db: impl PgExecutor<'_>,
+    series: &str,
+) -> Result<Vec<TournamentId>, DbError> {
+    let ids: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT id FROM tournaments WHERE config->>'series' = $1 ORDER BY created_at, id",
+    )
+    .bind(series)
+    .fetch_all(db)
+    .await?;
+    Ok(ids.into_iter().map(TournamentId).collect())
 }
 
 /// The most recently created tournament, among those created in
@@ -93,15 +109,17 @@ pub async fn count_tournaments_created(
     from_stored("count", count)
 }
 
-/// The rounds of `scope` in the order they were opened, each with Red's
-/// attack and the instant it was applied when the round is finished. The
-/// diagnoses ([`diagnoses`]), the usage and the scoring facts are left
+/// The rounds of `scope` in the order they were opened. A finished round
+/// comes with Red's attack, the instant it was applied and the facts the
+/// scoring stored with its end (migration `0003`); a round being played
+/// with none of them. The diagnoses ([`diagnoses`]) and the usage are left
 /// empty.
 ///
 /// The attack was applied when the round entered `in_progress`: the instant
 /// of its `red.attack` or `round.phase` event, the first of the two, which
 /// carry the referee's clock like the other instants of the round; without
-/// either event, when the attack was stored.
+/// either event, when the attack was stored. The detection time runs from
+/// there to `rounds.detected_at`.
 pub async fn rounds(
     db: impl PgExecutor<'_>,
     scope: RoundScope,
@@ -120,7 +138,14 @@ pub async fn rounds(
                                AND (e.type = 'red.attack' \
                                     OR (e.type = 'round.phase' \
                                         AND e.data->>'phase' = 'in_progress'))), \
-                            a.created_at) END AS attacked_at \
+                            a.created_at) END AS attacked_at, \
+                        CASE WHEN r.phase = 'finished' THEN r.detected_at END AS detected_at, \
+                        CASE WHEN r.phase = 'finished' THEN r.attack_effective END \
+                            AS attack_effective, \
+                        CASE WHEN r.phase = 'finished' THEN \
+                            (SELECT count(*) FROM tool_calls t \
+                             WHERE t.round_id = r.id AND t.useless) \
+                        ELSE 0 END AS useless_actions \
                  FROM rounds r \
                  LEFT JOIN attacks a ON a.round_id = r.id AND r.phase = 'finished' \
                  WHERE ",
@@ -370,9 +395,25 @@ fn record_from_row(row: &PgRow) -> Result<RoundRecord, DbError> {
         })
         .transpose()?;
 
+    let attacked_at: Option<Timestamp> = row.try_get("attacked_at")?;
+    let detected_at: Option<Timestamp> = row.try_get("detected_at")?;
+    let detection_ms = attacked_at
+        .zip(detected_at)
+        .and_then(|(attacked, detected)| {
+            u64::try_from((detected - attacked).num_milliseconds()).ok()
+        });
+
     Ok(RoundRecord {
         attack,
-        attacked_at: row.try_get::<Option<Timestamp>, _>("attacked_at")?,
+        attacked_at,
+        scoring: ScoringFacts {
+            detection_ms,
+            attack_effective: row.try_get("attack_effective")?,
+            useless_actions: from_stored(
+                "useless_actions",
+                row.try_get::<i64, _>("useless_actions")?,
+            )?,
+        },
         ..RoundRecord::new(round)
     })
 }

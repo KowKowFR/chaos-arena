@@ -47,11 +47,14 @@ use crate::state::AppState;
     paths(
         super::models::catalogue,
         super::tournaments::create,
+        super::results::tournament_results,
+        super::log::round_log,
         super::usage::report,
     ),
     tags(
         (name = "models", description = "The models a tournament can be played with."),
         (name = "tournaments", description = "Creating a tournament and reading its results."),
+        (name = "rounds", description = "One round, step by step."),
         (name = "usage", description = "The tokens and the credits the agents spent."),
     )
 )]
@@ -146,13 +149,15 @@ mod tests {
     use axum::http::{Method, Request, StatusCode};
     use common::read_api::{
         AiPlayer, BluePlayer, ErrorBody, ErrorCode, RedPlayer, Tournament, TournamentConfig,
-        UsagePeriod,
+        TournamentResults, UsagePeriod,
     };
     use serde_json::{json, Value};
     use tower::ServiceExt;
 
     use super::{document, plain_doc_links};
     use crate::models;
+    use crate::read_api::log::tests as log_tests;
+    use crate::read_api::results::matchup;
     use crate::read_api::usage::tests as usage_tests;
     use crate::test_support::state;
 
@@ -252,6 +257,12 @@ mod tests {
                 "post",
                 &["201", "400", "409", "422", "500"],
             ),
+            (
+                "/api/tournaments/{id}/results",
+                "get",
+                &["200", "400", "404", "500"],
+            ),
+            ("/api/rounds/{id}/log", "get", &["200", "400", "404", "500"]),
             ("/api/usage", "get", &["200", "400", "404", "500"]),
         ];
 
@@ -295,6 +306,18 @@ mod tests {
         month.period = UsagePeriod::Month;
         month.tournament = None;
         month.tournament_rounds.clear();
+        let inputs = usage_tests::tournament_inputs();
+        let results = TournamentResults {
+            tournament_id: tournament.id,
+            matchups: vec![
+                matchup(stopped.clone(), &[]),
+                matchup(
+                    inputs.tournament.clone().unwrap(),
+                    &inputs.tournament_rounds,
+                ),
+            ],
+        };
+        let [finished_log, running_log] = log_tests::logs();
 
         let values = [
             ("ModelCatalogue", serde_json::to_value(models::catalogue())),
@@ -309,6 +332,9 @@ mod tests {
                 serde_json::to_value(usage_tests::tournament_inputs().report()),
             ),
             ("UsageReport", serde_json::to_value(month.report())),
+            ("TournamentResults", serde_json::to_value(&results)),
+            ("RoundLog", serde_json::to_value(&finished_log)),
+            ("RoundLog", serde_json::to_value(&running_log)),
             (
                 "ErrorBody",
                 serde_json::to_value(ErrorBody::new(ErrorCode::InvalidConfig, "rounds")),
@@ -351,6 +377,23 @@ mod tests {
         assert!(validator
             .validate_named("BluePlayer", &runbook_with_a_red_kind)
             .is_err());
+
+        // Inside a step, which flattens its detail.
+        let [finished_log, _] = log_tests::logs();
+        let log = serde_json::to_value(&finished_log).unwrap();
+        assert!(validator.validate_named("RoundLog", &log).is_ok());
+        let mut unknown_in_step = log.clone();
+        unknown_in_step["steps"][0]["colour"] = json!("red");
+        let mut unknown_type = log.clone();
+        unknown_type["steps"][0]["type"] = json!("paused");
+        let mut missing_detail = log;
+        missing_detail["steps"][1]
+            .as_object_mut()
+            .unwrap()
+            .remove("useless");
+        for value in [unknown_in_step, unknown_type, missing_detail] {
+            assert!(validator.validate_named("RoundLog", &value).is_err());
+        }
     }
 
     /// The part of JSON Schema the description uses, enough to check a
@@ -384,18 +427,24 @@ mod tests {
                 .ok_or(format!("unknown reference {reference}"))
         }
 
-        /// The properties an object schema declares, through references and
-        /// `allOf`.
-        fn declared(&self, schema: &'a Value) -> Result<Vec<&'a str>, String> {
+        /// The properties an object schema declares for `value`, through
+        /// references, `allOf`, and the branch of a `oneOf` that `value`
+        /// matches.
+        fn declared(&self, schema: &'a Value, value: &Value) -> Result<Vec<&'a str>, String> {
             if let Some(reference) = schema["$ref"].as_str() {
-                return self.declared(self.resolve(reference)?);
+                return self.declared(self.resolve(reference)?, value);
             }
             let mut names: Vec<&str> = schema["properties"]
                 .as_object()
                 .map(|properties| properties.keys().map(String::as_str).collect())
                 .unwrap_or_default();
             for part in schema["allOf"].as_array().into_iter().flatten() {
-                names.extend(self.declared(part)?);
+                names.extend(self.declared(part, value)?);
+            }
+            for branch in schema["oneOf"].as_array().into_iter().flatten() {
+                if self.validate(branch, value, false, "$").is_ok() {
+                    names.extend(self.declared(branch, value)?);
+                }
             }
             Ok(names)
         }
@@ -519,7 +568,7 @@ mod tests {
                     value.as_object(),
                     keywords.contains_key("properties") || keywords.contains_key("allOf"),
                 ) {
-                    let declared = self.declared(schema)?;
+                    let declared = self.declared(schema, value)?;
                     if let Some(extra) = object
                         .keys()
                         .find(|name| !declared.contains(&name.as_str()))

@@ -20,7 +20,7 @@ use common::read_api::{
 
 use super::error::ReadApiError;
 use crate::engine::Clock;
-use crate::read_api::usage::{self, UsageError};
+use crate::read_api::usage;
 use crate::state::AppState;
 
 pub(super) fn router() -> Router<AppState> {
@@ -66,18 +66,8 @@ pub(super) async fn report(
     let query = parse(raw.as_deref())
         .map_err(|message| ReadApiError::new(ErrorCode::InvalidRequest, message))?;
 
-    match usage::report(&state.db, query, Clock::system().now()).await {
-        Ok(report) => Ok(Json(report)),
-        Err(error @ UsageError::RoundNotFound(_)) => Err(ReadApiError::new(
-            ErrorCode::RoundNotFound,
-            error.to_string(),
-        )),
-        Err(error @ UsageError::TournamentNotFound(_)) => Err(ReadApiError::new(
-            ErrorCode::TournamentNotFound,
-            error.to_string(),
-        )),
-        Err(UsageError::Db(error)) => Err(ReadApiError::internal(Box::new(error))),
-    }
+    let report = usage::report(&state.db, query, Clock::system().now()).await?;
+    Ok(Json(report))
 }
 
 /// The longest part of a parameter name repeated in an error message.

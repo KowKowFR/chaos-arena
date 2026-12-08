@@ -19,21 +19,30 @@
 //! | yes | Red | yes | `recovering_timed_out` |
 //! | yes | Red | no | `in_progress_timed_out` |
 //!
+//! # The facts of the scoring
+//!
+//! [`ScoringFacts`] are what the scoring engine decided: stored with the
+//! end of a finished round, scored live from the events of a round being
+//! played ([`live_facts`]).
+//!
 //! # Secrecy
 //!
 //! The loader reads Red's attack only for a finished round, and the summary
 //! is [redacted](RoundSummary::redacted): the answer sheet of a round being
-//! played never leaves the database.
+//! played never leaves the database. Its live facts (the detection, the
+//! useless actions) are live values of the contract, like its score: for
+//! spectators, as the live stream, which no agent reaches.
 
 use chrono::TimeDelta;
 use common::read_api::{RoundOutcome, RoundSummary, UsageBySide};
-use common::{Attack, DiagnosisOutcome, GradedDiagnosis, Phase, Round, Side, Timestamp};
+use common::{Attack, DiagnosisOutcome, Event, GradedDiagnosis, Phase, Round, Side, Timestamp};
+
+use crate::scoring::{score_round, RoundScore, ScoringRules};
 
 /// What the scoring engine decided about a round, as the read API serves it.
 ///
-/// The scoring engine (M3-11) computes these facts; until its integration
-/// stores them with the round, a round has the default: not detected, no
-/// judgement on the attack, no useless action.
+/// Without a scoring (a tournament recorded without rules) a round has the
+/// default: not detected, no judgement on the attack, no useless action.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct ScoringFacts {
     /// From the attack being applied to the detection, in milliseconds.
@@ -147,6 +156,26 @@ impl RoundRecord {
     pub fn is_resolved(&self) -> bool {
         self.outcome().is_some_and(RoundOutcome::is_resolved)
     }
+}
+
+/// The scoring of a round from its stored events, with the rules of its
+/// tournament, as the engine scored it live; `None` for a tournament without
+/// rules.
+#[must_use]
+pub fn score(events: &[Event], rules: Option<&ScoringRules>) -> Option<RoundScore> {
+    rules.map(|rules| score_round(events, None, rules))
+}
+
+/// The facts of a round being played, from the scoring of its events so
+/// far: the detection and the useless actions until now. Whether the attack
+/// is effective is only known at the end, and secret until then.
+#[must_use]
+pub fn live_facts(scored: Option<&RoundScore>) -> ScoringFacts {
+    scored.map_or_else(ScoringFacts::default, |scored| ScoringFacts {
+        detection_ms: scored.detection_ms,
+        attack_effective: None,
+        useless_actions: scored.useless_actions(),
+    })
 }
 
 #[cfg(test)]
@@ -362,5 +391,44 @@ pub(crate) mod tests {
         assert_eq!(summary.useless_actions, 1);
         let json = serde_json::to_string(&summary).unwrap();
         assert!(!json.contains("Blue often blames"), "{json}");
+    }
+
+    #[test]
+    fn without_rules_a_round_is_not_scored_and_has_no_live_fact() {
+        let rules = crate::scoring::ScoringRules::standard();
+
+        assert_eq!(super::score(&[], None), None);
+        assert!(super::score(&[], Some(&rules)).is_some());
+        assert_eq!(super::live_facts(None), ScoringFacts::default());
+    }
+
+    #[test]
+    fn the_live_facts_are_the_detection_and_the_useless_actions_so_far() {
+        let useless = common::ToolCallId(Uuid::from_u128(5));
+        let scored = crate::scoring::RoundScore {
+            score: Score { red: 3, blue: 20 },
+            lines: Vec::new(),
+            steps: Vec::new(),
+            outcome: None,
+            attack_applied_at: Some(at("2026-12-07T14:46:00Z")),
+            detected_at: Some(at("2026-12-07T14:46:30Z")),
+            detection_ms: Some(30_000),
+            recovery_ms: None,
+            breached_ms: 12_000,
+            attack_effective: Some(true),
+            useless_calls: vec![useless, useless],
+            ignored: Vec::new(),
+        };
+
+        assert_eq!(
+            super::live_facts(Some(&scored)),
+            ScoringFacts {
+                detection_ms: Some(30_000),
+                // Known before the end once it is true, but secret until
+                // then.
+                attack_effective: None,
+                useless_actions: 2,
+            }
+        );
     }
 }

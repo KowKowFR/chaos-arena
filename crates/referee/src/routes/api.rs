@@ -15,16 +15,20 @@ use crate::state::AppState;
 
 mod error;
 mod live;
+mod log;
 mod models;
 pub(crate) mod openapi;
+mod results;
 mod tournaments;
 mod usage;
 
 pub(super) fn router() -> Router<AppState> {
     Router::new()
         .merge(live::router())
+        .merge(log::router())
         .merge(models::router())
         .merge(openapi::router())
+        .merge(results::router())
         .merge(tournaments::router())
         .merge(usage::router())
 }

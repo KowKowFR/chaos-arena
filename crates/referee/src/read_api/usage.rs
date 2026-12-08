@@ -55,6 +55,7 @@ use common::{RoundId, Side, Timestamp, TournamentId};
 use sqlx::PgPool;
 
 use super::rounds::RoundRecord;
+use super::ReadError;
 use crate::db::read_api::{self as queries, CallScope, RoundScope};
 use crate::db::{events, rounds, tournaments, DbError};
 
@@ -83,20 +84,6 @@ pub struct BucketTokens {
     pub side: Side,
     /// `total_tokens` of the calls of the side in the bucket.
     pub tokens: u64,
-}
-
-/// Why no report was served.
-#[derive(Debug, thiserror::Error)]
-pub enum UsageError {
-    /// The `round_id` of the query is not a round.
-    #[error("no round has the id {0}")]
-    RoundNotFound(RoundId),
-    /// The `tournament_id` of the query is not a tournament.
-    #[error("no tournament has the id {0}")]
-    TournamentNotFound(TournamentId),
-    /// The record could not be read.
-    #[error(transparent)]
-    Db(#[from] DbError),
 }
 
 /// What a usage report is computed from: the record of the period, read in
@@ -479,14 +466,14 @@ fn dense_points(
 ///
 /// # Errors
 ///
-/// [`UsageError::RoundNotFound`] and [`UsageError::TournamentNotFound`] for
-/// an id that names nothing, [`UsageError::Db`] when the record cannot be
+/// [`ReadError::RoundNotFound`] and [`ReadError::TournamentNotFound`] for
+/// an id that names nothing, [`ReadError::Db`] when the record cannot be
 /// read.
 pub async fn report(
     db: &PgPool,
     query: UsageQuery,
     now: Timestamp,
-) -> Result<UsageReport, UsageError> {
+) -> Result<UsageReport, ReadError> {
     let inputs = load(db, query, now).await?;
     Ok(inputs.report())
 }
@@ -500,7 +487,7 @@ pub async fn load(
     db: &PgPool,
     query: UsageQuery,
     now: Timestamp,
-) -> Result<UsageInputs, UsageError> {
+) -> Result<UsageInputs, ReadError> {
     let (month_start, month_end) = month_of(now);
     let mut tx = super::snapshot(db).await?;
 
@@ -510,7 +497,7 @@ pub async fn load(
             Some(id) => Some(
                 rounds::find(&mut *tx, id)
                     .await?
-                    .ok_or(UsageError::RoundNotFound(id))?,
+                    .ok_or(ReadError::RoundNotFound(id))?,
             ),
             None => rounds::latest(&mut *tx).await?.map(|stored| stored.round),
         },
@@ -530,7 +517,7 @@ pub async fn load(
         Some(id) => Some(
             tournaments::find(&mut *tx, id)
                 .await?
-                .ok_or(UsageError::TournamentNotFound(id))?,
+                .ok_or(ReadError::TournamentNotFound(id))?,
         ),
         None => None,
     };
@@ -539,12 +526,8 @@ pub async fn load(
     let mut tournament_rounds = Vec::new();
     let mut tournament_calls = Vec::new();
     if let Some(tournament) = &tournament {
-        let scope = RoundScope::Tournament(tournament.id);
-        tournament_rounds = queries::rounds(&mut *tx, scope).await?;
-        let diagnoses = queries::diagnoses(&mut *tx, scope).await?;
-        tournament_calls =
-            queries::call_groups(&mut *tx, CallScope::Tournament(tournament.id)).await?;
-        complete(&mut tournament_rounds, diagnoses, &tournament_calls);
+        (tournament_rounds, tournament_calls) =
+            super::records(&mut tx, RoundScope::Tournament(tournament.id)).await?;
     }
 
     // The rounds and the calls of the period.
@@ -567,14 +550,7 @@ pub async fn load(
         UsagePeriod::Tournament => (tournament_rounds.clone(), tournament_calls.clone()),
         UsagePeriod::Month => {
             let scope = RoundScope::OpenedBetween(month_start, month_end);
-            let mut records = queries::rounds(&mut *tx, scope).await?;
-            let diagnoses = queries::diagnoses(&mut *tx, scope).await?;
-            let calls = queries::call_groups(
-                &mut *tx,
-                CallScope::RoundsOpenedBetween(month_start, month_end),
-            )
-            .await?;
-            complete(&mut records, diagnoses, &calls);
+            let (records, _) = super::records(&mut tx, scope).await?;
             (records, Vec::new())
         }
     };
@@ -670,12 +646,8 @@ pub async fn load(
     })
 }
 
-/// Gives each record its diagnoses and the usage of its calls.
-fn complete(
-    records: &mut [RoundRecord],
-    mut diagnoses: HashMap<RoundId, Vec<common::GradedDiagnosis>>,
-    calls: &[CallGroup],
-) {
+/// The usage of each round of `calls`.
+pub(crate) fn usage_by_round(calls: &[CallGroup]) -> HashMap<RoundId, UsageBySide> {
     let mut usage: HashMap<RoundId, UsageBySide> = HashMap::new();
     for group in calls {
         add(
@@ -684,10 +656,7 @@ fn complete(
             &group.totals,
         );
     }
-    for record in records {
-        record.diagnoses = diagnoses.remove(&record.round.id).unwrap_or_default();
-        record.usage = usage.remove(&record.round.id).unwrap_or_default();
-    }
+    usage
 }
 
 #[cfg(test)]
