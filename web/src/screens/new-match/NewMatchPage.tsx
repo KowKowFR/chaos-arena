@@ -6,6 +6,7 @@ import { MatchFormProvider } from "./MatchFormProvider.tsx";
 import styles from "./NewMatchPage.module.css";
 import { RulesCard } from "./RulesCard.tsx";
 import { SideCard } from "./SideCard.tsx";
+import { SummaryBar } from "./SummaryBar.tsx";
 
 const t = messages.newMatch;
 
@@ -25,6 +26,9 @@ function MatchSetup({ catalogue }: { catalogue: ModelCatalogue }) {
       </div>
       <div className={`ca-up ${styles.delay3}`}>
         <RulesCard />
+      </div>
+      <div className={`ca-up ${styles.delay3}`}>
+        <SummaryBar />
       </div>
     </MatchFormProvider>
   );

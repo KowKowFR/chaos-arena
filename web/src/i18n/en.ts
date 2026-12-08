@@ -426,6 +426,15 @@ export const en = {
       unavailable: (connection: string) =>
         `${connection} is not available on the referee: pick another connection.`,
     },
+
+    // The referee plays one match at a time (409 tournament_running).
+    running: {
+      title: "A match is already running",
+      text: "The referee plays one match at a time. Follow the current one on the Live screen, or start this one once it is over.",
+      live: "Go to the Live screen",
+    },
+    // Next to a launch that got no usable answer: it may have started.
+    checkLive: "Check the Live screen",
   },
 
   // --- Live (src/screens/live) ---
