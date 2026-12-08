@@ -19,6 +19,7 @@ use crate::{FaultKind, Side};
     Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default, Serialize, Deserialize,
 )]
 #[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum Connection {
     /// The Claude API with a Console key, paid with the monthly API credits
@@ -46,6 +47,7 @@ wire_names!(Connection as "connection" {
 /// ```
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct AiPlayer {
     /// Identifier of the model: the `id` of a
     /// [`ModelInfo`](super::ModelInfo) of the catalogue, e.g.
@@ -81,6 +83,7 @@ impl AiPlayer {
 /// ```
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum RedPlayer {
     /// A model chooses the fault that should hurt most and justifies it.
@@ -120,6 +123,7 @@ impl RedPlayer {
 /// ```
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum BluePlayer {
     /// The on-call agent under evaluation: a model that investigates with
@@ -147,6 +151,7 @@ impl BluePlayer {
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(default)]
 pub struct BlueBudget {
     /// Tool calls per round. 30 when left out.
@@ -228,6 +233,7 @@ impl Default for BlueBudget {
 /// keeps its default, and the configuration the API returns shows it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct TournamentConfig {
     /// A label for people, e.g. `"Red AI vs Blue runbook"`. `null` when the
     /// tournament has none.

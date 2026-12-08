@@ -55,6 +55,16 @@
 //! tests only, explains how the bindings are checked against the real JSON and
 //! how to export a new type.
 //!
+//! # OpenAPI schemas
+//!
+//! With the feature `openapi`, the types of the [`read_api`] and the types
+//! they carry derive `utoipa::ToSchema`, next to their serde derives, and
+//! [`read_api::UsageQuery`] derives `utoipa::IntoParams`. The referee turns
+//! on the feature and builds the OpenAPI description of its read API from
+//! them; the other crates leave it off and do not depend on `utoipa`. A type
+//! added to the read API gets the derive too:
+//! `#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]`.
+//!
 //! # What is not here
 //!
 //! Only types and helpers that follow directly from them. The rules of the
@@ -66,6 +76,8 @@ mod diagnosis;
 mod event;
 mod fault;
 mod id;
+#[cfg(feature = "openapi")]
+mod openapi;
 pub mod read_api;
 mod round;
 mod score;

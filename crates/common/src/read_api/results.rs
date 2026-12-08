@@ -68,6 +68,7 @@ pub fn median(values: impl IntoIterator<Item = u64>) -> Option<u64> {
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct DefenceStats {
     /// Finished rounds in which an attack was applied.
     pub rounds: u32,
@@ -181,6 +182,7 @@ fn rate(count: u32, total: u32) -> Option<f64> {
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct FaultStats {
     /// The kind of fault.
     pub kind: FaultKind,
@@ -200,6 +202,7 @@ pub struct FaultStats {
 /// ```
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct AttackStats {
     /// Number of attacks per service. Services that were never attacked are
     /// absent. The values add up to the `rounds` of
@@ -248,6 +251,7 @@ impl AttackStats {
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct RoundsWon {
     /// Rounds won by Red.
     pub red: u32,
@@ -278,6 +282,7 @@ impl RoundsWon {
 /// here is paginated.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct MatchupResults {
     /// The tournament: its players, its rules, where it stands.
     pub tournament: Tournament,
@@ -388,6 +393,7 @@ impl MatchupResults {
 /// strip from it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct TournamentResults {
     /// The tournament of the URL.
     pub tournament_id: TournamentId,

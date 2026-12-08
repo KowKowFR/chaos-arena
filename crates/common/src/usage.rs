@@ -29,6 +29,7 @@ use crate::{RoundId, Side};
 /// ```
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct LlmUsage {
     /// The round the call was made for.
     pub round_id: RoundId,

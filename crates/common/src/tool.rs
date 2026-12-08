@@ -144,6 +144,29 @@ impl fmt::Display for ToolName {
     }
 }
 
+/// An open vocabulary: a string in the schema, not an enum.
+#[cfg(feature = "openapi")]
+impl utoipa::PartialSchema for ToolName {
+    fn schema() -> utoipa::openapi::RefOr<utoipa::openapi::schema::Schema> {
+        crate::openapi::open_vocabulary(
+            "The name of a tool an agent asked the referee to run. The catalogue has six \
+             observation tools (`promql`, `pods`, `logs`, `events`, `describe`, \
+             `rollout_history`), four action tools (`restart`, `scale`, `rollback`, \
+             `set_memory_limit`) and `declare`, Blue's diagnosis. The vocabulary is open: a \
+             call to a tool that does not exist is recorded under the name the agent sent, \
+             and refused.",
+            Self::KNOWN.iter().map(Self::as_str),
+        )
+    }
+}
+
+#[cfg(feature = "openapi")]
+impl utoipa::ToSchema for ToolName {
+    fn name() -> std::borrow::Cow<'static, str> {
+        std::borrow::Cow::Borrowed("ToolName")
+    }
+}
+
 /// The category of a tool of the catalogue.
 ///
 /// In JSON: `"observation"`, `"action"` or `"diagnosis"`.
@@ -170,6 +193,7 @@ wire_names!(ToolKind as "tool kind" {
 /// In JSON each reason is its snake_case name, e.g. `"out_of_bounds"`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum RefusalReason {
     /// The tool is not on the allow-list of the calling side, or does not
@@ -214,6 +238,7 @@ wire_names!(RefusalReason as "refusal reason" {
 /// ```
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(tag = "status", rename_all = "snake_case")]
 pub enum ToolVerdict {
     /// The call passed every guardrail and is executed.
@@ -254,6 +279,7 @@ impl ToolVerdict {
 /// ```
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct ToolCall {
     /// Identifier of the call, repeated in its [`ToolResult`].
     pub id: ToolCallId,
@@ -264,6 +290,7 @@ pub struct ToolCall {
     /// The arguments exactly as the agent sent them: a JSON object, possibly
     /// empty. Their schema is defined per tool by the referee; for
     /// [`ToolName::Declare`] they are a [`Diagnosis`](crate::Diagnosis).
+    #[cfg_attr(feature = "openapi", schema(value_type = Object))]
     pub args: serde_json::Map<String, serde_json::Value>,
     /// The referee's decision.
     pub verdict: ToolVerdict,
@@ -283,6 +310,7 @@ pub struct ToolCall {
 /// ```
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct ToolResult {
     /// The [`ToolCall`] this result answers.
     pub call_id: ToolCallId,

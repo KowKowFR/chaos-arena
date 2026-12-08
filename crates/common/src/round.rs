@@ -34,6 +34,7 @@ use crate::{RoundId, Score, Side, Timestamp, TournamentId};
 /// `in_progress`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum Phase {
     /// The round exists and the target application is calm: no fault is
@@ -84,6 +85,7 @@ wire_names!(Phase as "phase" {
 /// ```
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct Round {
     /// Identifier of the round.
     pub id: RoundId,
@@ -101,9 +103,14 @@ pub struct Round {
     pub winner: Option<Side>,
     /// When the round entered [`Phase::Open`]. The round clock starts here.
     #[cfg_attr(test, ts(as = "String"))]
+    #[cfg_attr(feature = "openapi", schema(value_type = String, format = DateTime))]
     pub opened_at: Timestamp,
     /// When the round entered [`Phase::Finished`]. `null` until then.
     #[cfg_attr(test, ts(as = "Option<String>"))]
+    #[cfg_attr(
+        feature = "openapi",
+        schema(value_type = Option<String>, format = DateTime)
+    )]
     pub finished_at: Option<Timestamp>,
 }
 

@@ -17,14 +17,16 @@ import type { UsagePeriod } from "./UsagePeriod.ts";
  */
 export type UsageQuery = { 
 /**
- * The period to report on.
+ * The period to report on: `round`, `tournament` or `month`.
  */
 period: UsagePeriod, 
 /**
- * The round, for `period=round`.
+ * The round, only with `period=round`. Left out: the latest round the
+ * referee opened.
  */
 round_id: RoundId | null, 
 /**
- * The tournament, for `period=tournament`.
+ * The tournament, only with `period=tournament`. Left out: the latest
+ * tournament created.
  */
 tournament_id: TournamentId | null, };

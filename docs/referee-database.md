@@ -379,6 +379,9 @@ FROM llm_calls WHERE round_id = $1 GROUP BY side
 -- period=month:      WHERE created_at >= date_trunc('month', now())
 ```
 
+`db::read_api::call_groups` is that query for the read API, grouped by round,
+side and model.
+
 The row is committed before its `llm.usage` event is published, as for
 every record (see `events` below): for a moment a call is in `llm_calls` and
 not on the stream yet, and if the referee stops in that moment, or the bus
@@ -478,7 +481,7 @@ serve this table to Blue.
 | M3-12 Cleanup | `injections` (`removed_at`), `tournaments` (`ended_at`, `stop_reason`) | `injections` pending |
 | M3-13 Event bus | `events`, for every other issue | `events` after a `seq`, the newest `seq`, the newest `round.opened` |
 | M3-14 Usage ingestion | `llm_calls` (with the key of the call), `idempotency_keys` (204, no body) | `rounds` (that the round exists), `idempotency_keys` |
-| M3-15 Read API | `tournaments` (through the engine) | every table |
+| M3-15 Read API | `tournaments` (through the engine) | every table, through `db::read_api` and in one read-only `REPEATABLE READ` snapshot per response; Red's attack of finished rounds only |
 | The engine at startup | `tournaments` (ends what it cannot resume), `injections` (sweeps) | the running tournament, its last round, `injections` pending, budgets |
 | M6-01 Runner | | `tournaments`, `rounds` to resume |
 | M6-03 Aggregation | views on top of these tables, in a new migration | |

@@ -23,6 +23,7 @@
 //! | [`llm_calls`]   | `llm_calls`   | [`LlmUsage`](common::LlmUsage)                 |
 //! | [`events`]      | `events`      | [`Event`](common::Event)                       |
 //! | [`idempotency_keys`] | `idempotency_keys` | the answers given to the agents' keyed requests |
+//! | [`read_api`]    | several       | the read-only queries of the read API, which join tables |
 //!
 //! A new query goes next to the others of its table. Every function is one SQL
 //! statement and accepts any executor: the pool (`&state.db`), a connection or
@@ -65,6 +66,7 @@ pub mod events;
 pub mod idempotency_keys;
 pub mod injections;
 pub mod llm_calls;
+pub mod read_api;
 pub mod rounds;
 pub mod tool_calls;
 pub mod tournaments;

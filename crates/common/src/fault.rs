@@ -25,6 +25,7 @@ use crate::Service;
 /// of each kind, belong to the referee's fault catalogue.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum FaultKind {
     /// A pod of the target service is killed.
@@ -76,6 +77,7 @@ wire_names!(FaultKind as "fault kind" {
 /// ```
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct Attack {
     /// The kind of fault to inject.
     pub kind: FaultKind,

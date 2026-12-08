@@ -12,6 +12,8 @@
 //! - [`error`]: [`ApiError`], the one error type and JSON error body of the API.
 //! - `routes`: the HTTP routes, one module per group, assembled by [`app`].
 //! - [`server`]: serving with graceful shutdown.
+//! - [`read_api`]: the answers of the read API (`docs/read-api.md`), built
+//!   from the record.
 //!
 //! Domain logic (rounds, faults, scoring, ...) lives in its own top-level
 //! module next to these; route modules stay thin and call into it. The
@@ -34,6 +36,7 @@ pub mod engine;
 pub mod error;
 pub mod faults;
 pub mod models;
+pub mod read_api;
 pub mod round;
 mod routes;
 pub mod scoring;

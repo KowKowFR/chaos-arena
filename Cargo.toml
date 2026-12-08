@@ -43,6 +43,10 @@ tracing = "0.1"
 tracing-subscriber = "0.3"
 ts-rs = "12"
 url = "2"
+# The OpenAPI description of the read API. `preserve_order` keeps the fields
+# of a schema in the order of the struct, and `preserve_path_order` the paths
+# in the order they are listed, so the generated document reads like the code.
+utoipa = { version = "6", features = ["preserve_order", "preserve_path_order"] }
 uuid = "1"
 wiremock = "0.6"
 
