@@ -16,16 +16,19 @@ use std::time::Duration;
 use common::agent_api::{AttackVerdict, IdempotencyKey};
 use common::read_api::{BluePlayer, RedPlayer, TournamentConfig, TournamentStatus};
 use common::{
-    Attack, Diagnosis, DiagnosisOutcome, EventPayload, FaultKind, Phase, Round, Service, Side,
+    Attack, Diagnosis, DiagnosisOutcome, EventPayload, FaultKind, Phase, Round, ScoreUpdate,
+    Service, Side, ToolCall, ToolCallId, ToolName, ToolVerdict,
 };
 use referee::bus::{EventBus, PgEventStore, Settings as BusSettings};
 use referee::cluster::FakeCluster;
-use referee::db::{events, tournaments};
+use referee::db::{events, rounds, tournaments};
 use referee::engine::{
     Clock, Deps, Engine, FakeSlo, LogOnlySync, NoScoring, PgGameStore, RequestError, Settings,
     SloThresholds,
 };
 use referee::faults::Catalogue;
+use referee::round::Outcome;
+use referee::scoring::{score_round, ScoringRules};
 use sqlx::types::Uuid;
 use sqlx::PgPool;
 use support::TestDb;
@@ -249,6 +252,8 @@ async fn a_round_is_played_and_every_step_of_it_recorded() {
             "tool.result",
             "round.phase",
             "round.phase",
+            // The final score, published with the end of every round.
+            "score.updated",
             "round.finished"
         ]
     );
@@ -410,6 +415,133 @@ async fn a_refused_attack_is_a_stored_answer_and_the_next_round_forbids_the_same
     );
     let again = engine.attack(second.id, key(4), latency()).await.unwrap();
     assert!(!again.is_accepted());
+
+    engine.shutdown().await;
+    bus.shutdown().await;
+    pool.close().await;
+    test_db.drop().await;
+}
+
+#[tokio::test]
+async fn a_scored_round_is_recorded_with_its_rules_its_score_and_its_facts() {
+    let Some((test_db, pool)) = TestDb::migrated().await else {
+        return;
+    };
+    let bus = bus(&pool);
+    let cluster = cluster();
+    let slo = Arc::new(FakeSlo::green());
+    let rules = ScoringRules::standard();
+    let engine = Engine::start(Deps {
+        store: Arc::new(PgGameStore::new(pool.clone())),
+        cluster: Arc::clone(&cluster) as _,
+        slo: Arc::clone(&slo) as _,
+        sync: Arc::new(LogOnlySync),
+        scoring: Arc::new(rules.clone()),
+        events: bus.clone(),
+        clock: Clock::system(),
+        settings: quick(),
+        thresholds: SloThresholds::default(),
+        catalogue: Catalogue::standard(),
+    })
+    .await
+    .unwrap();
+
+    let tournament = engine.create_tournament(config(1)).await.unwrap();
+    assert_eq!(
+        tournaments::find_scoring(&pool, tournament.id)
+            .await
+            .unwrap(),
+        Some(rules.clone())
+    );
+    let round = wait_for(&engine, Phase::Attack).await;
+    engine.attack(round.id, key(1), latency()).await.unwrap();
+    slo.set_red();
+
+    // A useless restart of `tasks`, recorded and published the way the
+    // tools endpoint does it: the next reading counts it.
+    let restart = ToolCall {
+        id: ToolCallId(Uuid::from_u128(77)),
+        side: Side::Blue,
+        tool: ToolName::Restart,
+        args: serde_json::json!({ "service": "tasks" })
+            .as_object()
+            .cloned()
+            .unwrap(),
+        verdict: ToolVerdict::Allowed,
+    };
+    referee::db::tool_calls::insert(&pool, round.id, &restart)
+        .await
+        .unwrap();
+    bus.publish(
+        round.id,
+        Clock::system().now(),
+        EventPayload::ToolCall(restart.clone()),
+    )
+    .await
+    .unwrap();
+    timeout(DEADLINE, async {
+        while rounds::find(&pool, round.id)
+            .await
+            .unwrap()
+            .unwrap()
+            .score
+            .blue
+            != -10
+        {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("the useless action was never counted");
+
+    engine
+        .diagnosis(
+            round.id,
+            key(2),
+            diagnosis(Service::Notifier, FaultKind::NetworkLatency),
+        )
+        .await
+        .unwrap();
+    slo.set_green();
+    let finished = wait_for(&engine, Phase::Finished).await;
+    wait_for_end(&pool).await;
+
+    // The final score is the score of the stored events, step by step.
+    let stored = events::list_for_round(&pool, round.id).await.unwrap();
+    let replayed = score_round(&stored, None, &rules);
+    assert_eq!(replayed.outcome, Some(Outcome::Recovered));
+    assert_eq!(finished.score, replayed.score);
+    assert_eq!(
+        rounds::find(&pool, round.id).await.unwrap().unwrap().score,
+        finished.score
+    );
+    let updates: Vec<ScoreUpdate> = stored
+        .iter()
+        .filter_map(|event| match event.payload {
+            EventPayload::ScoreUpdated(update) => Some(update),
+            _ => None,
+        })
+        .collect();
+    assert!(updates.iter().any(|update| update.round.blue == -10));
+    assert_eq!(
+        updates.last(),
+        Some(&ScoreUpdate {
+            round: finished.score,
+            tournament: finished.score,
+        })
+    );
+
+    // The facts the results are built on.
+    let facts = rounds::find_facts(&pool, round.id).await.unwrap().unwrap();
+    assert!(facts.detected_at.is_some());
+    assert_eq!(facts.detected_at, replayed.detected_at);
+    assert_eq!(facts.attack_effective, replayed.attack_effective);
+    assert_eq!(
+        referee::db::tool_calls::useless_of_round(&pool, round.id)
+            .await
+            .unwrap(),
+        [restart.id]
+    );
 
     engine.shutdown().await;
     bus.shutdown().await;

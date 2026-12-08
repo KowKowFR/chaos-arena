@@ -19,8 +19,8 @@ use common::agent_api::{
 };
 use common::read_api::{RedPlayer, Tournament, TournamentConfig};
 use common::{
-    Attack, EventPayload, FaultKind, PhaseChange, Round, RoundId, Score, Side, SloSample,
-    Timestamp, ToolCall, ToolCallId, ToolName, ToolResult, ToolVerdict, TournamentId,
+    Attack, EventPayload, FaultKind, PhaseChange, Round, RoundId, Score, ScoreUpdate, Side,
+    SloSample, Timestamp, ToolCall, ToolCallId, ToolName, ToolResult, ToolVerdict, TournamentId,
 };
 use common::{DiagnosisOutcome, Phase, Service};
 use serde::de::DeserializeOwned;
@@ -33,8 +33,9 @@ use tokio::time::MissedTickBehavior;
 
 use super::guardrails::{rule_declare, Ruling};
 use super::rules::{self, AttackRules, Fingerprint};
+use super::scoring::Scoring;
 use super::settings::round_config;
-use super::slo::{GreenStreak, SloError};
+use super::slo::{GreenStreak, SloError, SloThresholds};
 use super::store::{
     AcceptedAttack, KeyedAnswer, RecordedCall, StoreError, StoredAnswer, StoredRound, Used,
 };
@@ -89,6 +90,8 @@ pub(super) enum Command {
 struct Run {
     tournament: Tournament,
     round_config: RoundConfig,
+    /// How its rounds are scored: with the rules recorded with it.
+    scoring: Arc<dyn Scoring>,
     stage: Stage,
 }
 
@@ -304,9 +307,25 @@ impl Actor {
         ))
     }
 
+    /// How a tournament found at startup is scored: with the rules recorded
+    /// with it, or the scoring of the referee when it has none, or rules this
+    /// referee cannot read.
+    async fn scoring_of(&self, tournament: TournamentId) -> Result<Arc<dyn Scoring>, StoreError> {
+        match self.deps.store.tournament_scoring(tournament).await {
+            Ok(Some(rules)) => Ok(Arc::new(rules)),
+            Ok(None) => Ok(Arc::clone(&self.deps.scoring)),
+            Err(StoreError::Db(DbError::InvalidStoredValue { reason, .. })) => {
+                tracing::error!(tournament_id = %tournament, %reason, "the scoring rules of the tournament cannot be read; it is scored with the current ones");
+                Ok(Arc::clone(&self.deps.scoring))
+            }
+            Err(error) => Err(error),
+        }
+    }
+
     /// Where a running tournament found at startup stands.
     async fn resume(&self, tournament: Tournament, now: Timestamp) -> Result<Run, StoreError> {
         let store = Arc::clone(&self.deps.store);
+        let scoring = self.scoring_of(tournament.id).await?;
         let config = round_config(Duration::from_millis(
             tournament.config.max_round_duration_ms,
         ));
@@ -379,6 +398,7 @@ impl Actor {
         Ok(Run {
             tournament,
             round_config: config,
+            scoring,
             stage,
         })
     }
@@ -425,6 +445,16 @@ impl Actor {
 
     fn now(&self) -> Timestamp {
         self.deps.clock.now()
+    }
+
+    /// What green is for the running tournament: the thresholds of its
+    /// scoring rules, so that the state machine and the score read the SLOs
+    /// alike; the configured ones when it has no rules.
+    fn thresholds(&self) -> SloThresholds {
+        self.run
+            .as_ref()
+            .and_then(|run| run.scoring.rules())
+            .map_or(self.deps.thresholds, |rules| rules.thresholds)
     }
 
     // --- Timers -----------------------------------------------------------
@@ -509,7 +539,7 @@ impl Actor {
             self.last_sample = Some(sample.clone());
         }
         self.catch_up(now).await;
-        let green = self.deps.thresholds.is_green_reading(&reading);
+        let green = self.thresholds().is_green_reading(&reading);
 
         match self.run.as_ref().map(|run| &run.stage) {
             Some(Stage::Playing(live)) => {
@@ -517,6 +547,7 @@ impl Actor {
                 if let Ok(sample) = reading {
                     self.publish(round, now, EventPayload::SloSample(sample))
                         .await;
+                    self.rescore(now).await;
                 }
                 self.observe_play(now, green).await;
             }
@@ -753,19 +784,43 @@ impl Actor {
         self.show_play();
     }
 
-    /// Records the end of the round, then starts its cleanup.
+    /// Records the end of the round with its final score, publishes it, then
+    /// starts its cleanup.
     async fn finish(&mut self, transition: Transition, now: Timestamp) {
-        let Some(live) = self.live() else {
+        let Some(Run {
+            stage: Stage::Playing(live),
+            scoring,
+            ..
+        }) = &self.run
+        else {
             return;
         };
         let outcome = transition.outcome.unwrap_or(Outcome::Recovered);
+        let scoring = Arc::clone(scoring);
         let mut round = live.round.clone();
         round.phase = Phase::Finished;
         round.finished_at = Some(transition.at);
         round.winner = outcome.winner();
-        round.score = self.final_score(&round, outcome).await;
 
-        if let Err(error) = self.deps.store.finish_round(&round).await {
+        // The score is final before anything is recorded or published: the
+        // timeline is everything published so far, the end comes after.
+        let timeline = match self.deps.store.round_events(round.id).await {
+            Ok(timeline) => timeline,
+            Err(error) => {
+                tracing::error!(%error, round_id = %round.id, "the timeline of the round could not be read for its final score; trying again");
+                self.retry_later(now);
+                return;
+            }
+        };
+        let final_score = scoring.final_score(&round, outcome, &timeline);
+        round.score = final_score.score;
+
+        if let Err(error) = self
+            .deps
+            .store
+            .finish_round(&round, &final_score.facts)
+            .await
+        {
             tracing::error!(%error, round_id = %round.id, "the end of the round could not be recorded; trying again");
             self.retry_later(now);
             return;
@@ -799,6 +854,7 @@ impl Actor {
 
         self.publish_phase(round.id, transition.at, Phase::Finished)
             .await;
+        self.publish_score(&round, transition.at).await;
         self.publish(
             round.id,
             transition.at,
@@ -810,15 +866,63 @@ impl Actor {
         self.send_shown();
     }
 
-    async fn final_score(&self, round: &Round, outcome: Outcome) -> Score {
+    // --- The score ------------------------------------------------------------
+
+    /// Scores the round being played from its timeline; when the score
+    /// changed, records it in the round and publishes it. Called after each
+    /// SLO sample and each diagnosis. A failure leaves the score as it was
+    /// until the next call.
+    async fn rescore(&mut self, now: Timestamp) {
+        let Some(Run {
+            stage: Stage::Playing(live),
+            scoring,
+            ..
+        }) = &self.run
+        else {
+            return;
+        };
+        let scoring = Arc::clone(scoring);
+        let round = live.round.clone();
+
         let timeline = match self.deps.store.round_events(round.id).await {
             Ok(timeline) => timeline,
             Err(error) => {
                 tracing::warn!(%error, round_id = %round.id, "the timeline of the round could not be read for its score");
-                Vec::new()
+                return;
             }
         };
-        self.deps.scoring.final_score(round, outcome, &timeline)
+        let score = scoring.live_score(&round, &timeline);
+        if score == round.score {
+            return;
+        }
+        if let Err(error) = self.deps.store.set_score(round.id, score).await {
+            tracing::warn!(%error, round_id = %round.id, "the score of the round could not be recorded");
+            return;
+        }
+        let Some(live) = self.live_mut() else {
+            return;
+        };
+        live.round.score = score;
+        let round = live.round.clone();
+        self.publish_score(&round, now).await;
+    }
+
+    /// Publishes `score.updated` for `round`, whose score is recorded: its
+    /// score and the total of its tournament, this round included.
+    async fn publish_score(&self, round: &Round, at: Timestamp) {
+        match self.deps.store.tournament_score(round.tournament_id).await {
+            Ok(tournament) => {
+                let update = ScoreUpdate {
+                    round: round.score,
+                    tournament,
+                };
+                self.publish(round.id, at, EventPayload::ScoreUpdated(update))
+                    .await;
+            }
+            Err(error) => {
+                tracing::warn!(%error, round_id = %round.id, "the score of the tournament could not be read; no score update is published");
+            }
+        }
     }
 
     // --- Cleanup ------------------------------------------------------------
@@ -1081,9 +1185,10 @@ impl Actor {
         }
 
         let tournament = Tournament::new(TournamentId(Uuid::new_v4()), config, now, None, None);
+        let scoring = Arc::clone(&self.deps.scoring);
         self.deps
             .store
-            .create_tournament(&tournament)
+            .create_tournament(&tournament, scoring.rules())
             .await
             .map_err(|error| CreateError::Internal(error.into()))?;
         tracing::info!(
@@ -1097,6 +1202,7 @@ impl Actor {
             round_config: round_config(Duration::from_millis(
                 tournament.config.max_round_duration_ms,
             )),
+            scoring,
             stage: Stage::Waiting(Waiting {
                 number: 1,
                 deadline: after(now, settings.green_timeout),
@@ -1414,6 +1520,7 @@ impl Actor {
                     live.used[index(side)] = used;
                 }
                 self.publish(round, now, EventPayload::ToolCall(call)).await;
+                self.rescore(now).await;
                 self.show_play();
                 Ok(response)
             }
@@ -1495,6 +1602,7 @@ impl Actor {
                 if correct {
                     self.publish_phase(round, now, Phase::Recovering).await;
                 }
+                self.rescore(now).await;
                 self.show_play();
                 Ok(response)
             }
