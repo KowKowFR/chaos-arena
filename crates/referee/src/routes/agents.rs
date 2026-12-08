@@ -14,12 +14,12 @@
 //! | `GET /agents/rounds/{id}/briefing` | `briefing` |
 //! | `POST /agents/rounds/{id}/attack` | `attack` |
 //! | `POST /agents/rounds/{id}/diagnosis` | `diagnosis` |
+//! | `POST /agents/rounds/{id}/text` | `text` |
 //! | `POST /agents/usage` | `usage` |
 //!
 //! Not here yet: `POST /agents/rounds/{id}/tools` (M3-07 to M3-09, which
-//! route a `declare` to [`Engine::declare`](crate::engine::Engine::declare))
-//! and `POST /agents/rounds/{id}/text` (M3-13). They answer `not_found` until
-//! then.
+//! route a `declare` to [`Engine::declare`](crate::engine::Engine::declare)).
+//! It answers `not_found` until then.
 //!
 //! To add an endpoint: create `routes/agents/<name>.rs` with a
 //! `pub(super) fn router() -> Router<AppState>` whose paths are relative to
@@ -49,6 +49,7 @@ mod attack;
 mod briefing;
 mod current;
 mod diagnosis;
+mod text;
 mod usage;
 
 pub(super) fn router() -> Router<AppState> {
@@ -57,6 +58,7 @@ pub(super) fn router() -> Router<AppState> {
         .merge(briefing::router())
         .merge(attack::router())
         .merge(diagnosis::router())
+        .merge(text::router())
         .merge(usage::router())
 }
 

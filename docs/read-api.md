@@ -233,7 +233,7 @@ A step has common fields and a `type` with its own fields:
 
 - A diagnosis is a `tool_call` step whose tool is `declare`; its `result.diagnosis` carries the grade.
 - `result` is `null` for a refused call, and for a call that has not returned yet in a round that is being played.
-- `reasoning` is the text the actor's agent wrote since its previous step, in one piece (the `agent.text` deltas of the stream, joined). Empty for the referee.
+- `reasoning` is the text the actor's agent wrote since its previous step, in one piece (the `agent.text` deltas of the stream, joined). Empty for the referee. Red's `agent.text` events of a round are stored together at the end of the round, after the events that followed them (see [Secrecy](#secrecy)), each with the instant its text began in `at`: what an agent wrote before a step is found by `at`, not by `seq`.
 - `score` is the score of the round right after the step. Points also move with time between steps, so the difference between two steps is not the price of the later one.
 - `offset_ms` is the step on the round clock, from `summary.round.opened_at`; `max_round_duration_ms` is the end of that clock.
 - The step number of the screen is the position in `steps`, starting at 1.
@@ -311,6 +311,8 @@ Red's attack is the answer sheet of a round. The read API serves it only once th
 `RoundSummary::redacted` and `RoundLog::redacted` apply the rule, `keeps_the_secret` checks it, and `MatchupResults::new` redacts its rounds before computing anything. The referee builds its responses through them.
 
 The live stream is less strict on purpose: it carries `red.attack` for spectators and the UI masks it. The read API never sends it early, so a page built on the read API alone cannot leak it.
+
+Red's reasoning is held back from both. It names the attack in Red's own words, so the referee does not store it while its round is played: it keeps Red's `agent.text` events and stores them right before the `round.phase` event to `finished`, where they take the next `seq` numbers. The stream and the `events` table therefore hold none of Red's reasoning before the end of its round, and the stream stays gapless: a client that reveals Red's reasoning when the round is finished has all of it by then.
 
 ## Derived numbers
 

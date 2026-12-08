@@ -45,17 +45,49 @@
 //! # Reasoning text
 //!
 //! [`text`](EventBus::text) takes the deltas of an agent's reasoning, which
-//! arrive much faster than a screen should repaint. The writer glues the
-//! deltas of one side of one round for [`Settings::text_window`] after the
-//! first one, then stores them as a single `agent.text` event: the table, the
-//! live stream and a replay all hold the same batched events.
+//! arrive much faster than a screen should repaint, and
+//! [`text_chunk`](EventBus::text_chunk) the numbered chunks of
+//! `POST /agents/rounds/{id}/text`, dropping the ones it already has. The
+//! writer glues the deltas of one side of one round for
+//! [`Settings::text_window`] after the first one, then stores them as a
+//! single `agent.text` event: the table, the live stream and a replay all
+//! hold the same batched events.
 //!
 //! The text waiting for a round is stored **before any other event of that
 //! round**, so text never comes after the tool call it announced, the phase
 //! change that followed it or the end of its round. It is also stored when
 //! the bus is [flushed](EventBus::flush) or [stops](EventBus::shutdown). An
 //! event holds at most [`Settings::max_text_bytes`] of text; more is cut into
-//! several events.
+//! several events. Red's reasoning is the exception: it waits for the end of
+//! its round.
+//!
+//! # Red's reasoning is sealed until its round is over
+//!
+//! Red's model writes its plan (the target, the fault, why), which is the
+//! answer sheet of the round, and the stream is public. So Red's text is
+//! batched like Blue's, but a batch of a round that is not over is **held**
+//! instead of stored. The batches held for a round are stored at its end,
+//! right before the event that ends it (`round.phase` to `finished`, or
+//! `round.finished`, whichever comes first), in order, each dated when its
+//! text began. Red's text that comes after that is stored as it comes.
+//!
+//! - Nothing of Red's reasoning is in the table or on the stream while its
+//!   round is played. A held event takes its `seq` when it is stored, so the
+//!   stream has no hole and a client needs no special case: the web client
+//!   reveals Red's text when the round is finished, and it is all there.
+//! - Red's `agent.text` events of a round come together at its end, after
+//!   events that happened later: their `at`, not their `seq`, says when Red
+//!   wrote them.
+//! - The bus learns that a round is over from the event that ends it, or
+//!   from another round that opens: rounds are played one at a time, so a
+//!   round whose end could not be stored gives back its text before the next
+//!   round opens. A round it knows nothing about (the one being played when
+//!   the referee restarted) is not over.
+//! - A [flush](EventBus::flush) leaves it held. When the bus stops, what is
+//!   held is dropped and logged: storing it would show it before its round
+//!   is over, and the restarted referee resumes that round.
+//! - At most [`Settings::max_sealed_bytes`] is held per round; the rest is
+//!   dropped and logged.
 //!
 //! # When the database is down
 //!
@@ -65,9 +97,10 @@
 //!   takes the next `seq`: a failure leaves no hole. The publisher decides
 //!   whether to retry or to fail its own request.
 //! - Text is accepted without an answer from the database. A batch that
-//!   cannot be stored is **dropped** and logged: keeping it would either put
-//!   it after later events or hold them back, and the reasoning is the one
-//!   thing a round can lose without changing its outcome.
+//!   cannot be stored is **dropped** and logged, Red's held batches
+//!   included: keeping it would either put it after later events or hold
+//!   them back, and the reasoning is the one thing a round can lose without
+//!   changing its outcome.
 //! - Publishers wait their turn behind the append in progress; the queue
 //!   holds 256 requests, then callers wait to enter it.
 //! - After a [`PublishError::Timeout`] the event may have been stored. It was
@@ -81,13 +114,16 @@
 //! | Events kept in memory for the subscribers, shared by all of them | 1024 | [`Settings::broadcast_capacity`] |
 //! | Events read from the table at a time, per connection | 256 | [`Settings::replay_page`] |
 //! | Text in one `agent.text` event | 16 KiB | [`Settings::max_text_bytes`] |
+//! | Red's reasoning held for one round | 1 MiB | [`Settings::max_sealed_bytes`] |
+//! | Rounds whose chunk numbers are kept | 8 | |
 //! | Requests waiting for the writer | 256 | |
 //! | One append, one read of the table | 10 s | [`Settings::store_timeout`] |
 //!
 //! # Secrecy
 //!
 //! The stream carries Red's attack in clear and is for spectators only
-//! ([`common::Event`]). The bus has no notion of who subscribes: nothing that
+//! ([`common::Event`]); Red's reasoning only reaches it once its round is
+//! over (above). The bus has no notion of who subscribes: nothing that
 //! serves an agent may hold a [`LiveStream`] or a subscription. What an agent
 //! endpoint needs from the stream is to be woken up when the round or its
 //! phase changes (`docs/agent-api.md`, `GET /agents/rounds/current`):
@@ -97,18 +133,22 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
-use common::{AgentText, Event, EventPayload, RoundId, Side, Timestamp};
-use tokio::sync::{broadcast, mpsc, oneshot, watch};
+use common::{AgentText, Event, EventPayload, Phase, PhaseChange, RoundId, Side, Timestamp};
+use tokio::sync::{broadcast, mpsc, oneshot, watch, Mutex};
 use tokio::time::Instant;
 
 use crate::db::DbError;
 
+mod chunks;
+mod sealed;
 mod store;
 mod stream;
 #[cfg(test)]
 pub(crate) mod testing;
 mod text;
 
+use self::chunks::ChunkNumbers;
+use self::sealed::{Hold, SealedText};
 pub use self::store::{EventStore, MemoryEventStore, PgEventStore};
 pub use self::stream::{LiveStream, OpenError, OPEN_FRAME, PING_FRAME};
 use self::text::{Batch, TextBatches};
@@ -119,6 +159,10 @@ pub const DEFAULT_TEXT_WINDOW: Duration = Duration::from_millis(100);
 
 /// Most text one `agent.text` event holds.
 pub const MAX_TEXT_EVENT_BYTES: usize = 16 * 1024;
+
+/// Most of Red's reasoning held for one round until the round is over: far
+/// more than Red's agent writes in its turn, thinking included.
+pub const MAX_SEALED_TEXT_BYTES: usize = 1024 * 1024;
 
 /// Events the subscribers can be late by before they are served from the
 /// table again.
@@ -149,6 +193,9 @@ pub struct Settings {
     pub text_window: Duration,
     /// Most text one `agent.text` event holds, in bytes.
     pub max_text_bytes: usize,
+    /// Most of Red's reasoning held for one round until the round is over,
+    /// in bytes. What comes beyond it is dropped.
+    pub max_sealed_bytes: usize,
     /// Events kept for the subscribers. A subscriber that is late by more
     /// reads what it missed from the table. At least 1.
     pub broadcast_capacity: usize,
@@ -165,6 +212,7 @@ impl Default for Settings {
         Self {
             text_window: DEFAULT_TEXT_WINDOW,
             max_text_bytes: MAX_TEXT_EVENT_BYTES,
+            max_sealed_bytes: MAX_SEALED_TEXT_BYTES,
             broadcast_capacity: BROADCAST_CAPACITY,
             replay_page: REPLAY_PAGE,
             ping_interval: PING_INTERVAL,
@@ -221,6 +269,10 @@ struct Inner {
     /// Times a stream went back to the table after it started following the
     /// subscribers' channel.
     refills: Arc<AtomicU64>,
+    /// The numbers of the chunks accepted by [`EventBus::text_chunk`]. Held
+    /// while a chunk is checked and handed to the writer, so that the chunks
+    /// reach it in the order they were accepted.
+    chunks: Mutex<ChunkNumbers>,
 }
 
 enum Command {
@@ -264,6 +316,7 @@ impl EventBus {
                 round_changed: round_changed.clone(),
                 queue,
                 text: TextBatches::new(settings.text_window, settings.max_text_bytes),
+                sealed: SealedText::new(settings.max_sealed_bytes),
                 store_timeout: settings.store_timeout,
             }
             .run(),
@@ -278,6 +331,7 @@ impl EventBus {
                 store,
                 settings,
                 refills: Arc::new(AtomicU64::new(0)),
+                chunks: Mutex::new(ChunkNumbers::default()),
             }),
         }
     }
@@ -310,11 +364,15 @@ impl EventBus {
     /// Stores an event of `round_id` that happened at `at`, sends it to the
     /// subscribers and returns it as stored, with its `seq`.
     ///
-    /// The text waiting for the round is stored first. On an error nothing
-    /// was sent; see the module documentation for what each error means.
+    /// The text waiting for the round is stored first, and so is Red's
+    /// held reasoning when the event ends the round, or when it opens
+    /// another one. On an error nothing was sent; see the module
+    /// documentation for what each error means.
     ///
-    /// Reasoning deltas go through [`text`](Self::text). An `agent.text`
-    /// payload given here is stored as it is, as an event of its own.
+    /// Reasoning goes through [`text`](Self::text) and
+    /// [`text_chunk`](Self::text_chunk). An `agent.text` payload given here
+    /// is stored as it is, as an event of its own, and is not sealed: never
+    /// publish Red's reasoning this way.
     pub async fn publish(
         &self,
         round_id: RoundId,
@@ -336,8 +394,9 @@ impl EventBus {
     ///
     /// Returns once the delta is accepted, not once it is stored: it becomes
     /// part of an `agent.text` event when its window ends, or sooner when
-    /// another event of the round is published. An empty delta is ignored,
-    /// and the character U+0000, which the database cannot hold, is removed.
+    /// another event of the round is published; Red's is then held until
+    /// the round is over. An empty delta is ignored, and the character
+    /// U+0000, which the database cannot hold, is removed.
     pub async fn text(
         &self,
         round_id: RoundId,
@@ -356,9 +415,47 @@ impl EventBus {
         .await
     }
 
+    /// Adds chunk number `seq` of the reasoning of `side` in `round_id`: the
+    /// body of `POST /agents/rounds/{id}/text`. Returns the highest number
+    /// accepted from `side` in the round, this chunk's included.
+    ///
+    /// A chunk numbered above every chunk accepted so far is new, whatever
+    /// the distance (a chunk its agent gave up on leaves a gap): its text
+    /// goes to [`text`](Self::text). Any other chunk was sent twice or comes
+    /// too late, and is dropped. A chunk is checked and handed to the writer
+    /// in one step, so the text of two chunks sent at once is taken in the
+    /// order of their numbers.
+    ///
+    /// The numbers are kept in memory, for the most recent rounds: after a
+    /// restart, the next chunk of a round is new whatever its number.
+    pub async fn text_chunk(
+        &self,
+        round_id: RoundId,
+        side: Side,
+        seq: u64,
+        text: &str,
+    ) -> Result<u64, PublishError> {
+        let mut numbers = self.inner.chunks.lock().await;
+        if !numbers.is_new(round_id, side, seq) {
+            let last = numbers.last(round_id, side);
+            tracing::debug!(
+                round_id = %round_id,
+                side = side.as_str(),
+                seq,
+                last_seq = last,
+                "a chunk of text already received was dropped"
+            );
+            return Ok(last);
+        }
+        self.text(round_id, side, text).await?;
+        numbers.accept(round_id, side, seq);
+        Ok(seq)
+    }
+
     /// Stores the text that is waiting, of every round, without waiting for
-    /// the windows to end. Returns the first failure; the batches that could
-    /// not be stored are dropped.
+    /// the windows to end; Red's reasoning of a round that is not over stays
+    /// held. Returns the first failure; the batches that could not be stored
+    /// are dropped.
     pub async fn flush(&self) -> Result<(), PublishError> {
         let (reply, answer) = oneshot::channel();
         self.send(Command::Flush { reply }).await?;
@@ -410,8 +507,10 @@ impl EventBus {
     }
 
     /// Stops the bus: ends the open streams, stores the text that is waiting
-    /// and stops the writer. Later calls to [`publish`](Self::publish) and
-    /// [`text`](Self::text) return [`PublishError::Closed`].
+    /// and stops the writer. Red's reasoning held for a round that is not
+    /// over is dropped, never stored. Later calls to
+    /// [`publish`](Self::publish) and [`text`](Self::text) return
+    /// [`PublishError::Closed`].
     pub async fn shutdown(&self) {
         self.close_streams();
         let (reply, stopped) = oneshot::channel();
@@ -459,6 +558,8 @@ struct Writer {
     round_changed: watch::Sender<u64>,
     queue: mpsc::Receiver<Command>,
     text: TextBatches,
+    /// Red's batches of the rounds that are not over.
+    sealed: SealedText,
     store_timeout: Duration,
 }
 
@@ -486,7 +587,9 @@ impl Writer {
                     payload,
                     reply,
                 }) => {
-                    let waiting = self.text.take_round(round_id);
+                    // Red's held text is older than what waits for a window.
+                    let mut waiting = self.unsealed_by(round_id, &payload);
+                    waiting.extend(self.text.take_round(round_id));
                     let _ = self.store_text(waiting).await;
                     let result = self.append(round_id, at, payload).await;
                     // The publisher may have stopped waiting.
@@ -507,15 +610,58 @@ impl Writer {
                 Step::Command(Command::Shutdown { reply }) => {
                     let waiting = self.text.take_all();
                     let _ = self.store_text(waiting).await;
+                    self.drop_sealed();
                     let _ = reply.send(());
                     return;
                 }
                 Step::Abandoned => {
                     let waiting = self.text.take_all();
                     let _ = self.store_text(waiting).await;
+                    self.drop_sealed();
                     return;
                 }
             }
+        }
+    }
+
+    /// The held batches that storing `payload` for `round_id` unseals: those
+    /// of the round when the event ends it, those of the rounds before it
+    /// when the event opens it. They come first, in order.
+    fn unsealed_by(&mut self, round_id: RoundId, payload: &EventPayload) -> Vec<Batch> {
+        match payload {
+            EventPayload::RoundOpened(_) => self.sealed.round_opened(round_id),
+            EventPayload::RoundPhase(PhaseChange {
+                phase: Phase::Finished,
+            })
+            | EventPayload::RoundFinished(_) => self.sealed.round_finished(round_id),
+            _ => Vec::new(),
+        }
+    }
+
+    /// Holds a batch of Red's reasoning until its round is over.
+    fn seal(&mut self, batch: Batch) {
+        let (round_id, bytes) = (batch.round_id, batch.text.len());
+        if let Hold::Dropped { first: true } = self.sealed.hold(batch) {
+            tracing::warn!(
+                round_id = %round_id,
+                bytes,
+                max_bytes = self.sealed.max_bytes(),
+                "Red's reasoning of the round is longer than what is held until the round \
+                 is over: the rest of it is lost"
+            );
+        }
+    }
+
+    /// Drops the reasoning still held, for a writer that stops: it can only
+    /// be stored once its round is over, which this writer will not see.
+    fn drop_sealed(&mut self) {
+        for held in self.sealed.discard() {
+            tracing::warn!(
+                round_id = %held.round_id,
+                bytes = held.bytes,
+                "Red's reasoning of a round that is not over is lost: the bus stopped, and \
+                 it is never stored before its round is over"
+            );
         }
     }
 
@@ -532,11 +678,16 @@ impl Writer {
         }
     }
 
-    /// Stores each batch as one `agent.text` event. A batch that cannot be
-    /// stored is dropped; the first failure is returned.
+    /// Stores each batch as one `agent.text` event, but holds Red's batches
+    /// of a round that is not over. A batch that cannot be stored is
+    /// dropped; the first failure is returned.
     async fn store_text(&mut self, batches: Vec<Batch>) -> Result<(), PublishError> {
         let mut first_failure = Ok(());
         for batch in batches {
+            if self.sealed.seals(batch.round_id, batch.side) {
+                self.seal(batch);
+                continue;
+            }
             let bytes = batch.text.len();
             let payload = EventPayload::AgentText(AgentText {
                 side: batch.side,
@@ -727,7 +878,7 @@ mod tests {
                         let payload = text(Side::Blue, &format!("{publisher}/{n}"));
                         let event = if n % 3 == 0 {
                             // Text takes the same queue as everything else.
-                            bus.text(round_id(publisher), Side::Red, "thinking")
+                            bus.text(round_id(publisher), Side::Blue, "thinking")
                                 .await
                                 .unwrap();
                             bus.publish(round_id(publisher), at("2026-12-07T14:45:08Z"), payload)
@@ -816,16 +967,24 @@ mod tests {
         sleep(Duration::from_millis(51)).await;
         assert_eq!(labels(&store.events()), expected(&[(1, "blue:blue again")]));
         sleep(Duration::from_millis(50)).await;
+        // Red's batch is held until its round is over.
         let stored = store.events();
         assert_eq!(
             labels(&stored),
-            expected(&[
-                (1, "blue:blue again"),
-                (2, "red:red "),
-                (3, "blue:other round")
-            ])
+            expected(&[(1, "blue:blue again"), (2, "blue:other round")])
         );
-        assert_eq!(stored[2].round_id, round_id(2));
+        assert_eq!(stored[1].round_id, round_id(2));
+        bus.publish(
+            round_id(1),
+            at("2026-12-07T14:45:08Z"),
+            phase(Phase::Finished),
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            labels(&store.events()[2..]),
+            expected(&[(3, "red:red "), (4, "round.phase")])
+        );
     }
 
     #[tokio::test(start_paused = true)]
@@ -852,21 +1011,319 @@ mod tests {
             .await
             .unwrap();
 
-        assert_eq!(call.seq, 3);
-        let now = expected(&[
-            (1, "blue:I will list the pods."),
-            (2, "red:Blue is slow."),
-            (3, "tool.call"),
-        ]);
+        // Red's reasoning waits for the end of its round.
+        assert_eq!(call.seq, 2);
+        let now = expected(&[(1, "blue:I will list the pods."), (2, "tool.call")]);
         assert_eq!(labels(&store.events()), now);
         assert_eq!(drain(&mut subscriber), now);
 
         // The text of the other round still waits for its own window.
         sleep(Duration::from_millis(101)).await;
         assert_eq!(
-            labels(&store.events()[3..]),
-            expected(&[(4, "blue:another round")])
+            labels(&store.events()[2..]),
+            expected(&[(3, "blue:another round")])
         );
+    }
+
+    // --- Red's reasoning ----------------------------------------------------
+
+    fn is_red_text(event: &Event) -> bool {
+        matches!(&event.payload, EventPayload::AgentText(text) if text.side == Side::Red)
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn red_reasoning_is_held_until_its_round_ends_then_stored_right_before_the_end() {
+        let (bus, store) = EventBus::in_memory();
+        let mut subscriber = bus.subscribe();
+        let instant = at("2026-12-07T14:45:08Z");
+        bus.publish(round_id(1), instant, testing::opened(1))
+            .await
+            .unwrap();
+
+        bus.text(round_id(1), Side::Red, "I attack ").await.unwrap();
+        // Its window ends: held, not stored.
+        sleep(Duration::from_millis(150)).await;
+        bus.text(round_id(1), Side::Red, "the notifier.")
+            .await
+            .unwrap();
+        bus.text(round_id(1), Side::Blue, "Watching.")
+            .await
+            .unwrap();
+        // Takes the text of the round out: Red's is held.
+        bus.publish(round_id(1), instant, tool_call(Side::Blue))
+            .await
+            .unwrap();
+        bus.publish(round_id(1), instant, phase(Phase::InProgress))
+            .await
+            .unwrap();
+        sleep(Duration::from_secs(60)).await;
+        bus.flush().await.unwrap();
+
+        let played = expected(&[
+            (1, "round.opened"),
+            (2, "blue:Watching."),
+            (3, "tool.call"),
+            (4, "round.phase"),
+        ]);
+        assert_eq!(labels(&store.events()), played);
+        assert_eq!(drain(&mut subscriber), played);
+
+        bus.publish(round_id(1), instant, phase(Phase::Finished))
+            .await
+            .unwrap();
+        bus.publish(round_id(1), instant, testing::finished(1))
+            .await
+            .unwrap();
+
+        let end = expected(&[
+            (5, "red:I attack "),
+            (6, "red:the notifier."),
+            (7, "round.phase"),
+            (8, "round.finished"),
+        ]);
+        let stored = store.events();
+        assert_eq!(labels(&stored[4..]), end);
+        assert!(stored[4..6]
+            .iter()
+            .all(|event| event.round_id == round_id(1)));
+        assert_eq!(drain(&mut subscriber), end);
+    }
+
+    #[tokio::test]
+    async fn held_reasoning_is_dated_when_it_was_written() {
+        let (bus, store) = EventBus::in_memory_with(Settings {
+            text_window: Duration::from_millis(5),
+            ..Settings::default()
+        });
+        let before = now();
+
+        bus.text(round_id(1), Side::Red, "written early")
+            .await
+            .unwrap();
+        sleep(Duration::from_millis(50)).await;
+        let written = now();
+        sleep(Duration::from_millis(50)).await;
+        let end = bus
+            .publish(round_id(1), now(), phase(Phase::Finished))
+            .await
+            .unwrap();
+
+        let stored = store.events();
+        assert!(is_red_text(&stored[0]));
+        // The store keeps microseconds.
+        assert!(stored[0].at >= before - chrono::TimeDelta::microseconds(1));
+        assert!(stored[0].at < written);
+        assert!(stored[0].at < end.at);
+        assert_eq!(stored[1], end);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn round_finished_alone_also_ends_the_round() {
+        let (bus, store) = EventBus::in_memory();
+        let instant = at("2026-12-07T14:45:08Z");
+
+        bus.text(round_id(1), Side::Red, "held").await.unwrap();
+        bus.flush().await.unwrap();
+        assert!(store.events().is_empty());
+        bus.publish(round_id(1), instant, testing::finished(1))
+            .await
+            .unwrap();
+
+        assert_eq!(
+            labels(&store.events()),
+            expected(&[(1, "red:held"), (2, "round.finished")])
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn red_text_that_comes_after_its_round_ended_is_stored_as_it_comes() {
+        let (bus, store) = EventBus::in_memory();
+        let instant = at("2026-12-07T14:45:08Z");
+        bus.publish(round_id(1), instant, phase(Phase::Finished))
+            .await
+            .unwrap();
+
+        bus.text(round_id(1), Side::Red, "Too late to be a secret.")
+            .await
+            .unwrap();
+        sleep(Duration::from_millis(101)).await;
+
+        assert_eq!(
+            labels(&store.events()),
+            expected(&[(1, "round.phase"), (2, "red:Too late to be a secret.")])
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_round_that_opens_gives_back_the_reasoning_held_for_the_rounds_before_it() {
+        let (bus, store) = EventBus::in_memory();
+        let instant = at("2026-12-07T14:45:08Z");
+        bus.publish(round_id(1), instant, testing::opened(1))
+            .await
+            .unwrap();
+        // The end of round 1 never reaches the bus (it could not be stored).
+        bus.text(round_id(1), Side::Red, "round one").await.unwrap();
+        bus.flush().await.unwrap();
+        assert_eq!(store.events().len(), 1);
+
+        bus.publish(round_id(2), instant, testing::opened(2))
+            .await
+            .unwrap();
+        bus.text(round_id(2), Side::Red, "round two").await.unwrap();
+        bus.flush().await.unwrap();
+
+        let stored = store.events();
+        assert_eq!(
+            labels(&stored),
+            expected(&[
+                (1, "round.opened"),
+                (2, "red:round one"),
+                (3, "round.opened")
+            ])
+        );
+        assert_eq!(stored[1].round_id, round_id(1));
+        // Round 2 is played: its reasoning is held.
+        assert!(!stored
+            .iter()
+            .any(|event| event.round_id == round_id(2) && is_red_text(event)));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn reasoning_still_held_when_the_bus_stops_is_never_stored() {
+        for stop in ["shutdown", "drop"] {
+            let (bus, store) = EventBus::in_memory();
+            bus.text(round_id(1), Side::Red, "secret").await.unwrap();
+            sleep(Duration::from_millis(101)).await;
+            bus.text(round_id(1), Side::Red, "still secret")
+                .await
+                .unwrap();
+            bus.text(round_id(1), Side::Blue, "public").await.unwrap();
+
+            if stop == "shutdown" {
+                bus.shutdown().await;
+            } else {
+                drop(bus);
+                sleep(Duration::from_millis(1)).await;
+            }
+
+            assert_eq!(
+                labels(&store.events()),
+                expected(&[(1, "blue:public")]),
+                "{stop}"
+            );
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_reasoning_held_for_a_round_has_a_limit() {
+        let (bus, store) = EventBus::in_memory_with(Settings {
+            max_sealed_bytes: 10,
+            ..Settings::default()
+        });
+
+        for delta in ["123456", "7890ab", "cdef"] {
+            bus.text(round_id(1), Side::Red, delta).await.unwrap();
+            sleep(Duration::from_millis(101)).await;
+        }
+        bus.publish(
+            round_id(1),
+            at("2026-12-07T14:45:08Z"),
+            phase(Phase::Finished),
+        )
+        .await
+        .unwrap();
+
+        // The second batch did not fit and is lost; the third did.
+        assert_eq!(
+            labels(&store.events()),
+            expected(&[(1, "red:123456"), (2, "red:cdef"), (3, "round.phase")])
+        );
+    }
+
+    // --- Numbered chunks ------------------------------------------------------
+
+    async fn chunk(bus: &EventBus, side: Side, seq: u64, text: &str) -> u64 {
+        bus.text_chunk(round_id(1), side, seq, text).await.unwrap()
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_numbered_chunk_is_taken_once_and_the_highest_number_returned() {
+        let (bus, store) = EventBus::in_memory();
+
+        assert_eq!(chunk(&bus, Side::Blue, 1, "one ").await, 1);
+        // Sent twice.
+        assert_eq!(chunk(&bus, Side::Blue, 1, "one ").await, 1);
+        // Chunk 2 was given up on.
+        assert_eq!(chunk(&bus, Side::Blue, 3, "three ").await, 3);
+        // Chunk 2 after all, too late.
+        assert_eq!(chunk(&bus, Side::Blue, 2, "two ").await, 3);
+        // Each side and each round has its own numbers.
+        assert_eq!(chunk(&bus, Side::Red, 1, "red").await, 1);
+        assert_eq!(
+            bus.text_chunk(round_id(2), Side::Blue, 1, "next round")
+                .await
+                .unwrap(),
+            1
+        );
+        // A chunk of nothing the database can hold still takes its number.
+        assert_eq!(chunk(&bus, Side::Blue, 4, "\0").await, 4);
+        assert_eq!(chunk(&bus, Side::Blue, 4, "four").await, 4);
+        bus.flush().await.unwrap();
+
+        assert_eq!(
+            labels(&store.events()),
+            expected(&[(1, "blue:one three "), (2, "blue:next round")])
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn chunks_sent_at_once_are_taken_in_the_order_of_their_numbers() {
+        const CHUNKS: u64 = 200;
+        let (bus, store) = EventBus::in_memory();
+
+        let senders: Vec<_> = (1..=CHUNKS)
+            .map(|seq| {
+                let bus = bus.clone();
+                tokio::spawn(async move { chunk(&bus, Side::Blue, seq, &format!("{seq} ")).await })
+            })
+            .collect();
+        for sender in senders {
+            let last = timeout(DEADLINE, sender).await.unwrap().unwrap();
+            assert!(last >= 1);
+        }
+        bus.flush().await.unwrap();
+
+        let text: String = store
+            .events()
+            .iter()
+            .filter_map(|event| match &event.payload {
+                EventPayload::AgentText(text) => Some(text.text.clone()),
+                _ => None,
+            })
+            .collect();
+        let taken: Vec<u64> = text
+            .split_whitespace()
+            .map(|seq| seq.parse().unwrap())
+            .collect();
+        assert!(taken.windows(2).all(|pair| pair[0] < pair[1]), "{taken:?}");
+        assert_eq!(taken.last(), Some(&CHUNKS));
+        assert_eq!(chunk(&bus, Side::Blue, CHUNKS, "again").await, CHUNKS);
+    }
+
+    #[tokio::test]
+    async fn a_stopped_bus_refuses_a_chunk_and_does_not_count_it() {
+        let (bus, _store) = EventBus::in_memory();
+        bus.shutdown().await;
+
+        let refused = bus.text_chunk(round_id(1), Side::Blue, 1, "late").await;
+
+        assert!(matches!(refused, Err(PublishError::Closed)), "{refused:?}");
+        assert!(bus
+            .inner
+            .chunks
+            .lock()
+            .await
+            .is_new(round_id(1), Side::Blue, 1));
     }
 
     #[tokio::test(start_paused = true)]
@@ -974,12 +1431,14 @@ mod tests {
         let (bus, store) = EventBus::in_memory();
 
         bus.text(round_id(1), Side::Blue, "one").await.unwrap();
-        bus.text(round_id(2), Side::Red, "two").await.unwrap();
+        bus.text(round_id(2), Side::Blue, "two").await.unwrap();
+        // Red's reasoning stays held.
+        bus.text(round_id(2), Side::Red, "secret").await.unwrap();
         bus.flush().await.unwrap();
 
         assert_eq!(
             labels(&store.events()),
-            expected(&[(1, "blue:one"), (2, "red:two")])
+            expected(&[(1, "blue:one"), (2, "blue:two")])
         );
         // Nothing is stored twice when the windows end.
         sleep(Duration::from_millis(200)).await;
@@ -1212,6 +1671,7 @@ mod tests {
             Settings {
                 text_window: Duration::from_millis(100),
                 max_text_bytes: 16 * 1024,
+                max_sealed_bytes: 1024 * 1024,
                 broadcast_capacity: 1024,
                 replay_page: 256,
                 ping_interval: Duration::from_secs(15),

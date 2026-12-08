@@ -509,7 +509,7 @@ async fn without_a_cursor_starts_at_the_opening_of_the_round_being_played(h: &Ha
         .await;
     h.publish(2, phase(Phase::Attack)).await;
     h.bus
-        .text(round_id(2), Side::Red, "Blue is slow on the network.")
+        .text(round_id(2), Side::Blue, "The p95 is above 300 ms.")
         .await
         .unwrap();
     let newest = h.publish(2, phase(Phase::InProgress)).await;
@@ -721,11 +721,120 @@ async fn text_is_batched_and_comes_before_the_event_it_announced(h: &Harness) {
 
     // Left alone, text comes out when its window ends.
     h.bus
-        .text(round_id(1), Side::Red, "Blue is slow.")
+        .text(round_id(1), Side::Blue, "Which service is slow?")
         .await
         .unwrap();
     let batched = client.next_event().await;
-    assert_eq!(batched.payload, text(Side::Red, "Blue is slow."));
+    assert_eq!(batched.payload, text(Side::Blue, "Which service is slow?"));
+}
+
+/// The chunks of the agents' text route: numbered, the repeats dropped, and
+/// batched like any text.
+async fn numbered_chunks_are_streamed_once_each_in_batches(h: &Harness) {
+    let mut client = h.connect("?after=0", None).await;
+
+    for (seq, chunk) in [(1, "I will "), (2, "list "), (2, "list "), (3, "the pods.")] {
+        let last = h
+            .bus
+            .text_chunk(round_id(1), Side::Blue, seq, chunk)
+            .await
+            .unwrap();
+        assert_eq!(last, seq);
+    }
+    let call = h.publish(1, tool_call(7)).await;
+
+    let received = client.events(2).await;
+    assert_eq!(
+        received[0].payload,
+        text(Side::Blue, "I will list the pods.")
+    );
+    assert_eq!(received[1], call);
+    assert_eq!(seqs(&received), [1, 2]);
+
+    // A late chunk changes nothing; a new one comes out when its window ends.
+    let late = h.bus.text_chunk(round_id(1), Side::Blue, 2, "late").await;
+    assert_eq!(late.unwrap(), 3);
+    let next = h.bus.text_chunk(round_id(1), Side::Blue, 5, "Done.").await;
+    assert_eq!(next.unwrap(), 5);
+    let batched = client.next_event().await;
+    assert_eq!(batched.payload, text(Side::Blue, "Done."));
+    assert_eq!(batched.seq, 3);
+    let mut replay = h.connect("?after=0", None).await;
+    assert_eq!(replay.events(3).await, h.stored().await);
+}
+
+fn is_red_text(event: &Event) -> bool {
+    matches!(&event.payload, EventPayload::AgentText(text) if text.side == Side::Red)
+}
+
+/// Red's reasoning names its attack: it reaches neither the table nor the
+/// stream before its round is over, then comes whole, right before the end,
+/// with the instants Red wrote it at.
+async fn red_reasoning_comes_out_only_at_the_end_of_its_round(h: &Harness) {
+    let mut client = h.connect("?after=0", None).await;
+    let opened = h
+        .publish(1, EventPayload::RoundOpened(round(1, Phase::Open)))
+        .await;
+    for delta in ["I will slow the notifier down: ", "Blue misses latency."] {
+        h.bus.text(round_id(1), Side::Red, delta).await.unwrap();
+        // A window each.
+        tokio::time::sleep(Duration::from_millis(150)).await;
+    }
+    h.bus
+        .text(round_id(1), Side::Blue, "Nothing yet.")
+        .await
+        .unwrap();
+    let attack = h
+        .publish(
+            1,
+            EventPayload::RedAttack(Attack {
+                kind: FaultKind::NetworkLatency,
+                target: Service::Notifier,
+                intensity: Some(600),
+                justification: "Blue misses latency.".to_owned(),
+            }),
+        )
+        .await;
+    let in_progress = h.publish(1, phase(Phase::InProgress)).await;
+    h.bus.flush().await.unwrap();
+
+    // While the round is played: everything but Red's reasoning, live, in
+    // the table, and for a client that comes back.
+    let played = client.events(4).await;
+    assert_eq!(played[0], opened);
+    assert_eq!(played[1].payload, text(Side::Blue, "Nothing yet."));
+    assert_eq!(played[2..], [attack.clone(), in_progress]);
+    assert_eq!(seqs(&played), range(1, 4));
+    assert_eq!(h.stored().await, played);
+    let mut back = h.connect("?after=1", None).await;
+    assert_eq!(back.events(3).await, played[1..]);
+
+    let end = h.publish(1, phase(Phase::Finished)).await;
+    let finished = h
+        .publish(1, EventPayload::RoundFinished(round(1, Phase::Finished)))
+        .await;
+
+    let rest = client.events(4).await;
+    assert_eq!(seqs(&rest), range(5, 8));
+    assert_eq!(
+        rest[0].payload,
+        text(Side::Red, "I will slow the notifier down: ")
+    );
+    assert_eq!(rest[1].payload, text(Side::Red, "Blue misses latency."));
+    assert!(rest[..2].iter().all(|event| event.round_id == round_id(1)));
+    assert_eq!(rest[2..], [end, finished]);
+    // Written before the attack, stored after it.
+    assert!(rest[0].at < rest[1].at && rest[1].at < attack.at);
+    // The client that came back gets them too, and a replay is the same.
+    assert_eq!(back.events(4).await, rest);
+    let everything: Vec<Event> = played.into_iter().chain(rest).collect();
+    let mut replay = h.connect("?after=0", None).await;
+    assert_eq!(replay.events(8).await, everything);
+    assert_eq!(h.stored().await, everything);
+    assert_eq!(
+        everything.iter().filter(|event| is_red_text(event)).count(),
+        2
+    );
 }
 
 /// The acceptance criterion of the issue: a client that is cut off and comes
@@ -832,6 +941,8 @@ on_both_stores! {
     a_client_too_slow_for_the_channel_is_served_from_the_table: small();
     an_idle_stream_carries_heartbeats: fast_heartbeat();
     text_is_batched_and_comes_before_the_event_it_announced: small();
+    numbered_chunks_are_streamed_once_each_in_batches: small();
+    red_reasoning_comes_out_only_at_the_end_of_its_round: small();
     a_client_that_reconnects_with_its_position_gets_the_complete_sequence: small();
     open_streams_end_when_the_referee_shuts_down: small();
 }
