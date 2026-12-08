@@ -1,6 +1,8 @@
 //! The usage of the agents' model calls on a real PostgreSQL: one row per
-//! call and side, the totals of a round, and migration `0004` on a table that
-//! holds rows.
+//! call and side, stored with the answer to its key or not at all, the totals
+//! of a round, migration `0004` on a table that holds rows, and M3-14's
+//! acceptance test through `POST /agents/usage`, from the HTTP request to the
+//! `llm.usage` events.
 //!
 //! Every test works in a schema of its own (see `support`). Without
 //! `DATABASE_URL` they are skipped with a message, except in CI where that
@@ -10,17 +12,38 @@
 
 mod support;
 
-use common::agent_api::IdempotencyKey;
-use common::read_api::UsageBySide;
-use common::{LlmUsage, Phase, Round, RoundId, Score, Side, Timestamp, TournamentId};
-use referee::db::{self, llm_calls, rounds, tournaments, DbError};
-use serde_json::json;
+use std::env::VarError;
+use std::sync::Arc;
+use std::time::Duration;
+
+use axum::body::{to_bytes, Body};
+use axum::http::{Request, StatusCode};
+use axum::Router;
+use common::agent_api::{paths, IdempotencyKey};
+use common::read_api::{BluePlayer, RedPlayer, TournamentConfig, UsageBySide};
+use common::{EventPayload, LlmUsage, Phase, Round, RoundId, Score, Side, Timestamp, TournamentId};
+use referee::bus::{EventBus, PgEventStore, Settings as BusSettings};
+use referee::cluster::FakeCluster;
+use referee::db::idempotency_keys::StoredAnswer;
+use referee::db::{self, events, idempotency_keys, llm_calls, rounds, tournaments, DbError};
+use referee::engine::store::{KeyedAnswer, RecordedUsage};
+use referee::engine::{Engine, GameStore, PgGameStore, Settings};
+use referee::{AppState, Config};
+use serde_json::{json, Value};
 use sqlx::types::Uuid;
 use sqlx::PgPool;
 use support::TestDb;
+use tokio::time::timeout;
+use tower::ServiceExt;
+
+const DEADLINE: Duration = Duration::from_secs(30);
 
 const TOURNAMENT: TournamentId =
     TournamentId(Uuid::from_u128(0x0193_a0c2_7d1e_7b3a_9c4f_0000_0000_0000));
+
+/// The side keys the referee is given.
+const RED_KEY: &str = "red-0123456789abcdef0123456789abcdef0123456789";
+const BLUE_KEY: &str = "blue-0123456789abcdef0123456789abcdef012345678";
 
 fn round_id(n: u32) -> RoundId {
     RoundId(Uuid::from_u128(
@@ -105,6 +128,10 @@ fn violated<T: std::fmt::Debug>(result: Result<T, DbError>) -> String {
         .to_owned()
 }
 
+async fn count(pool: &PgPool, sql: &'static str) -> i64 {
+    sqlx::query_scalar(sql).fetch_one(pool).await.unwrap()
+}
+
 // --- One row per call ----------------------------------------------------------
 
 #[tokio::test]
@@ -158,6 +185,83 @@ async fn a_call_is_stored_once_per_key_and_side_with_its_key_and_when_it_came() 
     .unwrap_err();
     let not_null = keyless.as_database_error().unwrap().code();
     assert_eq!(not_null.as_deref(), Some("23502"), "{keyless:?}");
+
+    pool.close().await;
+    test_db.drop().await;
+}
+
+#[tokio::test]
+async fn a_usage_report_is_stored_with_the_answer_to_its_key_or_not_at_all() {
+    let Some((test_db, pool)) = TestDb::migrated().await else {
+        return;
+    };
+    seed_rounds(&pool, 1).await;
+    let store = PgGameStore::new(pool.clone());
+    let usage = call(round_id(1), Side::Blue, 1);
+    let recorded = RecordedUsage {
+        usage: usage.clone(),
+        received_at: at("2026-12-07T14:47:31Z"),
+        answer: KeyedAnswer {
+            side: Side::Blue,
+            key: key(1),
+            round: round_id(1),
+            answer: StoredAnswer {
+                request: format!(
+                    "POST /agents/usage {}",
+                    serde_json::to_string(&usage).unwrap()
+                ),
+                status: 204,
+                body: None,
+            },
+        },
+    };
+
+    store.record_usage(&recorded).await.unwrap();
+
+    assert_eq!(
+        idempotency_keys::find(&pool, Side::Blue, key(1))
+            .await
+            .unwrap(),
+        Some(recorded.answer.answer.clone())
+    );
+    assert_eq!(
+        llm_calls::list_for_round(&pool, round_id(1)).await.unwrap(),
+        [usage]
+    );
+
+    // The key again: nothing more is stored.
+    let again = RecordedUsage {
+        usage: call(round_id(1), Side::Blue, 2),
+        ..recorded.clone()
+    };
+    assert!(store.record_usage(&again).await.is_err());
+    assert_eq!(count(&pool, "SELECT count(*) FROM llm_calls").await, 1);
+
+    // A record that cannot be stored leaves no answer behind: the answer is
+    // written first, in the same transaction.
+    let too_large = RecordedUsage {
+        usage: LlmUsage {
+            cost_micro_usd: u64::MAX,
+            ..call(round_id(1), Side::Blue, 3)
+        },
+        answer: KeyedAnswer {
+            key: key(2),
+            ..recorded.answer.clone()
+        },
+        ..recorded.clone()
+    };
+    assert!(store.record_usage(&too_large).await.is_err());
+    assert_eq!(
+        idempotency_keys::find(&pool, Side::Blue, key(2))
+            .await
+            .unwrap(),
+        None
+    );
+    assert_eq!(
+        count(&pool, "SELECT count(*) FROM idempotency_keys").await,
+        1
+    );
+    assert_eq!(count(&pool, "SELECT count(*) FROM llm_calls").await, 1);
 
     pool.close().await;
     test_db.drop().await;
@@ -267,6 +371,206 @@ async fn the_totals_of_a_round_are_the_sums_of_its_calls_per_side() {
     assert_eq!(saturated.cost_micro_usd, largest);
     assert_eq!(saturated.total_tokens, u64::MAX);
 
+    pool.close().await;
+    test_db.drop().await;
+}
+
+// --- M3-14 end to end ---------------------------------------------------------------
+
+/// A healthy target with its load generator.
+fn cluster() -> Arc<FakeCluster> {
+    let cluster = FakeCluster::healthy();
+    let mut k6 = FakeCluster::running_pod(common::Service::Gateway, "k6-6d8f9c7b5-x2x7q");
+    k6.containers[0].name = "k6".to_owned();
+    cluster.put_pod(None, k6);
+    Arc::new(cluster)
+}
+
+/// The numbers of the game, shrunk so that a round takes seconds.
+fn quick() -> Settings {
+    Settings {
+        slo_poll_interval: Duration::from_millis(50),
+        calm_period: Duration::from_millis(100),
+        recovery_period: Duration::from_millis(100),
+        green_period: Duration::from_millis(200),
+        retry_delay: Duration::from_millis(50),
+        ..Settings::default()
+    }
+}
+
+/// The referee the way `main` assembles it, on the schema of the test: the
+/// engine and the bus on PostgreSQL, and the agent API with the two keys.
+async fn referee(test_db: &TestDb, pool: &PgPool) -> (Engine, EventBus, Router) {
+    let bus = EventBus::start(
+        Arc::new(PgEventStore::new(pool.clone())),
+        BusSettings::default(),
+    );
+    let mut deps = support::engine_deps(Arc::new(PgGameStore::new(pool.clone())), bus.clone());
+    deps.cluster = cluster();
+    deps.settings = quick();
+    let engine = Engine::start(deps).await.unwrap();
+    let config = Config::from_lookup(|name| match name {
+        "DATABASE_URL" => Ok(test_db.url().to_owned()),
+        "RED_AGENT_KEY" => Ok(RED_KEY.to_owned()),
+        "BLUE_AGENT_KEY" => Ok(BLUE_KEY.to_owned()),
+        _ => Err(VarError::NotPresent),
+    })
+    .unwrap();
+    let app = referee::agents_app(AppState::new(
+        config,
+        pool.clone(),
+        bus.clone(),
+        engine.clone(),
+    ));
+    (engine, bus, app)
+}
+
+/// Reports `usage` with the key of its side and the idempotency key `key`.
+async fn report(app: &Router, key: IdempotencyKey, usage: &LlmUsage) -> (StatusCode, Value) {
+    let side_key = match usage.side {
+        Side::Red => RED_KEY,
+        Side::Blue => BLUE_KEY,
+    };
+    let request = Request::post(paths::USAGE)
+        .header("authorization", format!("Bearer {side_key}"))
+        .header("idempotency-key", key.to_string())
+        .header("content-type", "application/json")
+        .body(Body::from(serde_json::to_vec(usage).unwrap()))
+        .unwrap();
+    let response = timeout(DEADLINE, app.clone().oneshot(request))
+        .await
+        .expect("the referee did not answer")
+        .unwrap();
+    let status = response.status();
+    let bytes = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+    let body = if bytes.is_empty() {
+        Value::Null
+    } else {
+        serde_json::from_slice(&bytes).unwrap()
+    };
+    (status, body)
+}
+
+async fn wait_for(engine: &Engine, phase: Phase) -> Round {
+    let mut changes = engine.subscribe();
+    timeout(DEADLINE, async move {
+        loop {
+            if let Some(round) = &changes.borrow_and_update().round {
+                if round.phase == phase {
+                    return round.clone();
+                }
+            }
+            changes.changed().await.unwrap();
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("no round reached `{phase}`"))
+}
+
+#[tokio::test]
+async fn the_usage_totals_of_a_round_match_the_sum_of_its_calls() {
+    let Some((test_db, pool)) = TestDb::migrated().await else {
+        return;
+    };
+    let (engine, bus, app) = referee(&test_db, &pool).await;
+    let config = TournamentConfig {
+        rounds: 1,
+        max_round_duration_ms: 20_000,
+        ..TournamentConfig::new(RedPlayer::Random { seed: Some(3) }, BluePlayer::Runbook)
+    };
+    engine.create_tournament(config).await.unwrap();
+    // Red's turn: Red never attacks, and the round times out after 2 s.
+    let round = wait_for(&engine, Phase::Attack).await;
+
+    let reports = [
+        (key(1), call(round.id, Side::Blue, 1)),
+        (key(2), call(round.id, Side::Blue, 2)),
+        (key(3), cancelled(round.id, Side::Blue)),
+        (key(4), call(round.id, Side::Red, 1)),
+        // Keys are scoped by side: Blue's first key, from Red, is another
+        // call.
+        (key(1), call(round.id, Side::Red, 2)),
+    ];
+    for (key, usage) in &reports {
+        let (status, body) = report(&app, *key, usage).await;
+        assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+    }
+    // The answers to the second call and to the cancelled one were lost: the
+    // agent sends them again with their keys, and gets the same answer.
+    for (key, usage) in [&reports[1], &reports[2], &reports[1]] {
+        assert_eq!(
+            report(&app, *key, usage).await,
+            (StatusCode::NO_CONTENT, Value::Null)
+        );
+    }
+    // A key sent again with another record is refused and stores nothing.
+    let (status, body) = report(&app, key(2), &call(round.id, Side::Blue, 9)).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(body["error"]["code"], "idempotency_key_reused");
+    // A round the referee does not know stores nothing either.
+    let (status, body) = report(&app, key(5), &call(round_id(99), Side::Blue, 1)).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(body["error"]["code"], "round_not_found");
+    // A call that was running when the round ended is reported after its
+    // end, and counted in it.
+    let finished = wait_for(&engine, Phase::Finished).await;
+    assert_eq!(finished.id, round.id);
+    let late = (key(6), cancelled(round.id, Side::Red));
+    assert_eq!(
+        report(&app, late.0, &late.1).await.0,
+        StatusCode::NO_CONTENT
+    );
+
+    let distinct: Vec<LlmUsage> = reports
+        .iter()
+        .chain([&late])
+        .map(|(_, usage)| usage.clone())
+        .collect();
+    // The totals of the round are the sum of its distinct calls.
+    assert_eq!(
+        llm_calls::totals_for_round(&pool, round.id).await.unwrap(),
+        UsageBySide::from_calls(&distinct)
+    );
+    assert_eq!(
+        llm_calls::list_for_round(&pool, round.id).await.unwrap(),
+        distinct
+    );
+    // One `llm.usage` event per call, in the order the referee received
+    // them, the late one after the end of the round.
+    let timeline = events::list_for_round(&pool, round.id).await.unwrap();
+    let published: Vec<LlmUsage> = timeline
+        .iter()
+        .filter_map(|event| match &event.payload {
+            EventPayload::LlmUsage(usage) => Some(usage.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(published, distinct);
+    let finished_seq = timeline
+        .iter()
+        .find(|event| event.payload.name() == "round.finished")
+        .map(|event| event.seq)
+        .unwrap();
+    let last_usage_seq = timeline
+        .iter()
+        .filter(|event| event.payload.name() == "llm.usage")
+        .map(|event| event.seq)
+        .max()
+        .unwrap();
+    assert!(last_usage_seq > finished_seq);
+    // Each call is stored with the answer to its key: `204`, no body.
+    assert_eq!(
+        count(
+            &pool,
+            "SELECT count(*) FROM idempotency_keys \
+             WHERE status = 204 AND body IS NULL AND request LIKE 'POST /agents/usage %'"
+        )
+        .await,
+        i64::try_from(distinct.len()).unwrap()
+    );
+
+    engine.shutdown().await;
+    bus.shutdown().await;
     pool.close().await;
     test_db.drop().await;
 }

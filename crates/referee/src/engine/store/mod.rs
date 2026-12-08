@@ -9,7 +9,8 @@
 //! The record is what survives a restart of the referee: the tournament and
 //! its configuration, each round with its phase and when it entered it, the
 //! answer sheet, the faults that may still be in the cluster, every tool call
-//! and diagnosis, and the answer given to every idempotency key.
+//! and diagnosis, the usage of every model call, and the answer given to
+//! every idempotency key.
 
 mod memory;
 mod pg;
@@ -18,7 +19,7 @@ use async_trait::async_trait;
 use common::agent_api::{IdempotencyKey, PastAttack};
 use common::read_api::Tournament;
 use common::{Attack, Event, FaultKind, Phase, Round, RoundId, Side, Timestamp, ToolCall};
-use common::{ToolResult, TournamentId};
+use common::{LlmUsage, ToolResult, TournamentId};
 use thiserror::Error;
 
 pub use self::memory::MemoryGameStore;
@@ -88,6 +89,19 @@ pub struct RecordedCall {
     /// correct diagnosis.
     pub recovering_since: Option<Timestamp>,
     /// The caller's answer.
+    pub answer: KeyedAnswer,
+}
+
+/// The usage of one model call and the answer to the key it was reported
+/// with, in one change: the key is the identity of the call, so the call is
+/// recorded once.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RecordedUsage {
+    /// The usage, as the agent reported it.
+    pub usage: LlmUsage,
+    /// When the referee received the report.
+    pub received_at: Timestamp,
+    /// The caller's answer: `204`, without a body.
     pub answer: KeyedAnswer,
 }
 
@@ -166,6 +180,11 @@ pub trait GameStore: Send + Sync {
     async fn diagnoses_used(&self, round: RoundId) -> Result<u32, StoreError>;
     /// Records a tool call; see [`RecordedCall`].
     async fn record_call(&self, recorded: &RecordedCall) -> Result<(), StoreError>;
+
+    // Usage.
+
+    /// Records the usage of a model call; see [`RecordedUsage`].
+    async fn record_usage(&self, recorded: &RecordedUsage) -> Result<(), StoreError>;
 
     // Idempotency keys.
 

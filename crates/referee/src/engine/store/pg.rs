@@ -7,11 +7,12 @@ use common::{Attack, Event, FaultKind, Phase, Round, RoundId, Side, Timestamp, T
 use sqlx::PgPool;
 
 use super::{
-    AcceptedAttack, GameStore, KeyedAnswer, RecordedCall, StoreError, StoredAnswer, StoredRound,
-    Used,
+    AcceptedAttack, GameStore, KeyedAnswer, RecordedCall, RecordedUsage, StoreError, StoredAnswer,
+    StoredRound, Used,
 };
 use crate::db::{
-    attacks, diagnoses, events, idempotency_keys, injections, rounds, tool_calls, tournaments,
+    attacks, diagnoses, events, idempotency_keys, injections, llm_calls, rounds, tool_calls,
+    tournaments,
 };
 use crate::faults::Injection;
 
@@ -177,6 +178,20 @@ impl GameStore for PgGameStore {
             injections::mark_removed(&mut *tx, recorded.round, since).await?;
         }
         insert_answer(&mut tx, &recorded.answer).await?;
+        tx.commit().await.map_err(crate::db::DbError::from)?;
+        Ok(())
+    }
+
+    async fn record_usage(&self, recorded: &RecordedUsage) -> Result<(), StoreError> {
+        let mut tx = self.pool.begin().await.map_err(crate::db::DbError::from)?;
+        insert_answer(&mut tx, &recorded.answer).await?;
+        llm_calls::insert(
+            &mut *tx,
+            recorded.answer.key,
+            &recorded.usage,
+            recorded.received_at,
+        )
+        .await?;
         tx.commit().await.map_err(crate::db::DbError::from)?;
         Ok(())
     }
