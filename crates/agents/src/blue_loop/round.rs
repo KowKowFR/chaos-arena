@@ -6,12 +6,12 @@ use std::time::Duration;
 
 use common::agent_api::{Budget, RoundStatus, ToolRequest, ToolResponse};
 use common::{
-    DiagnosisOutcome, GradedDiagnosis, RefusalReason, RoundId, Side, Timestamp, ToolKind, ToolName,
-    ToolVerdict,
+    DiagnosisOutcome, GradedDiagnosis, Phase, RefusalReason, RoundId, Side, Timestamp, ToolKind,
+    ToolName, ToolVerdict,
 };
 use serde_json::{Map, Value};
 use tokio::time::Instant;
-use tracing::{debug, error, warn};
+use tracing::{debug, error, info, warn};
 
 use super::live::{Live, RoundSink, Stop, TextStats};
 use super::messages::{self, NotRun, Over, Ruled};
@@ -331,8 +331,14 @@ impl<'a, L: Llm, R: Referee> Play<'a, L, R> {
     }
 
     /// Asks the model for its next turn, its text going live as it comes,
-    /// and records the usage of the call.
+    /// and records the usage of the call. Every call but the first of the
+    /// round waits until the referee says the round goes on.
     async fn ask(&mut self, conversation: &mut Conversation) -> Asked {
+        if self.turns > 0 {
+            if let Some(end) = self.round_over().await {
+                return Asked::Interrupted(end);
+            }
+        }
         let agent = self.agent;
         let live = self.live;
         live.start_turn();
@@ -364,6 +370,42 @@ impl<'a, L: Llm, R: Referee> Play<'a, L, R> {
                 Asked::Interrupted(end)
             }
         }
+    }
+
+    /// Whether the round is over for Blue, asked of the referee before every
+    /// model call but the first of the round. The other ways the loop learns
+    /// of the end (an answer `round_finished` to a call or to its text, the
+    /// deadline) come after a model call: a round the operator stopped, or
+    /// that ended while a tool ran, would otherwise get one more. A referee
+    /// that cannot answer does not end the round: its next request tells.
+    async fn round_over(&self) -> Option<RoundEnd> {
+        if let Some(stop) = self.live.stopped() {
+            return Some(end_of(stop));
+        }
+        let asked = self
+            .guard(self.agent.referee.current_round(None, Duration::ZERO))
+            .await;
+        let current = match asked {
+            Err(end) => return Some(end),
+            Ok(Err(error)) => {
+                debug!(
+                    round = %self.round,
+                    error = %error,
+                    "the status of the round could not be read before a model call; going on"
+                );
+                return None;
+            }
+            Ok(Ok(current)) => current,
+        };
+        let goes_on = current.status.as_ref().is_some_and(|status| {
+            status.round.id == self.round && status.round.phase != Phase::Finished
+        });
+        if goes_on {
+            return None;
+        }
+        info!(round = %self.round, "the round is over: the model is not asked again");
+        self.live.stop(Stop::RoundFinished);
+        Some(RoundEnd::RoundFinished)
     }
 
     fn account(&mut self, receipt: &Receipt) {
