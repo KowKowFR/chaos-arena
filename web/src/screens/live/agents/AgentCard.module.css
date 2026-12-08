@@ -1,0 +1,107 @@
+/* Agent card (design/reference/03-live.dc.html): a header with the icon
+   tile, the name, the state line, the score and the model, then the
+   reasoning terminal and the numbers. */
+.card {
+  overflow: hidden;
+}
+
+.header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 16px 18px 12px;
+}
+
+.identity {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+
+/* Icon tile: 36 px, radius 10, tinted with the color of the side; the
+   18 px mark inside takes the color of the side. */
+.tile {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+}
+
+.redTile {
+  background: var(--reS);
+  color: var(--re);
+}
+
+.blueTile {
+  background: var(--blS);
+  color: var(--bl);
+}
+
+.names {
+  min-width: 0;
+}
+
+/* Card title: 15 px / 600, the role muted at 400. */
+.title {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.role {
+  color: var(--mu);
+  font-weight: 400;
+}
+
+/* State line: 12.5 px muted, after a 6 px dot. */
+.state {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 2px 0 0;
+  color: var(--mu);
+  font-size: 12.5px;
+}
+
+.dot {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+}
+
+.red {
+  background: var(--re);
+}
+
+.blue {
+  background: var(--bl);
+}
+
+.success {
+  background: var(--gr);
+}
+
+.muted {
+  background: var(--mu);
+}
+
+/* The score and, under it, the model in Geist Mono 11.5 px. */
+.scoreboard {
+  flex: 0 1 auto;
+  min-width: 0;
+  text-align: right;
+}
+
+.model {
+  margin: 4px 0 0;
+  color: var(--mu);
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  overflow-wrap: anywhere;
+}
