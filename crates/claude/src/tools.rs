@@ -6,7 +6,7 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::{Map, Value};
 
-use crate::types::ContentBlock;
+use crate::types::{CacheControl, ContentBlock};
 
 /// A tool the model may call, as sent in the `tools` array of a request.
 ///
@@ -30,6 +30,11 @@ pub struct ToolDefinition {
     /// request when `None`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub strict: Option<bool>,
+    /// A prompt cache breakpoint after this tool: on the last tool, it caches
+    /// every tool definition. Left out of the request when `None`. See
+    /// [`CacheControl`].
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cache_control: Option<CacheControl>,
 }
 
 impl ToolDefinition {
@@ -44,6 +49,7 @@ impl ToolDefinition {
             description: description.into(),
             input_schema,
             strict: None,
+            cache_control: None,
         }
     }
 
@@ -51,6 +57,13 @@ impl ToolDefinition {
     #[must_use]
     pub fn strict(mut self, strict: bool) -> Self {
         self.strict = Some(strict);
+        self
+    }
+
+    /// Puts a prompt cache breakpoint after the tool.
+    #[must_use]
+    pub fn cache_control(mut self, cache_control: CacheControl) -> Self {
+        self.cache_control = Some(cache_control);
         self
     }
 }
@@ -435,6 +448,27 @@ mod tests {
 
         let not_strict = serde_json::to_value(tool.strict(false)).unwrap();
         assert_eq!(not_strict["strict"], json!(false));
+    }
+
+    #[test]
+    fn a_cache_breakpoint_is_sent_last_and_only_when_set() {
+        let tool = ToolDefinition::new("pods", "Lists the pods.", json!({"type": "object"}));
+        assert_eq!(tool.cache_control, None);
+        assert!(serde_json::to_value(&tool)
+            .unwrap()
+            .get("cache_control")
+            .is_none());
+
+        let marked = tool.strict(true).cache_control(CacheControl::ephemeral());
+        assert_eq!(marked.cache_control, Some(CacheControl::ephemeral()));
+        assert_eq!(
+            serde_json::to_string(&marked).unwrap(),
+            concat!(
+                r#"{"name":"pods","description":"Lists the pods.","#,
+                r#""input_schema":{"type":"object"},"strict":true,"#,
+                r#""cache_control":{"type":"ephemeral"}}"#
+            )
+        );
     }
 
     #[test]

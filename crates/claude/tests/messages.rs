@@ -16,8 +16,8 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use claude::{
-    Client, Error, Message, MessagesRequest, RetryPolicy, Sleeper, StopReason, ThinkingConfig,
-    ThinkingDisplay, API_VERSION,
+    CacheControl, Client, Error, Message, MessagesRequest, RetryPolicy, Sleeper, StopReason,
+    TextBlock, ThinkingConfig, ThinkingDisplay, API_VERSION,
 };
 use serde_json::Value;
 use wiremock::matchers::{method, path};
@@ -213,6 +213,43 @@ async fn thinking_display_is_sent_with_the_beta_it_needs() {
                 .as_ref()
         );
     }
+}
+
+#[tokio::test]
+async fn cache_breakpoints_are_sent_as_built_without_a_beta() {
+    let server = MockServer::start().await;
+    always(&server, json(200, MESSAGE_SUCCESS), 1).await;
+    let (client, _) = client(&server.uri(), exact_policy(1));
+    let mut request = request().cache_control(CacheControl::ephemeral());
+    request.system = Some(
+        vec![TextBlock::new("You are the on-call engineer.")
+            .cache_control(CacheControl::ephemeral())]
+        .into(),
+    );
+
+    let response = client.create_message(&request).await.unwrap();
+
+    let received = server.received_requests().await.unwrap();
+    assert_eq!(received[0].headers.get("anthropic-beta"), None);
+    let body: Value = serde_json::from_slice(&received[0].body).unwrap();
+    assert_eq!(
+        body["system"],
+        serde_json::json!([{
+            "type": "text",
+            "text": "You are the on-call engineer.",
+            "cache_control": {"type": "ephemeral"}
+        }])
+    );
+    assert_eq!(
+        body["cache_control"],
+        serde_json::json!({"type": "ephemeral"})
+    );
+    // The messages carry no breakpoint: the automatic one is the API's.
+    let expected: Value = serde_json::from_str(REQUEST_BASIC).unwrap();
+    assert_eq!(body["messages"], expected["messages"]);
+    // What the cache did is in the usage.
+    assert_eq!(response.usage.cache_creation_input_tokens, 2051);
+    assert_eq!(response.usage.cache_read_input_tokens, 1024);
 }
 
 #[tokio::test]

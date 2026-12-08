@@ -1,5 +1,6 @@
-/* Budget card (design/reference/06-usage.dc.html): the monthly credit ring
-   and what it means, then the end-of-month projection and its bar. */
+/* Budget card (design/reference/06-usage.dc.html): the credit ring and what
+   it means, then the projection: the end of the month and its bar, or the
+   spending and the rounds left of prepaid credits, one row each. */
 .gauge {
   display: flex;
   align-items: center;
@@ -55,6 +56,10 @@
   gap: 12px;
   margin: 0;
   font-size: 13px;
+}
+
+.row + .row {
+  margin-top: 8px;
 }
 
 .amount {

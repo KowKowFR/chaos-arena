@@ -13,6 +13,8 @@
 //! | `BLUE_AGENT_KEY`         | no       |                | the same, and not Red's                       |
 //! | `SLO_MAX_ERROR_RATE`     | no       | `0.01`         | ratio, `0` to `1`                             |
 //! | `SLO_MAX_LATENCY_P95_MS` | no       | `150`          | milliseconds, greater than `0`                |
+//! | `API_CREDITS_USD`        | no       |                | US dollars, `0.000001` to `1000000`           |
+//! | `API_CREDITS_SINCE`      | no       |                | RFC 3339 instant, e.g. `2026-12-08T00:00:00Z` |
 //!
 //! `TEXT_BATCH_WINDOW_MS` is how long the reasoning text of an agent is
 //! collected before it is stored and streamed as one `agent.text` event
@@ -35,6 +37,12 @@
 //! `SLO_MAX_ERROR_RATE` and `SLO_MAX_LATENCY_P95_MS` are the thresholds of
 //! green, provisional (see [`crate::engine::slo`]).
 //!
+//! `API_CREDITS_USD` and `API_CREDITS_SINCE` are the prepaid API credits:
+//! the amount bought and the instant from which the calls of the players on
+//! the API credits count against it (see [`crate::read_api::usage`]). Both
+//! or neither. Without them the usage report has no balance and shows the
+//! credits used in the month alone.
+//!
 //! A variable that is set to an empty value counts as not set.
 //!
 //! To add a setting: add a field to [`Config`], read it in
@@ -47,12 +55,14 @@ use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::str::FromStr;
 use std::time::Duration;
 
-use common::Side;
+use chrono::{DateTime, Utc};
+use common::{Side, Timestamp};
 use tracing::Level;
 use url::Url;
 
 use crate::auth::AgentKeys;
 use crate::engine::SloThresholds;
+use crate::read_api::usage::ApiCredits;
 
 const LISTEN_ADDR: &str = "LISTEN_ADDR";
 const AGENTS_LISTEN_ADDR: &str = "AGENTS_LISTEN_ADDR";
@@ -65,6 +75,15 @@ const RED_AGENT_KEY: &str = "RED_AGENT_KEY";
 const BLUE_AGENT_KEY: &str = "BLUE_AGENT_KEY";
 const SLO_MAX_ERROR_RATE: &str = "SLO_MAX_ERROR_RATE";
 const SLO_MAX_LATENCY_P95_MS: &str = "SLO_MAX_LATENCY_P95_MS";
+const API_CREDITS_USD: &str = "API_CREDITS_USD";
+const API_CREDITS_SINCE: &str = "API_CREDITS_SINCE";
+
+/// Largest amount `API_CREDITS_USD` accepts, in US dollars: far above any
+/// credits the arena buys, and far below what the web UI reads exactly.
+pub const MAX_API_CREDITS_USD: u64 = 1_000_000;
+
+/// Millionths of a US dollar in a dollar: the unit of every amount.
+const MICRO_USD: u64 = 1_000_000;
 
 /// Address the server binds when `LISTEN_ADDR` is not set.
 pub const DEFAULT_LISTEN_ADDR: SocketAddr =
@@ -105,6 +124,8 @@ pub struct Config {
     pub agent_keys: Option<AgentKeys>,
     /// What green is.
     pub slo_thresholds: SloThresholds,
+    /// The prepaid API credits; `None` when neither variable is set.
+    pub api_credits: Option<ApiCredits>,
 }
 
 impl Config {
@@ -160,6 +181,10 @@ impl Config {
                 None => defaults.max_latency_p95_ms,
             },
         };
+        let api_credits = parse_api_credits(
+            read(&lookup, API_CREDITS_USD)?,
+            read(&lookup, API_CREDITS_SINCE)?,
+        )?;
 
         Ok(Self {
             listen_addr,
@@ -170,6 +195,7 @@ impl Config {
             prometheus_url,
             agent_keys,
             slo_thresholds,
+            api_credits,
         })
     }
 }
@@ -339,6 +365,70 @@ fn parse_agent_keys(
     }
 }
 
+/// Both variables of the prepaid credits or neither.
+fn parse_api_credits(
+    amount: Option<String>,
+    since: Option<String>,
+) -> Result<Option<ApiCredits>, ConfigError> {
+    match (amount, since) {
+        (None, None) => Ok(None),
+        (Some(_), None) => Err(ConfigError::Missing {
+            name: API_CREDITS_SINCE,
+        }),
+        (None, Some(_)) => Err(ConfigError::Missing {
+            name: API_CREDITS_USD,
+        }),
+        (Some(amount), Some(since)) => Ok(Some(ApiCredits {
+            amount_micro_usd: parse_usd(API_CREDITS_USD, &amount)?,
+            since: parse_instant(API_CREDITS_SINCE, &since)?,
+        })),
+    }
+}
+
+/// An amount of US dollars written with digits and at most six decimals
+/// (`200`, `12.50`), greater than 0 and at most [`MAX_API_CREDITS_USD`], in
+/// millionths of a dollar. Decimal arithmetic only: `0.1` is exactly
+/// 100000.
+fn parse_usd(name: &'static str, value: &str) -> Result<u64, ConfigError> {
+    let invalid = || ConfigError::Invalid {
+        name,
+        reason: format!(
+            "{value:?} is not an amount of US dollars greater than 0 and at most \
+             {MAX_API_CREDITS_USD}, with six decimals at most, such as 200 or 12.50"
+        ),
+    };
+    let digits = |part: &str| !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit());
+
+    let (whole, fraction) = match value.split_once('.') {
+        Some((whole, fraction)) if digits(fraction) && fraction.len() <= 6 => (whole, fraction),
+        Some(_) => return Err(invalid()),
+        None => (value, ""),
+    };
+    if !digits(whole) {
+        return Err(invalid());
+    }
+    let whole: u64 = whole.parse().map_err(|_| invalid())?;
+    // Right-padded to six digits: "5" is 500000 millionths.
+    let fraction: u64 = format!("{fraction:0<6}").parse().map_err(|_| invalid())?;
+    whole
+        .checked_mul(MICRO_USD)
+        .and_then(|micro| micro.checked_add(fraction))
+        .filter(|micro| (1..=MAX_API_CREDITS_USD * MICRO_USD).contains(micro))
+        .ok_or_else(invalid)
+}
+
+/// An instant written in RFC 3339, with its offset, read as UTC.
+fn parse_instant(name: &'static str, value: &str) -> Result<Timestamp, ConfigError> {
+    DateTime::parse_from_rfc3339(value)
+        .map(|instant| instant.with_timezone(&Utc))
+        .map_err(|error| ConfigError::Invalid {
+            name,
+            reason: format!(
+                "{value:?} is not an RFC 3339 instant such as 2026-12-08T00:00:00Z ({error})"
+            ),
+        })
+}
+
 fn parse_ratio(name: &'static str, value: &str) -> Result<f64, ConfigError> {
     value
         .parse::<f64>()
@@ -448,6 +538,7 @@ mod tests {
             "http://kube-prometheus-stack-prometheus.monitoring.svc.cluster.local:9090/"
         );
         assert_eq!(config.slo_thresholds, SloThresholds::default());
+        assert_eq!(config.api_credits, None);
     }
 
     const RED_KEY: &str = "0123456789abcdef0123456789abcdef0123456789abcdef";
@@ -561,6 +652,124 @@ mod tests {
         }
     }
 
+    const SINCE: &str = "2026-12-08T00:00:00Z";
+
+    /// The configuration with the prepaid credits `amount` from `since`.
+    fn credits(amount: &str, since: &str) -> Result<Config, ConfigError> {
+        load(&[
+            ("DATABASE_URL", URL),
+            ("API_CREDITS_USD", amount),
+            ("API_CREDITS_SINCE", since),
+        ])
+    }
+
+    #[test]
+    fn the_prepaid_credits_of_the_deployment_are_read() {
+        let config = credits("200", SINCE).unwrap();
+
+        assert_eq!(
+            config.api_credits,
+            Some(ApiCredits {
+                amount_micro_usd: 200_000_000,
+                since: SINCE.parse().unwrap(),
+            })
+        );
+    }
+
+    #[test]
+    fn the_amount_is_read_in_millionths_of_a_dollar_without_rounding() {
+        let cases = [
+            ("12.50", 12_500_000),
+            ("0.1", 100_000),
+            ("0.000001", 1),
+            ("0200", 200_000_000),
+            ("1000000", 1_000_000_000_000),
+        ];
+
+        for (amount, micro_usd) in cases {
+            let credits = credits(amount, SINCE).unwrap().api_credits.unwrap();
+
+            assert_eq!(credits.amount_micro_usd, micro_usd, "{amount}");
+        }
+    }
+
+    #[test]
+    fn the_start_of_the_credits_is_an_instant_with_its_offset() {
+        let config = credits("200", " 2026-12-08T01:00:00+01:00\n").unwrap();
+
+        assert_eq!(
+            config.api_credits.unwrap().since,
+            SINCE.parse::<Timestamp>().unwrap()
+        );
+    }
+
+    #[test]
+    fn the_prepaid_credits_come_in_pairs() {
+        assert_eq!(
+            load(&[("DATABASE_URL", URL), ("API_CREDITS_USD", "200")]).unwrap_err(),
+            ConfigError::Missing {
+                name: "API_CREDITS_SINCE"
+            }
+        );
+        assert_eq!(
+            load(&[("DATABASE_URL", URL), ("API_CREDITS_SINCE", SINCE)]).unwrap_err(),
+            ConfigError::Missing {
+                name: "API_CREDITS_USD"
+            }
+        );
+    }
+
+    #[test]
+    fn invalid_amounts_of_credits_are_rejected() {
+        for amount in [
+            "0",
+            "0.0000001",
+            "-5",
+            "+5",
+            "1e3",
+            "$200",
+            "200 USD",
+            "200,50",
+            "200.",
+            ".5",
+            "1.2.3",
+            "1000000.000001",
+            "18446744073709551616",
+            "NaN",
+            "two hundred",
+        ] {
+            let reason = invalid_reason(credits(amount, SINCE), "API_CREDITS_USD");
+
+            assert_eq!(
+                reason,
+                format!(
+                    "{amount:?} is not an amount of US dollars greater than 0 and at most \
+                     1000000, with six decimals at most, such as 200 or 12.50"
+                )
+            );
+        }
+    }
+
+    #[test]
+    fn invalid_starts_of_credits_are_rejected() {
+        for since in [
+            "2026-12-08",
+            "2026-12-08T00:00:00",
+            "2026-13-01T00:00:00Z",
+            "08/12/2026",
+            "tomorrow",
+        ] {
+            let reason = invalid_reason(credits("200", since), "API_CREDITS_SINCE");
+
+            assert!(
+                reason.starts_with(&format!(
+                    "{since:?} is not an RFC 3339 instant such as 2026-12-08T00:00:00Z ("
+                )),
+                "{reason}"
+            );
+        }
+    }
+
     #[test]
     fn every_variable_can_be_set() {
         let config = load(&[
@@ -614,6 +823,8 @@ mod tests {
             ("LOG_LEVEL", ""),
             ("TEXT_BATCH_WINDOW_MS", " "),
             ("PROMETHEUS_URL", ""),
+            ("API_CREDITS_USD", ""),
+            ("API_CREDITS_SINCE", " "),
             ("DATABASE_URL", URL),
         ])
         .unwrap();

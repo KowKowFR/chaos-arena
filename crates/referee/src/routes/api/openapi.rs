@@ -341,6 +341,10 @@ mod tests {
                 serde_json::to_value(usage_tests::tournament_inputs().report()),
             ),
             ("UsageReport", serde_json::to_value(month.report())),
+            (
+                "UsageReport",
+                serde_json::to_value(usage_tests::credited_inputs().report()),
+            ),
             ("TournamentResults", serde_json::to_value(&results)),
             ("RoundLog", serde_json::to_value(&finished_log)),
             ("RoundLog", serde_json::to_value(&running_log)),

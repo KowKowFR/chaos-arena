@@ -441,11 +441,18 @@ pub struct ModelEfficiency {
     pub tokens_per_resolved_round: Option<u64>,
 }
 
-/// The monthly API credits: the budget card of the Usage screen and the
-/// credit bar of the Live screen.
+/// The API credits: the budget card of the Usage screen and the credit bar
+/// of the Live screen.
 ///
-/// It always describes the current calendar month in UTC, whatever the
-/// period of the report.
+/// Two cases, whatever the period of the report:
+///
+/// - **The month.** The first five fields always describe the current
+///   calendar month in UTC: the credits used in it, and the allowance of a
+///   plan that would include credits every month. The referee has no
+///   setting for such an allowance, so `included_micro_usd` is `null`.
+/// - **Prepaid credits**, a balance that does not reset: `balance`, when
+///   the referee is told the amount and the instant the calls count from.
+///   `null` otherwise, and the screens then show the month alone.
 ///
 /// ```json
 /// {
@@ -453,7 +460,8 @@ pub struct ModelEfficiency {
 ///   "period_end": "2027-01-01T00:00:00Z",
 ///   "used_micro_usd": 23400000,
 ///   "included_micro_usd": null,
-///   "projected_micro_usd": 93600000
+///   "projected_micro_usd": 93600000,
+///   "balance": null
 /// }
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -464,7 +472,7 @@ pub struct CreditBudget {
     #[cfg_attr(test, ts(as = "String"))]
     #[cfg_attr(feature = "openapi", schema(value_type = String, format = DateTime))]
     pub period_start: Timestamp,
-    /// First instant of the next month: when the credits are reset.
+    /// First instant of the next month: when a monthly allowance is reset.
     #[cfg_attr(test, ts(as = "String"))]
     #[cfg_attr(feature = "openapi", schema(value_type = String, format = DateTime))]
     pub period_end: Timestamp,
@@ -472,13 +480,17 @@ pub struct CreditBudget {
     /// `cost_micro_usd` of the calls the referee received in the month from
     /// players on the API credits. An estimate, like the costs it adds up.
     pub used_micro_usd: u64,
-    /// The credits the plan includes per month. `null` when the referee was
-    /// not told the amount; the screens then show the consumption without a
-    /// gauge.
+    /// The credits a plan includes per month. `null` when the referee was
+    /// not told the amount, which it has no setting for: the screens then
+    /// show the consumption of the month without a gauge.
     pub included_micro_usd: Option<u64>,
     /// Expected consumption at the end of the month
     /// ([`CreditBudget::project`]). `null` at the very start of the month.
     pub projected_micro_usd: Option<u64>,
+    /// The prepaid credits: what is used and left of them, and how long
+    /// they last at the pace so far. `null` when the referee is not told
+    /// them.
+    pub balance: Option<CreditBalance>,
 }
 
 impl CreditBudget {
@@ -506,6 +518,134 @@ impl CreditBudget {
 
         let projected = u128::from(used_micro_usd) * month / elapsed;
         Some(u64::try_from(projected).unwrap_or(u64::MAX))
+    }
+}
+
+/// A day in milliseconds: the unit of
+/// [`CreditBalance::used_per_day_micro_usd`].
+const DAY_MS: u128 = 24 * 60 * 60 * 1000;
+
+/// Prepaid API credits: an amount bought once, which does not reset, what
+/// is used and left of it, and how long it lasts at the pace so far.
+///
+/// The referee is told the amount and the instant from which the calls
+/// count against it. It knows the spending from the agents' estimates of
+/// the cost of their calls: `used_micro_usd` and everything computed from
+/// it are estimates, and the balance that counts is the one the provider
+/// bills.
+///
+/// ```json
+/// {
+///   "since": "2026-12-08T00:00:00Z",
+///   "amount_micro_usd": 200000000,
+///   "used_micro_usd": 610000,
+///   "left_micro_usd": 199390000,
+///   "used_per_day_micro_usd": 1830000,
+///   "rounds_finished": 6,
+///   "used_per_round_micro_usd": 90000,
+///   "rounds_left": 2215
+/// }
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct CreditBalance {
+    /// The instant from which the calls count against the credits.
+    #[cfg_attr(test, ts(as = "String"))]
+    #[cfg_attr(feature = "openapi", schema(value_type = String, format = DateTime))]
+    pub since: Timestamp,
+    /// The credits bought, in millionths of a US dollar.
+    pub amount_micro_usd: u64,
+    /// Credits used since `since`: the `cost_micro_usd` of the calls the
+    /// referee received since then from players on the API credits. An
+    /// estimate, like the costs it adds up.
+    pub used_micro_usd: u64,
+    /// What is left: `amount_micro_usd` minus `used_micro_usd`, 0 once the
+    /// estimate reaches the amount.
+    pub left_micro_usd: u64,
+    /// The pace of the spending: the credits used per day on average since
+    /// `since` ([`CreditBalance::per_day`]). `null` until `since` is past.
+    pub used_per_day_micro_usd: Option<u64>,
+    /// The finished rounds the average cost of a round is taken over: those
+    /// with calls counted in `used_micro_usd`.
+    pub rounds_finished: u32,
+    /// The credits a finished round used on average: what the calls of
+    /// `rounds_finished` counted in `used_micro_usd` cost, divided by their
+    /// number ([`CreditBalance::per_round`]). `null` when no round is
+    /// finished.
+    pub used_per_round_micro_usd: Option<u64>,
+    /// How many rounds what is left pays for at that average
+    /// ([`CreditBalance::rounds_left`]). `null` without an average, or when
+    /// the average is zero.
+    pub rounds_left: Option<u64>,
+}
+
+impl CreditBalance {
+    /// The prepaid credits of `amount_micro_usd` counted from `since`, as of
+    /// `now`: `used_micro_usd` used since then, of which
+    /// `rounds_cost_micro_usd` by the calls of the `rounds_finished`
+    /// rounds that are finished.
+    #[must_use]
+    pub fn new(
+        since: Timestamp,
+        amount_micro_usd: u64,
+        used_micro_usd: u64,
+        rounds_finished: u32,
+        rounds_cost_micro_usd: u64,
+        now: Timestamp,
+    ) -> Self {
+        let left_micro_usd = amount_micro_usd.saturating_sub(used_micro_usd);
+        Self {
+            since,
+            amount_micro_usd,
+            used_micro_usd,
+            left_micro_usd,
+            used_per_day_micro_usd: Self::per_day(used_micro_usd, since, now),
+            rounds_finished,
+            used_per_round_micro_usd: Self::per_round(rounds_cost_micro_usd, rounds_finished),
+            rounds_left: Self::rounds_left(left_micro_usd, rounds_cost_micro_usd, rounds_finished),
+        }
+    }
+
+    /// The spending per day: `used × 1 day / (now − since)`, rounded down.
+    /// `None` when `now` is not after `since`.
+    #[must_use]
+    pub fn per_day(used_micro_usd: u64, since: Timestamp, now: Timestamp) -> Option<u64> {
+        let elapsed = u128::try_from((now - since).num_milliseconds()).ok()?;
+        if elapsed == 0 {
+            return None;
+        }
+        let per_day = u128::from(used_micro_usd) * DAY_MS / elapsed;
+        Some(u64::try_from(per_day).unwrap_or(u64::MAX))
+    }
+
+    /// The average cost of a round: `cost / rounds`, rounded down. `None`
+    /// when `rounds` is 0.
+    #[must_use]
+    pub const fn per_round(rounds_cost_micro_usd: u64, rounds: u32) -> Option<u64> {
+        if rounds == 0 {
+            None
+        } else {
+            Some(rounds_cost_micro_usd / rounds as u64)
+        }
+    }
+
+    /// How many rounds `left` pays for at the average cost of `rounds` that
+    /// cost `rounds_cost` together: `left × rounds / rounds_cost`, rounded
+    /// down. `None` when `rounds` or `rounds_cost` is 0: there is no average
+    /// to divide by.
+    #[must_use]
+    pub fn rounds_left(
+        left_micro_usd: u64,
+        rounds_cost_micro_usd: u64,
+        rounds: u32,
+    ) -> Option<u64> {
+        if rounds == 0 || rounds_cost_micro_usd == 0 {
+            return None;
+        }
+        let left =
+            u128::from(left_micro_usd) * u128::from(rounds) / u128::from(rounds_cost_micro_usd);
+        Some(u64::try_from(left).unwrap_or(u64::MAX))
     }
 }
 
@@ -619,9 +759,9 @@ mod tests {
     use serde_json::json;
 
     use super::{
-        tokens_per_resolved_round, CreditBudget, ModelEfficiency, UsageBucket, UsageBySide,
-        UsageCall, UsageOverview, UsagePeriod, UsagePoint, UsageQuery, UsageReport, UsageSeries,
-        UsageTotals,
+        tokens_per_resolved_round, CreditBalance, CreditBudget, ModelEfficiency, UsageBucket,
+        UsageBySide, UsageCall, UsageOverview, UsagePeriod, UsagePoint, UsageQuery, UsageReport,
+        UsageSeries, UsageTotals,
     };
     use crate::read_api::samples;
     use crate::testing::{
@@ -896,6 +1036,7 @@ mod tests {
             used_micro_usd: 23_400_000,
             included_micro_usd: None,
             projected_micro_usd: None,
+            balance: None,
         };
 
         assert_json(
@@ -905,8 +1046,186 @@ mod tests {
                 "period_end": "2027-01-01T00:00:00Z",
                 "used_micro_usd": 23_400_000,
                 "included_micro_usd": null,
-                "projected_micro_usd": null
+                "projected_micro_usd": null,
+                "balance": null
             }),
+        );
+    }
+
+    #[test]
+    fn credit_balance_json() {
+        let [balance, at_its_start] = samples::credit_balances();
+
+        assert_json(
+            &balance,
+            json!({
+                "since": "2026-12-08T00:00:00Z",
+                "amount_micro_usd": 200_000_000,
+                "used_micro_usd": 610_000,
+                "left_micro_usd": 199_390_000,
+                "used_per_day_micro_usd": 1_830_000,
+                "rounds_finished": 6,
+                "used_per_round_micro_usd": 90_000,
+                "rounds_left": 2215
+            }),
+        );
+        assert_json(
+            &at_its_start,
+            json!({
+                "since": "2026-12-08T00:00:00Z",
+                "amount_micro_usd": 200_000_000,
+                "used_micro_usd": 0,
+                "left_micro_usd": 200_000_000,
+                "used_per_day_micro_usd": null,
+                "rounds_finished": 0,
+                "used_per_round_micro_usd": null,
+                "rounds_left": null
+            }),
+        );
+        // The month goes on next to the balance: $1.76 used in December, of
+        // which $0.61 since the credits started.
+        assert_json(
+            &samples::prepaid_budget(),
+            json!({
+                "period_start": "2026-12-01T00:00:00Z",
+                "period_end": "2027-01-01T00:00:00Z",
+                "used_micro_usd": 1_760_000,
+                "included_micro_usd": null,
+                "projected_micro_usd": 7_440_000,
+                "balance": serde_json::to_value(balance).unwrap()
+            }),
+        );
+    }
+
+    #[test]
+    fn a_balance_is_what_is_left_of_the_amount_and_how_long_it_lasts() {
+        let since = timestamp("2026-12-08T00:00:00Z");
+
+        // Eight hours in: $0.61 used, $0.54 of it by six finished rounds.
+        let balance = CreditBalance::new(
+            since,
+            200_000_000,
+            610_000,
+            6,
+            540_000,
+            timestamp("2026-12-08T08:00:00Z"),
+        );
+
+        assert_eq!(balance.since, since);
+        assert_eq!(balance.amount_micro_usd, 200_000_000);
+        assert_eq!(balance.used_micro_usd, 610_000);
+        assert_eq!(balance.left_micro_usd, 199_390_000);
+        // A third of a day: three times what was used.
+        assert_eq!(balance.used_per_day_micro_usd, Some(1_830_000));
+        assert_eq!(balance.rounds_finished, 6);
+        assert_eq!(balance.used_per_round_micro_usd, Some(90_000));
+        // 199.39 / 0.09 = 2215.4: rounded down.
+        assert_eq!(balance.rounds_left, Some(2215));
+    }
+
+    #[test]
+    fn a_balance_has_no_projection_before_its_first_finished_round() {
+        let since = timestamp("2026-12-08T00:00:00Z");
+
+        // A round being played has used credits; none is finished.
+        let playing = CreditBalance::new(
+            since,
+            200_000_000,
+            70_000,
+            0,
+            0,
+            timestamp("2026-12-08T00:10:00Z"),
+        );
+        // At the very instant the credits start.
+        let fresh = CreditBalance::new(since, 200_000_000, 0, 0, 0, since);
+        // Credits that start later.
+        let ahead = CreditBalance::new(
+            since,
+            200_000_000,
+            0,
+            0,
+            0,
+            timestamp("2026-12-07T15:07:00Z"),
+        );
+
+        assert_eq!(playing.left_micro_usd, 199_930_000);
+        assert_eq!(playing.used_per_day_micro_usd, Some(10_080_000));
+        assert_eq!(playing.used_per_round_micro_usd, None);
+        assert_eq!(playing.rounds_left, None);
+        for balance in [fresh, ahead] {
+            assert_eq!(balance.left_micro_usd, 200_000_000);
+            assert_eq!(balance.used_per_day_micro_usd, None);
+            assert_eq!(balance.rounds_finished, 0);
+            assert_eq!(balance.used_per_round_micro_usd, None);
+            assert_eq!(balance.rounds_left, None);
+        }
+    }
+
+    #[test]
+    fn a_balance_used_up_has_nothing_left_and_no_round_left() {
+        let balance = CreditBalance::new(
+            timestamp("2026-12-08T00:00:00Z"),
+            200_000_000,
+            212_500_000,
+            1000,
+            200_000_000,
+            timestamp("2027-01-08T00:00:00Z"),
+        );
+
+        assert_eq!(balance.left_micro_usd, 0);
+        assert_eq!(balance.rounds_left, Some(0));
+        assert_eq!(balance.used_per_round_micro_usd, Some(200_000));
+        // 212.50 over 31 days.
+        assert_eq!(balance.used_per_day_micro_usd, Some(6_854_838));
+    }
+
+    #[test]
+    fn the_spending_per_day_is_the_average_pace_since_the_start() {
+        let since = timestamp("2026-12-08T00:00:00Z");
+
+        assert_eq!(
+            CreditBalance::per_day(1_000_000, since, timestamp("2026-12-10T00:00:00Z")),
+            Some(500_000)
+        );
+        // Rounded down.
+        assert_eq!(
+            CreditBalance::per_day(10, since, timestamp("2026-12-11T00:00:00Z")),
+            Some(3)
+        );
+        assert_eq!(
+            CreditBalance::per_day(0, since, timestamp("2026-12-11T00:00:00Z")),
+            Some(0)
+        );
+        assert_eq!(CreditBalance::per_day(5, since, since), None);
+        assert_eq!(
+            CreditBalance::per_day(5, since, timestamp("2026-12-07T23:59:59Z")),
+            None
+        );
+        assert_eq!(
+            CreditBalance::per_day(u64::MAX, since, timestamp("2026-12-08T00:00:00.001Z")),
+            Some(u64::MAX)
+        );
+    }
+
+    #[test]
+    fn the_cost_of_a_round_and_the_rounds_left_divide_by_the_finished_rounds() {
+        assert_eq!(CreditBalance::per_round(540_000, 6), Some(90_000));
+        assert_eq!(CreditBalance::per_round(10, 3), Some(3));
+        assert_eq!(CreditBalance::per_round(0, 2), Some(0));
+        assert_eq!(CreditBalance::per_round(540_000, 0), None);
+
+        assert_eq!(
+            CreditBalance::rounds_left(199_390_000, 540_000, 6),
+            Some(2215)
+        );
+        // The exact average, not the rounded one: 10 left at 2.5 a round.
+        assert_eq!(CreditBalance::rounds_left(10, 10, 4), Some(4));
+        assert_eq!(CreditBalance::rounds_left(0, 540_000, 6), Some(0));
+        assert_eq!(CreditBalance::rounds_left(199_390_000, 540_000, 0), None);
+        assert_eq!(CreditBalance::rounds_left(199_390_000, 0, 6), None);
+        assert_eq!(
+            CreditBalance::rounds_left(u64::MAX, 1, u32::MAX),
+            Some(u64::MAX)
         );
     }
 
@@ -1018,7 +1337,8 @@ mod tests {
                     "period_end": "2027-01-01T00:00:00Z",
                     "used_micro_usd": 0,
                     "included_micro_usd": null,
-                    "projected_micro_usd": 0
+                    "projected_micro_usd": 0,
+                    "balance": null
                 },
                 "recent_calls": [],
                 "rounds": []
@@ -1084,6 +1404,25 @@ mod tests {
                     report.generated_at
                 )
             );
+        }
+    }
+
+    #[test]
+    fn sample_balances_keep_the_invariants_of_the_contract() {
+        let budget = samples::prepaid_budget();
+        let balances = samples::credit_balances();
+
+        assert_eq!(budget.balance, Some(balances[0]));
+        for balance in balances {
+            assert_eq!(
+                balance.left_micro_usd,
+                balance.amount_micro_usd - balance.used_micro_usd
+            );
+            assert_eq!(
+                balance.used_per_round_micro_usd.is_some(),
+                balance.rounds_finished > 0
+            );
+            assert!(balance.rounds_left.is_none() || balance.used_per_round_micro_usd.is_some());
         }
     }
 

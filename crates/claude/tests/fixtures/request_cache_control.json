@@ -1,0 +1,46 @@
+{
+  "model": "claude-opus-5-5",
+  "max_tokens": 1024,
+  "system": [
+    {
+      "type": "text",
+      "text": "You are the on-call engineer.",
+      "cache_control": {
+        "type": "ephemeral"
+      }
+    }
+  ],
+  "messages": [
+    {
+      "role": "user",
+      "content": [
+        {
+          "type": "text",
+          "text": "Is the checkout service healthy?"
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "name": "pods",
+      "description": "Lists the pods of a service with their status.",
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "service": {
+            "type": "string",
+            "description": "Service name"
+          }
+        },
+        "required": ["service"]
+      },
+      "cache_control": {
+        "type": "ephemeral"
+      }
+    }
+  ],
+  "cache_control": {
+    "type": "ephemeral"
+  }
+}

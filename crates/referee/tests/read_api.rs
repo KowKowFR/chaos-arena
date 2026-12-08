@@ -16,9 +16,9 @@ use axum::body::{to_bytes, Body};
 use axum::http::{Request, StatusCode};
 use common::agent_api::IdempotencyKey;
 use common::read_api::{
-    Actor, AiPlayer, BluePlayer, Connection, RedPlayer, RoundLog, RoundOutcome, RoundsWon,
-    StepDetail, Tournament, TournamentConfig, TournamentResults, UsageBucket, UsageBySide,
-    UsagePeriod, UsageQuery, UsageReport, UsageSeries,
+    Actor, AiPlayer, BluePlayer, Connection, CreditBalance, CreditBudget, RedPlayer, RoundLog,
+    RoundOutcome, RoundsWon, StepDetail, Tournament, TournamentConfig, TournamentResults,
+    UsageBucket, UsageBySide, UsagePeriod, UsageQuery, UsageReport, UsageSeries,
 };
 use common::{
     AgentText, Attack, Diagnosis, DiagnosisOutcome, EventPayload, FaultKind, GradedDiagnosis,
@@ -28,6 +28,7 @@ use common::{
 use referee::bus::EventBus;
 use referee::db::rounds::ScoringFacts;
 use referee::db::{attacks, events, llm_calls, rounds, tool_calls, tournaments};
+use referee::read_api::usage::ApiCredits;
 use referee::read_api::{log, results, usage, ReadError};
 use referee::scoring::ScoringRules;
 use referee::{AppState, Config};
@@ -556,7 +557,7 @@ async fn the_report_of_the_month_counts_the_calls_received_in_it() {
     };
     seed(&pool).await;
 
-    let report = usage::report(&pool, UsageQuery::latest(UsagePeriod::Month), now())
+    let report = usage::report(&pool, UsageQuery::latest(UsagePeriod::Month), now(), None)
         .await
         .unwrap();
 
@@ -644,7 +645,7 @@ async fn the_report_of_a_tournament_summarises_its_rounds_and_keeps_the_secret()
         UsageQuery::latest(UsagePeriod::Tournament),
         UsageQuery::tournament(tournament_id(1)),
     ] {
-        let report = usage::report(&pool, query, now()).await.unwrap();
+        let report = usage::report(&pool, query, now(), None).await.unwrap();
 
         assert_consistent(&report);
         assert_eq!(report.tournament, Some(ai_tournament()));
@@ -722,7 +723,7 @@ async fn the_report_of_a_round_has_a_point_per_slice_of_the_round() {
     };
     seed(&pool).await;
 
-    let report = usage::report(&pool, UsageQuery::round(round_id(12)), now())
+    let report = usage::report(&pool, UsageQuery::round(round_id(12)), now(), None)
         .await
         .unwrap();
 
@@ -761,7 +762,7 @@ async fn the_report_of_the_round_being_played_shows_nothing_of_red() {
     seed(&pool).await;
 
     // The latest round opened: round 3, being played.
-    let report = usage::report(&pool, UsageQuery::latest(UsagePeriod::Round), now())
+    let report = usage::report(&pool, UsageQuery::latest(UsagePeriod::Round), now(), None)
         .await
         .unwrap();
 
@@ -791,8 +792,14 @@ async fn an_id_that_names_nothing_is_reported() {
     };
     seed(&pool).await;
 
-    let round = usage::report(&pool, UsageQuery::round(round_id(99)), now()).await;
-    let tournament = usage::report(&pool, UsageQuery::tournament(tournament_id(99)), now()).await;
+    let round = usage::report(&pool, UsageQuery::round(round_id(99)), now(), None).await;
+    let tournament = usage::report(
+        &pool,
+        UsageQuery::tournament(tournament_id(99)),
+        now(),
+        None,
+    )
+    .await;
     let results = results::results(&pool, tournament_id(99)).await;
     let log = log::log(&pool, round_id(99)).await;
 
@@ -817,7 +824,7 @@ async fn before_anything_is_played_the_reports_are_empty() {
         UsagePeriod::Tournament,
         UsagePeriod::Month,
     ] {
-        let report = usage::report(&pool, UsageQuery::latest(period), now())
+        let report = usage::report(&pool, UsageQuery::latest(period), now(), None)
             .await
             .unwrap();
 
@@ -832,11 +839,153 @@ async fn before_anything_is_played_the_reports_are_empty() {
         assert_eq!(report.overview.tournament, None);
         assert_eq!(report.budget.used_micro_usd, 0);
         assert_eq!(report.budget.projected_micro_usd, Some(0));
+        assert_eq!(report.budget.balance, None);
     }
-    let month = usage::report(&pool, UsageQuery::latest(UsagePeriod::Month), now())
+    let month = usage::report(&pool, UsageQuery::latest(UsagePeriod::Month), now(), None)
         .await
         .unwrap();
     assert_eq!(month.series.points.len(), 7);
+
+    // Prepaid credits with nothing played: all of them are left.
+    let credited = usage::report(
+        &pool,
+        UsageQuery::latest(UsagePeriod::Month),
+        now(),
+        Some(credits(dec7("14:40:00"))),
+    )
+    .await
+    .unwrap();
+    let balance = credited.budget.balance.unwrap();
+    assert_eq!(
+        (balance.used_micro_usd, balance.left_micro_usd),
+        (0, 1_000_000)
+    );
+    assert_eq!(balance.rounds_finished, 0);
+    assert_eq!(balance.rounds_left, None);
+
+    test_db.drop().await;
+}
+
+// --- The prepaid credits of GET /api/usage -----------------------------------
+
+/// One dollar of prepaid credits, from `since`.
+fn credits(since: Timestamp) -> ApiCredits {
+    ApiCredits {
+        amount_micro_usd: 1_000_000,
+        since,
+    }
+}
+
+#[tokio::test]
+async fn the_balance_counts_the_calls_on_the_api_credits_since_they_start() {
+    let Some((test_db, pool)) = TestDb::migrated().await else {
+        return;
+    };
+    seed(&pool).await;
+    let since = at("2026-11-30T00:00:00Z");
+
+    let without = usage::report(&pool, UsageQuery::latest(UsagePeriod::Month), now(), None)
+        .await
+        .unwrap();
+    let report = usage::report(
+        &pool,
+        UsageQuery::latest(UsagePeriod::Month),
+        now(),
+        Some(credits(since)),
+    )
+    .await
+    .unwrap();
+
+    assert_consistent(&report);
+    let balance = report.budget.balance.unwrap();
+    assert_eq!(balance.since, since);
+    assert_eq!(balance.amount_micro_usd, 1_000_000);
+    // Every call since the end of November from a side on the API credits:
+    // the November round, across the month, and the three rounds of the AI
+    // tournament. Not the runbook tournament's Red, on a `claude -p`
+    // session.
+    let used = 10 * (700 + 800 + 100 + 1000 + 2000 + 200 + 3000 + 300 + 4000);
+    assert_eq!(balance.used_micro_usd, used);
+    assert_eq!(balance.left_micro_usd, 1_000_000 - used);
+    assert_eq!(
+        balance.used_per_day_micro_usd,
+        CreditBalance::per_day(used, since, now())
+    );
+    // The finished rounds with calls on the credits: November's and rounds 1
+    // and 2. Not round 3, being played; not the runbook round, which used
+    // no credits and does not lower the average.
+    let finished = 10 * ((700 + 800) + (100 + 1000 + 2000) + (200 + 3000));
+    assert_eq!(balance.rounds_finished, 3);
+    assert_eq!(balance.used_per_round_micro_usd, Some(finished / 3));
+    assert_eq!(balance.rounds_left, Some((1_000_000 - used) * 3 / finished));
+    // The month is the one of the report without credits.
+    assert_eq!(
+        CreditBudget {
+            balance: None,
+            ..report.budget
+        },
+        without.budget
+    );
+
+    // The same balance whatever the period.
+    for query in [
+        UsageQuery::round(round_id(12)),
+        UsageQuery::tournament(tournament_id(2)),
+    ] {
+        let other = usage::report(&pool, query, now(), Some(credits(since)))
+            .await
+            .unwrap();
+        assert_eq!(other.budget, report.budget, "{query:?}");
+    }
+
+    test_db.drop().await;
+}
+
+#[tokio::test]
+async fn the_balance_leaves_out_the_calls_before_the_credits_start() {
+    let Some((test_db, pool)) = TestDb::migrated().await else {
+        return;
+    };
+    seed(&pool).await;
+    // The instant of Blue's first call of round 1, which counts; Red's call
+    // of 14:45:30 does not.
+    let since = dec7("14:46:30");
+
+    let report = usage::report(
+        &pool,
+        UsageQuery::latest(UsagePeriod::Tournament),
+        now(),
+        Some(credits(since)),
+    )
+    .await
+    .unwrap();
+
+    let balance = report.budget.balance.unwrap();
+    let used = 10 * (1000 + 2000 + 200 + 3000 + 300 + 4000);
+    assert_eq!(balance.used_micro_usd, used);
+    // Rounds 1 and 2, with what they used since then.
+    let finished = 10 * ((1000 + 2000) + (200 + 3000));
+    assert_eq!(balance.rounds_finished, 2);
+    assert_eq!(balance.used_per_round_micro_usd, Some(finished / 2));
+    assert_eq!(balance.rounds_left, Some((1_000_000 - used) * 2 / finished));
+
+    // Credits that start after the report: nothing used yet, no pace.
+    let ahead = usage::report(
+        &pool,
+        UsageQuery::latest(UsagePeriod::Month),
+        now(),
+        Some(credits(at("2026-12-08T00:00:00Z"))),
+    )
+    .await
+    .unwrap()
+    .budget
+    .balance
+    .unwrap();
+    assert_eq!((ahead.used_micro_usd, ahead.left_micro_usd), (0, 1_000_000));
+    assert_eq!(ahead.used_per_day_micro_usd, None);
+    assert_eq!(ahead.rounds_finished, 0);
+    assert_eq!(ahead.used_per_round_micro_usd, None);
+    assert_eq!(ahead.rounds_left, None);
 
     test_db.drop().await;
 }
@@ -995,10 +1144,19 @@ async fn the_log_of_the_round_being_played_holds_blue_s_steps_only() {
 
 /// The application on `test_db`, the way `main` serves it.
 async fn app(test_db: &TestDb, pool: &PgPool) -> axum::Router {
+    app_with(test_db, pool, &[]).await
+}
+
+/// [`app`], configured with the variables of `vars` besides `DATABASE_URL`.
+async fn app_with(test_db: &TestDb, pool: &PgPool, vars: &[(&str, &str)]) -> axum::Router {
     let url = test_db.url().to_owned();
     let config = Config::from_lookup(|name| match name {
         "DATABASE_URL" => Ok(url.clone()),
-        _ => Err(VarError::NotPresent),
+        _ => vars
+            .iter()
+            .find(|(key, _)| *key == name)
+            .map(|(_, value)| (*value).to_owned())
+            .ok_or(VarError::NotPresent),
     })
     .unwrap();
     let events = EventBus::in_memory().0;
@@ -1085,6 +1243,41 @@ async fn the_endpoints_serve_the_responses_and_their_errors() {
     let (status, body) = get(app(&test_db, &pool).await, "/api/usage?period=month").await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["period"], "month");
+    // Without the variables of the prepaid credits, the month alone.
+    assert_eq!(body["budget"]["balance"], Value::Null);
+
+    test_db.drop().await;
+}
+
+#[tokio::test]
+async fn the_usage_endpoint_serves_the_balance_of_the_configured_credits() {
+    let Some((test_db, pool)) = TestDb::migrated().await else {
+        return;
+    };
+    seed(&pool).await;
+    let configured = app_with(
+        &test_db,
+        &pool,
+        &[
+            ("API_CREDITS_USD", "1"),
+            ("API_CREDITS_SINCE", "2026-11-30T00:00:00Z"),
+        ],
+    )
+    .await;
+
+    let (status, body) = get(configured, "/api/usage?period=round").await;
+
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let report: UsageReport = serde_json::from_value(body).unwrap();
+    let balance = report.budget.balance.unwrap();
+    // Read on the referee's clock: what depends on it is the pace only.
+    let used = 10 * (700 + 800 + 100 + 1000 + 2000 + 200 + 3000 + 300 + 4000);
+    assert_eq!(balance.since, at("2026-11-30T00:00:00Z"));
+    assert_eq!(balance.amount_micro_usd, 1_000_000);
+    assert_eq!(balance.used_micro_usd, used);
+    assert_eq!(balance.left_micro_usd, 1_000_000 - used);
+    assert_eq!(balance.rounds_finished, 3);
+    assert!(balance.used_per_day_micro_usd.is_some());
 
     test_db.drop().await;
 }

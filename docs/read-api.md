@@ -364,7 +364,7 @@ Everything the Usage screen shows for one period, and what the usage card of the
   },
   "by_model": [{ "model": "claude-opus-5-5", "usage": { "red": { "...": "..." }, "blue": { "...": "..." }, "total": { "...": "..." } } }],
   "blue_efficiency": [{ "model": "claude-opus-5-5", "rounds": 2, "resolved": 1, "tokens": 37710, "tokens_per_resolved_round": 37710 }],
-  "budget": { "period_start": "2026-12-01T00:00:00Z", "period_end": "2027-01-01T00:00:00Z", "used_micro_usd": 307650, "included_micro_usd": 100000000, "projected_micro_usd": 1438514 },
+  "budget": { "period_start": "2026-12-01T00:00:00Z", "period_end": "2027-01-01T00:00:00Z", "used_micro_usd": 307650, "included_micro_usd": null, "projected_micro_usd": 1438514, "balance": { "since": "2026-12-07T00:00:00Z", "amount_micro_usd": 200000000, "used_micro_usd": 307650, "...": "..." } },
   "recent_calls": [{ "seq": 314, "at": "2026-12-07T15:06:35Z", "usage": { "round_id": "...", "side": "blue", "model": "claude-opus-5-5", "...": "..." } }],
   "rounds": [{ "round": { "...": "..." }, "outcome": null, "attack": null, "...": "..." }]
 }
@@ -379,7 +379,7 @@ Everything the Usage screen shows for one period, and what the usage card of the
 | `rounds` | the round | the rounds of the tournament | the rounds of `tournament` |
 | `overview.round` | the round | the latest round of the tournament | the latest round of `tournament` |
 
-- `overview` carries the grand totals of the three periods whatever the period asked, so the Live card makes one request. `budget` and `overview.month` always describe the current month.
+- `overview` carries the grand totals of the three periods whatever the period asked, so the Live card makes one request. `overview.month` and the month fields of `budget` always describe the current month, and `budget.balance` the prepaid credits, whatever the period too ([The credits](#the-credits)).
 - `last_seq` is the `seq` of the last event of the live stream the report counts. The stream has one sequence for all rounds, without gaps and in commit order, so a client that follows it adds the `llm.usage` events with a greater `seq`, and nothing twice.
 - `by_model` has one entry per model that answered a call, largest `total_tokens` first, then by id. The share of a model in the donut is its `usage.total.total_tokens` over `totals.total.total_tokens`; the sides that used it are the ones with calls.
 - `recent_calls` holds the latest calls of the period, newest first, at most 20. Older calls are not served.
@@ -390,12 +390,55 @@ How the referee computes the report (`crates/referee/src/read_api/usage.rs`):
 - The query string is read strictly: besides a missing or unknown `period` and a malformed or misplaced id, a parameter given twice and a parameter that is not one of the three are an `invalid_request`, so that a misspelled `round_id` is not silently read as "the latest round".
 - Everything is read in one snapshot of the database. The calls are the rows of `llm_calls`, added up by the database: the totals, `by_model`, the series, the usage of each round, `overview` and the credits all add the same rows. `recent_calls` and `last_seq` come from the `llm.usage` events of the stream, which carry the `seq`.
 - A call belongs to the bucket of its arrival, as the contract says. The `time` series goes from the opening of the round to the slice of `generated_at`, or of `finished_at` for a finished round, 60 slices at most; the `day` series from the 1st of the month to the day of `generated_at`.
-- `used_micro_usd` adds the costs of the calls received in the month from a side its tournament plays on `api_credits`; a baseline, a `claude -p` session and Ollama use no credits. `included_micro_usd` is `null`: the referee is not told the amount yet (open point 21).
+- `used_micro_usd` adds the costs of the calls received in the month from a side its tournament plays on `api_credits`; a baseline, a `claude -p` session and Ollama use no credits. `included_micro_usd` is `null`: the referee has no setting for a monthly allowance (open point 21).
+- `balance`, when the referee is told prepaid credits, adds the costs of the calls received since `API_CREDITS_SINCE` by the same rule, whatever the month, in the same snapshot. The finished rounds among the rounds of those calls give the average cost of a round, from the cost of those calls only: a round played without the credits does not lower it, and a round that began before the credits counts what it used since.
 - `blue_efficiency` has one entry per model Blue plays in `tournament` or in a round of the period, even without a counted round; the models with calls in the order of `by_model`, then the others by id. A round counts for the model its tournament gives Blue; a round of the runbook counts for no model, but in `blue_tokens_per_resolved_round`.
 - The rounds of `rounds` are summarised as in the results: stored facts for a finished round, live values for the round being played.
 - The usage endpoint stores a call, then publishes its `llm.usage` event. A call stored a moment before the report is read and published a moment after is counted by the report and arrives on the stream with a `seq` greater than `last_seq`: a client that follows the stream counts it twice until its next report. The window is the time between the two writes.
 
 Errors: `invalid_request` (missing or unknown `period`, malformed or misplaced id, a parameter given twice or unknown), `round_not_found`, `tournament_not_found`.
+
+### The credits
+
+`budget` is the budget card of the Usage screen. It has two parts, whatever the period of the report.
+
+**The month.** `period_start` and `period_end` bound the current calendar month in UTC. `used_micro_usd` is what the calls of players on `api_credits` cost in it, and `projected_micro_usd` that amount at the same pace at the end of the month. `included_micro_usd` is the allowance of a plan that would include credits every month: the referee has no setting for one, so it is `null`.
+
+**The prepaid balance.** `balance` holds the credits the project bought: an amount that does not reset each month, counted from an instant. The referee is told both by two variables, both or neither (`crates/referee/src/config.rs`, `.env.example`), and refuses to start on a value it cannot read:
+
+| Variable | Meaning | Deployed |
+| --- | --- | --- |
+| `API_CREDITS_USD` | The amount in US dollars, digits with six decimals at most, greater than 0 and at most 1000000 | `200` |
+| `API_CREDITS_SINCE` | The instant from which the calls count against it, in RFC 3339 | `2026-12-08T00:00:00Z` |
+
+Without them `balance` is `null` and the report is the one served before they existed: the card shows the month alone.
+
+```json
+{
+  "since": "2026-12-08T00:00:00Z",
+  "amount_micro_usd": 200000000,
+  "used_micro_usd": 610000,
+  "left_micro_usd": 199390000,
+  "used_per_day_micro_usd": 1830000,
+  "rounds_finished": 6,
+  "used_per_round_micro_usd": 90000,
+  "rounds_left": 2215
+}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `since`, `amount_micro_usd` | The two variables |
+| `used_micro_usd` | The cost of the calls received since `since` from a side its tournament plays on `api_credits` |
+| `left_micro_usd` | `amount_micro_usd` minus `used_micro_usd`, 0 once the estimate reaches the amount |
+| `used_per_day_micro_usd` | The pace: what is used per day on average since `since` |
+| `rounds_finished` | The finished rounds with calls counted in `used_micro_usd` |
+| `used_per_round_micro_usd` | Their average cost: what those calls cost, divided by `rounds_finished` |
+| `rounds_left` | How many rounds `left_micro_usd` pays for at that average |
+
+[Derived numbers](#derived-numbers) defines each one and its empty case. Every amount is an estimate: the agents price their own calls (open point 23), and the bill is the one the Claude Console shows.
+
+**Why the month stays.** The balance is added next to the month rather than in its place. `overview.month` and the `day` series of `period=month` describe the month that `budget` bounds, and the screens read it there: the Usage screen titles its month chart and counts the calls of the live stream in the month with `period_start` and `period_end`, the Live card reads `used_micro_usd` and `included_micro_usd`. A balance that never resets has no month to give them. So the month keeps its fields and their meaning, a client that does not know `balance` keeps working, and without the two variables nothing changes.
 
 ## Secrecy
 
@@ -441,6 +484,11 @@ Who computes what, and from what. "Counted rounds" always means: finished rounds
 | Both sides | `UsageBySide.total` | `red` + `blue`, field by field | zeros |
 | Credits used | `CreditBudget.used_micro_usd` | sum of `cost_micro_usd` of the calls received in the month from players on `api_credits` | 0 |
 | End-of-month projection | `projected_micro_usd` | `used × (period_end − period_start) / (now − period_start)`, rounded down (`CreditBudget::project`) | `null` when `now` is not after `period_start` |
+| Prepaid credits used | `CreditBalance.used_micro_usd` | sum of `cost_micro_usd` of the calls received since `since` from players on `api_credits` | 0 |
+| Prepaid credits left | `left_micro_usd` | `amount − used`, 0 once `used` reaches `amount` | `amount` |
+| Spending per day | `used_per_day_micro_usd` | `used × 1 day / (now − since)`, rounded down (`CreditBalance::per_day`) | `null` when `now` is not after `since` |
+| Average cost of a round | `used_per_round_micro_usd` | the cost of the calls counted in `used` of the `rounds_finished` finished rounds, divided by `rounds_finished`, rounded down (`CreditBalance::per_round`) | `null` when `rounds_finished` = 0 |
+| Rounds left | `rounds_left` | `left × rounds_finished / their cost`, rounded down: `left` over the exact average (`CreditBalance::rounds_left`) | `null` when `rounds_finished` or their cost is 0 |
 | Advantage | not sent | between two sets of rounds A and B: compare `A.resolved × B.rounds` with `B.resolved × A.rounds`; greater wins, equal is a tie (`DefenceStats::compare_resolution`) | either `rounds` = 0: no advantage |
 | Estimated duration | not sent | `config.rounds × round_duration_estimate_ms` (`ModelCatalogue::estimate`) | `null` when the estimate is `null` |
 | Estimated credits | not sent | `config.rounds ×` (Red's share + Blue's share); the share of a side is the `round_cost_as_<side>_micro_usd` of its model when it is an AI player on `api_credits`, else 0 | `null` when a needed cost is `null` or its model unknown; 0 means "no credits consumed" |
@@ -502,9 +550,9 @@ Each of these needs a decision. The contract models them so that the decision ch
 
 ### Usage
 
-21. **Monthly credits.** `included_micro_usd` is `null` until the referee is told the amount; where it is configured is not decided. The month is the UTC calendar month, which may not be the reset date of the plan.
-22. **Projection.** Linear on elapsed time. The mockup extrapolates on whole days; both are the same idea, the rounding differs.
-23. **What counts as credits.** `used_micro_usd` adds the estimates of the agents' price table (M4-05) for players on `api_credits`. A usage record does not say which connection it used: the referee has to take it from the tournament configuration. What a `claude_code_session` call costs is not defined.
+21. **Credits.** Decided on 2026-12-08: the project has $200 of prepaid API credits, a balance that does not reset each month, counted from 8 December 2026. The referee is told them with `API_CREDITS_USD` and `API_CREDITS_SINCE`, set on its Deployment in arena-deploy, and serves them as `budget.balance` ([The credits](#the-credits)). The contract keeps the month next to the balance instead of replacing it, for the clients that read the month from `budget`. `included_micro_usd` stays the allowance of a plan with monthly credits, which the referee has no setting for: it is `null`. The month is the UTC calendar month.
+22. **Projection.** Linear on elapsed time. The mockup extrapolates on whole days; both are the same idea, the rounding differs. The balance follows the same idea: its spending per day is linear on the time since `since`, and its rounds left divide by the average of every finished round since then. Neither weighs recent play more.
+23. **What counts as credits.** `used_micro_usd`, of the month and of the balance, adds the estimates of the agents' price table (M4-05) for players on `api_credits`. A usage record does not say which connection it used: the referee has to take it from the tournament configuration. What a `claude_code_session` call costs is not defined.
 24. **Recent calls.** A usage record has no label, so the list shows side, model and tokens, not "promql p95 by service" as the mockup does. A helper model ("Haiku · log summaries") is attributed to the side that called it; the contract has no other role.
 25. **Current rate.** Derived by the UI; its time window is not decided.
 26. **Duplicate usage records.** Settled by M3-14: the referee stores one row per model call, identified by the `Idempotency-Key` the agent reports it with (`llm_calls_side_idempotency_key_key`), so a report sent again is not counted twice. A report can also come after the end of its round: it counts in the round it names, so the totals of a finished round can still grow for a while (`docs/agent-api.md`, "Usage reported after its round").
