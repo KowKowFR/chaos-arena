@@ -156,7 +156,7 @@ JavaScript, CSS, HTML, JSON and SVG are compressed with gzip for the browsers th
 
 ### Checks in the CI
 
-The `web-image` job of [`ci.yml`](../.github/workflows/ci.yml) runs when `web/Dockerfile`, its ignore file, `web/nginx/`, `web/package.json`, `web/package-lock.json`, `web/.nvmrc`, `web/index.html`, `web/vite.config.ts` or the workflow changes. A pull request that changes only the sources of the app does not run it: the `web` job builds the app on every pull request, and the release workflow is to build the image of every merge that changes `web/`, once it declares the image ([below](#what-the-release-workflow-needs)). The job pushes nothing, logs in to no registry and keeps no cache. It:
+The `web-image` job of [`ci.yml`](../.github/workflows/ci.yml) runs when `web/Dockerfile`, its ignore file, `web/nginx/`, `web/package.json`, `web/package-lock.json`, `web/.nvmrc`, `web/index.html`, `web/vite.config.ts` or the workflow changes. A pull request that changes only the sources of the app does not run it: the `web` job builds the app on every pull request, and the release workflow builds the image of every merge that changes `web/` or `design/tokens.css` ([below](#release)). The job pushes nothing, logs in to no registry and keeps no cache. It:
 
 1. builds the image;
 2. fails if the image is over 20 MB, lacks the build output or the configuration, holds a file of `design/`, runs as root or as a user that is not numeric, has the wrong title or revision label, or builds with another Node major version than `web/.nvmrc`;
@@ -165,17 +165,15 @@ The `web-image` job of [`ci.yml`](../.github/workflows/ci.yml) runs when `web/Do
 5. starts a stand-in referee (a few lines of Node, on the image of the build stage) under the name of `REFEREE_URL`, waits for nginx to find it without a restart, then expects: `/api/healthz?probe=1` to reach it as sent; its 404 body to come back untouched; `/` and two routes of the app to be `index.html`; a hashed script cached as immutable and a missing one a 404; `no-cache` on a page, `Server: nginx` without a version, and a CSP that allows the inline script of the page, hashed again by the job; on `/api/live`, the first event within 2 s while the stand-in holds the stream open for 3 s, uncompressed although the client accepts gzip, and no `Accept-Encoding` sent to the stand-in;
 6. checks that nginx runs as user 101 and exits with code 0 on SIGQUIT.
 
-### What the release workflow needs
+### Release
 
-The release workflow ([release.md](release.md)) does not build this image yet. One entry in `EXTRA_IMAGES` of [`plan.py`](../.github/scripts/release/plan.py) adds it:
+The release workflow ([release.md](release.md)) builds, scans, pushes and deploys this image like the others. It is declared in `EXTRA_IMAGES` of [`plan.py`](../.github/scripts/release/plan.py):
 
 ```python
-EXTRA_IMAGES = (
-    ExtraImage(name="web", dockerfile="web/Dockerfile", context=".", paths=("web", "design/tokens.css")),
-)
+ExtraImage(name="web", dockerfile="web/Dockerfile", context=".", paths=("web", "design/tokens.css"))
 ```
 
-- **The context is the root of the repository**, not `web`: the Dockerfile copies `web/…` and `design/tokens.css`, and `web/Dockerfile.dockerignore` keeps everything else out. No build argument besides `REVISION` and `SOURCE`, which `build-image.sh` already passes.
-- **Inputs**: any file of `web/` (the types generated from `crates/common` are committed under `web/src/types/generated/`) and `design/tokens.css`. The tables of release.md that list `web/` and `design/` as building nothing, and the cost of such a merge, change with it.
-- **Push and deployment** need nothing more: the image becomes `ghcr.io/kowkowfr/chaos-arena-web:<sha>`, and the `deploy` script fills the entry `ghcr.io/kowkowfr/chaos-arena-web` (tag `unreleased` until then) of `arena-system/kustomization.yaml` in arena-deploy. The `web` Deployment waits in `ImagePullBackOff` until that first release.
+- **The context is the root of the repository**, not `web`: the Dockerfile copies `web/…` and `design/tokens.css`, and `web/Dockerfile.dockerignore` keeps everything else out. No build argument besides `REVISION` and `SOURCE`, which `build-image.sh` passes to every image. A test of the planner checks that what the Dockerfile copies is in that context and among the inputs.
+- **Inputs**: any file of `web/` (the types generated from `crates/common` are committed under `web/src/types/generated/`) and `design/tokens.css`.
+- **Push and deployment**: the image is `ghcr.io/kowkowfr/chaos-arena-web:<sha>`, and the `deploy` step fills the entry `ghcr.io/kowkowfr/chaos-arena-web` of `arena-system/kustomization.yaml` in arena-deploy (tag `unreleased` until the first release). The `web` Deployment waits in `ImagePullBackOff` until then.
 - **Trivy**: the image holds Alpine packages (nginx, BusyBox, apk-tools, OpenSSL, PCRE2, zlib); the npm dependencies stay in the build stage. On the base image of today (Alpine 3.24.2), Trivy 0.76.2 finds no critical vulnerability, so the gate passes, and ten high ones with a fixed version (BusyBox, OpenSSL, musl, zlib) that the job summary lists. They go away with a newer digest of the base image, which Dependabot proposes every week.
