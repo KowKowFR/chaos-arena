@@ -95,9 +95,12 @@ impl Intensity {
 
 /// What a fault is expected to look like to Blue.
 ///
-/// **Expectation, not measurement**: written from how the application and
-/// Chaos Mesh are built, before any fault was run on a cluster. The fault
-/// smoke test (M2-13) is what confirms or corrects each line.
+/// The `slo` line of the Chaos Mesh kinds gives what the fault smoke test
+/// (M2-13) measured on the staging cluster, with the object of this module
+/// created as the referee's service account; the [module documentation](super)
+/// has the numbers and what is still to measure. The other lines, and
+/// everything about `bad_config` and `scale_to_zero`, which patch the
+/// deployments, are reasoning.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Expectation {
     /// Which SLO series should turn red, and why.
@@ -326,9 +329,10 @@ const CHAOS_REMOVAL: &str = "The referee deletes the Chaos Mesh object; Chaos Me
     possible round.";
 
 const CHAOS_REPAIR_NOTE: &str = "Chaos Mesh picks its target pods once, when the fault is \
-    created: pods created later are not touched. Any action that replaces the pods ends the \
-    fault, `restart` being the direct one. `scale` up only dilutes it: the old pods stay \
-    faulty. Otherwise the fault is lifted by the referee on a correct diagnosis.";
+    created: pods created later are not touched, and a replaced pod brings the service back. \
+    Any action that replaces the pods ends the fault, `restart` being the direct one. `scale` \
+    up only dilutes it: the old pods stay faulty and keep their share of the traffic. \
+    Otherwise the fault is lifted by the referee on a correct diagnosis.";
 
 fn pod_kill() -> FaultSpec {
     FaultSpec {
@@ -390,7 +394,8 @@ fn network_latency() -> FaultSpec {
         expected: Expectation {
             slo: "Latency p95: each exchange the service takes part in costs one delay, so a \
                 request through `tasks` (database, notifier, answer) pays it several times. \
-                Error rate too when the total passes the 2-second timeouts."
+                600 ms on `gateway`: p95 0.74 to 1.28 s. Error rate too when the total passes \
+                the 2-second timeouts."
                 .to_owned(),
             pods: "Running and ready, same names, no restart, as long as the probes tolerate \
                 the delay."
@@ -423,7 +428,8 @@ fn packet_loss() -> FaultSpec {
         removal: CHAOS_REMOVAL.to_owned(),
         expected: Expectation {
             slo: "Latency p95: a lost packet waits for a TCP retransmission, 200 ms or more. \
-                Error rate when retransmissions add up past the 2-second timeouts."
+                30 % on `gateway`: p95 0.47 to 0.61 s. Error rate when retransmissions add up \
+                past the 2-second timeouts."
                 .to_owned(),
             pods: "Running and ready, same names. Restarts are possible at high loss, when \
                 probes fail."
@@ -457,7 +463,8 @@ fn http_error() -> FaultSpec {
         expected: Expectation {
             slo: "Error rate: the callers of the service get a closed connection, which the \
                 gateway answers with `502`. On the gateway itself the requests never reach \
-                the service, so its own metrics see no request at all."
+                the service, connections opened before the fault included, and the SLO rules \
+                count a gateway that serves nothing as failing: error rate 1."
                 .to_owned(),
             pods: "Running and ready, same names, no restart: probes are not aborted.".to_owned(),
             events: "Nothing on the pods.".to_owned(),
@@ -524,13 +531,15 @@ fn memory_stress() -> FaultSpec {
             .to_owned(),
         removal: CHAOS_REMOVAL.to_owned(),
         expected: Expectation {
-            slo: "Error rate: the container passes its memory limit, is killed and restarts; \
-                requests fail meanwhile."
+            slo: "Error rate while the container restarts: it passes its memory limit at \
+                once and the kernel kills the whole container, the stress with it. The new \
+                container is not stressed again, so the outage lasts a few seconds; on \
+                `gateway` the SLO series did not show it at all."
                 .to_owned(),
-            pods: "Same names, restart count going up, last termination `OOMKilled`, \
-                possibly `CrashLoopBackOff`."
+            pods: "Same names, restart count 1, last termination `OOMKilled`.".to_owned(),
+            events: "`Pulled`, `Created` and `Started` again for the restarted container; no \
+                `BackOff`, since it dies only once."
                 .to_owned(),
-            events: "`BackOff` on the pods if the container keeps dying.".to_owned(),
             logs: "The previous run of the container ends without an error message. Its \
                 callers log failed connections."
                 .to_owned(),
@@ -538,8 +547,9 @@ fn memory_stress() -> FaultSpec {
         repairs: vec![ToolName::SetMemoryLimit, ToolName::Restart],
         repair_note: "`set_memory_limit` is the intended repair. It rolls out new pods, which \
             the fault does not follow: Chaos Mesh picks its target pods once. `restart` works \
-            for the same reason. Otherwise the fault is lifted by the referee on a correct \
-            diagnosis."
+            for the same reason. The stress does not outlive the first kill of the container, \
+            so by then there may be nothing left to repair. Otherwise the fault is lifted by \
+            the referee on a correct diagnosis."
             .to_owned(),
     }
 }

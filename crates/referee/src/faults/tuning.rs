@@ -1,12 +1,12 @@
 //! Every value of the catalogue that the fault smoke test may change.
 //!
-//! **All of these are provisional.** The roadmap says that faults have bounds
-//! and gives none. The values below were chosen on paper, from how the target
-//! application is built (about 20 requests per second, 2-second timeouts
-//! between services, one small node) and from what the documentation and the
-//! source of Chaos Mesh 2.8.9 say. Nothing was run against a cluster. The
-//! fault smoke test (M2-13) is where they get measured; this file is the one
-//! place to change them.
+//! The roadmap says that faults have bounds and gives none. The values below
+//! were first chosen on paper, from how the target application is built
+//! (about 20 requests per second, 2-second timeouts between services, one
+//! small node) and from what the documentation and the source of Chaos Mesh
+//! 2.8.9 say. The fault smoke test (M2-13) then applied them on the staging
+//! cluster (one node with 4 CPUs): each constant says what was measured and
+//! what is still on paper. This file is the one place to change them.
 //!
 //! A bound has two jobs:
 //!
@@ -30,7 +30,8 @@ use super::catalogue::Bounds;
 /// - **Minimum, 200 ms.** The weakest path is a service that only answers
 ///   (`notifier`): one delayed exchange per request. 200 ms on that single
 ///   exchange is several times what the application takes when healthy, so
-///   the latency SLO should move even there.
+///   the latency SLO should move even there. Not measured yet; the default,
+///   600 ms on `gateway`, gave a p95 of 0.74 to 1.28 s.
 /// - **Maximum, 1,000 ms.** Half of the 2-second timeouts of `gateway` and
 ///   `tasks`: a request that crosses one delayed exchange still completes, so
 ///   the fault stays a latency fault. Beyond that every request times out,
@@ -49,7 +50,8 @@ pub const NETWORK_LATENCY_MS: Bounds = Bounds {
 ///
 /// - **Minimum, 10 %.** The p95 only moves when more than 5 % of the
 ///   requests are slowed. At 10 %, one answer in ten waits for a TCP
-///   retransmission (200 ms at least).
+///   retransmission (200 ms at least). Not measured yet; the default, 30 % on
+///   `gateway`, gave a p95 of 0.47 to 0.61 s.
 /// - **Maximum, 60 %.** Most requests then need several retransmissions and
 ///   many exceed the 2-second timeouts: both SLOs are red. Above it TCP
 ///   barely completes a handshake within the timeout and the fault is a
@@ -102,6 +104,18 @@ pub const CPU_STRESS_LOAD_PERCENT: u32 = 100;
 /// use more than the memory limit of the container (1 GiB at most in
 /// `arena`): the kernel kills in that cgroup first. As for the CPU, the node
 /// is protected by the limit.
+///
+/// **What it does, measured: one kill and nothing else.** Any of these sizes
+/// is above the limits of the services (64 or 96 MiB), so the container
+/// passes its limit as soon as the allocation starts. The kernel then kills
+/// every process of the container together (cgroup v2, as the kubelet sets
+/// it up), the stress included, which runs in the PID namespace of the
+/// container anyway. The container restarts clean: Chaos Mesh applies the
+/// stress of an object once per container and not again after a restart
+/// (its source, and the cluster). On `gateway` that was one `OOMKilled`,
+/// about 3 s without answers and no red reading. No size changes that: a
+/// sustained memory fault needs the stress applied again after each
+/// restart, which a single `StressChaos` does not do.
 ///
 /// - **Minimum, 256 MiB.** The fault only shows when the allocation and the
 ///   service together exceed the limit. 256 MiB does for any limit up to

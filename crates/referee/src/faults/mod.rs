@@ -65,8 +65,8 @@
 //! each bound has its value is written on its constant in [`tuning`]; what
 //! each fault is expected to look like to Blue, and which Blue action is the
 //! intended repair, is in the [`FaultSpec`] of the kind
-//! ([`FaultSpec::expected`], [`FaultSpec::repairs`]). Those expectations are
-//! reasoning, not measurements.
+//! ([`FaultSpec::expected`], [`FaultSpec::repairs`]). What the smoke test
+//! measured is [below](#measured-on-the-staging-cluster).
 //!
 //! # Blast radius
 //!
@@ -137,30 +137,77 @@
 //! objects Chaos Mesh derives from them. An [`Injection`] is as secret as
 //! the attack it comes from.
 //!
-//! # Read in the documentation, not seen on a cluster
+//! # Measured on the staging cluster
 //!
-//! No cluster was available: field names, selector semantics and the
-//! `duration` rule come from the documentation and the API types of Chaos
-//! Mesh 2.8.9. The points below follow from that reading and still need the
-//! fault smoke test.
+//! The fault smoke test (M2-13) applied the Chaos Mesh faults to the staging
+//! cluster on 2026-12-08: one node with 4 CPUs, k3s 1.37, Chaos Mesh 2.8.9,
+//! one replica per service, the load generator at 20 requests per second (a
+//! fifth of them creations), the network policies in force. Each object was
+//! the one [`ChaosFault::object`] builds, created as the referee's service
+//! account. "Red" is the referee's rule: an error rate above 0.01, or a
+//! gateway p95 above 150 ms or absent. Without a fault: error rate 0, p95
+//! 0.068 s.
 //!
-//! - Chaos Mesh picks the target pods of an object once. Pods created later
-//!   (a restart, a rollback, a new memory limit) are not injected, which is
-//!   why those Blue actions end a Chaos Mesh fault.
-//! - `HTTPChaos` does not affect requests on a TCP connection opened before
-//!   the fault. Callers that keep their connections (the gateway's client,
-//!   the load generator) may not see `http_error` at all.
-//! - `HTTPChaos` rules apply to both directions on the port: on the gateway,
-//!   the calls to `tasks` match `/api/*` as well.
-//! - What `memory_stress` kills, the service or the stressor, and whether
-//!   the stress survives a restart of the container, depends on the kernel
-//!   and on the kubelet. If the container is killed once and comes back
-//!   clean, the fault is a single short outage.
-//! - `cpu_stress` is nearly all-or-nothing under a tight CPU limit: the
-//!   number of workers may change little.
-//! - A fault that stops the gateway from answering (`http_error`,
-//!   `scale_to_zero` or `pod_kill` on the gateway) leaves the gateway SLO
-//!   series without samples instead of red.
+//! | Kind | Target | Red | Peak | Back to green |
+//! | --- | --- | --- | --- | --- |
+//! | `pod_kill` | `gateway` | from 7 s, the whole 300 s | error rate 1, no p95 | not measured: a start of the referee deleted the object |
+//! | `pod_kill` | `tasks` | from 7 s, the whole 240 s | error rate 1 | 7 s after the removal |
+//! | `pod_kill` | `notifier` | from 9 s, the whole 240 s | error rate 0.21, p95 2.35 s | 31 s after the pod was replaced, object still there |
+//! | `cpu_stress`, 1 worker | `tasks` | never, in 123 s | p95 0.117 s | |
+//! | `cpu_stress`, 1 worker | `notifier` | never, in 180 s | p95 0.073 s | |
+//! | `cpu_stress`, 4 workers | `tasks` | from 9 s, the whole 150 s | p95 0.40 s | 22 s after the removal |
+//! | `cpu_stress`, 4 workers | `notifier` | from 17 s, the whole 150 s | p95 0.23 s | 18 s after the removal |
+//! | `cpu_stress`, 16 workers | `gateway` | from 5 s, the whole 150 s | error rate 1, p95 8.2 s | 27 s after the removal |
+//!
+//! Measured earlier the same day, with the objects as they were then, all on
+//! `gateway`: `network_latency` 600 ms red (p95 0.74 to 1.28 s),
+//! `packet_loss` 30 % red (p95 0.47 to 0.61 s), `http_error` red (error rate
+//! 1), `pod_kill` as a `pod-kill` red for 2 s only, `cpu_stress` with 2
+//! workers never red (p95 0.083 s), `memory_stress` never red.
+//!
+//! Not measured yet: `cpu_stress` at 4 and 8 workers on `gateway` (the run
+//! at 4 was cut by a redeployment of the application), the minimums of
+//! `network_latency`, `packet_loss` and `http_error` on `notifier`, the
+//! weakest path, and `memory_stress` on `tasks` and `notifier`. The two
+//! deployment faults are outside the smoke test: it only creates Chaos Mesh
+//! objects.
+//!
+//! What the measurements settled or corrected:
+//!
+//! - **Chaos Mesh picks the target pods of an object once.** Confirmed: a
+//!   pod created later is not injected, which is why the Blue actions that
+//!   replace the pods end a Chaos Mesh fault. With `pod_kill` in place on
+//!   `notifier`, replacing the pod brought the SLOs back to green in 31 s
+//!   while the object was still there.
+//! - **A container restarted in place is not injected again either.** Chaos
+//!   Mesh applies a stress once per container. An OOM kill under
+//!   `memory_stress` kills the whole container, the stress with it, and the
+//!   container comes back clean: a single short outage
+//!   ([`tuning::MEMORY_STRESS_MIB`]).
+//! - **A killed pod comes back too fast.** The deployment replaces a pod in
+//!   about 2 s, which the gateway series barely see. `pod_kill` is therefore
+//!   a `pod-failure`: the pods stay, their container runs a pause image, and
+//!   they serve nothing until the object goes.
+//! - **`HTTPChaos` aborts requests on connections opened before the fault**
+//!   too (on `gateway`: error rate 1), whatever the Chaos Mesh documentation
+//!   says. Its rules also apply to the calls a pod makes on the port, which
+//!   changes nothing here: on `gateway` every request is aborted on the way
+//!   in, and `tasks` calls `notifier` on `/events`, outside `/api/*`.
+//! - **`cpu_stress` depends on the number of workers, not on the limit
+//!   alone.** One worker throttled the container in every period and still
+//!   left the SLOs green; one worker per CPU of the node turned them red
+//!   ([`tuning::CPU_STRESS_WORKERS`]).
+//! - **A gateway that serves nothing is red, not silent,** for as long as it
+//!   lasts: the SLO rules turn "no request counted" into an error rate of 1.
+//!   An outage shorter than a few seconds (the old `pod-kill`, an OOM kill)
+//!   does not show at all.
+//! - **The pause image of `pod-failure`** configured in the Chaos Mesh
+//!   deployment, `gcr.io/google-containers/pause:latest`, cannot be pulled
+//!   any more (403): the failed containers wait in `ErrImagePull` instead of
+//!   running it. The outage is the same, but that error is what Blue sees
+//!   until the deployment names a pause image the node has.
+//! - **A start of the referee lifts any fault in place**: its start-up
+//!   cleanup deletes every object with its labels.
 
 mod catalogue;
 pub mod chaos;
