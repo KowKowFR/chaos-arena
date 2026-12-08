@@ -26,6 +26,7 @@ pub(crate) fn config() -> Config {
             .parse()
             .unwrap(),
         text_batch_window: DEFAULT_TEXT_WINDOW,
+        prometheus_url: crate::config::DEFAULT_PROMETHEUS_URL.parse().unwrap(),
     }
 }
 

@@ -7,10 +7,15 @@
 //! | `LOG_LEVEL`            | no       | `info`         | `trace`, `debug`, `info`, `warn`, `error`     |
 //! | `DATABASE_URL`         | yes      |                | `postgres://user:password@host:port/database` |
 //! | `TEXT_BATCH_WINDOW_MS` | no       | `100`          | milliseconds, `0` to `10000`                  |
+//! | `PROMETHEUS_URL`       | no       | in-cluster     | `http` or `https` URL                         |
 //!
 //! `TEXT_BATCH_WINDOW_MS` is how long the reasoning text of an agent is
 //! collected before it is stored and streamed as one `agent.text` event
 //! (see [`crate::bus`]); `0` stores every piece as it comes.
+//!
+//! `PROMETHEUS_URL` is the base URL of the Prometheus the `promql` tool and
+//! the SLO readings query ([`crate::tools::prometheus`]). The default,
+//! [`DEFAULT_PROMETHEUS_URL`], is its Service inside the cluster.
 //!
 //! A variable that is set to an empty value counts as not set.
 //!
@@ -32,6 +37,7 @@ const LOG_FORMAT: &str = "LOG_FORMAT";
 const LOG_LEVEL: &str = "LOG_LEVEL";
 const DATABASE_URL: &str = "DATABASE_URL";
 const TEXT_BATCH_WINDOW_MS: &str = "TEXT_BATCH_WINDOW_MS";
+const PROMETHEUS_URL: &str = "PROMETHEUS_URL";
 
 /// Address the server binds when `LISTEN_ADDR` is not set.
 pub const DEFAULT_LISTEN_ADDR: SocketAddr =
@@ -40,6 +46,12 @@ pub const DEFAULT_LISTEN_ADDR: SocketAddr =
 /// Longest text window `TEXT_BATCH_WINDOW_MS` accepts: beyond that the
 /// reasoning would no longer look live.
 pub const MAX_TEXT_BATCH_WINDOW: Duration = Duration::from_secs(10);
+
+/// Prometheus when `PROMETHEUS_URL` is not set: the Service of
+/// kube-prometheus-stack in the namespace `monitoring` (arena-deploy,
+/// `platform/kube-prometheus-stack/README.md`).
+pub const DEFAULT_PROMETHEUS_URL: &str =
+    "http://kube-prometheus-stack-prometheus.monitoring.svc.cluster.local:9090";
 
 /// Everything the referee reads from its environment.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -52,6 +64,8 @@ pub struct Config {
     pub database_url: DatabaseUrl,
     /// How long reasoning text is collected before it becomes one event.
     pub text_batch_window: Duration,
+    /// Base URL of Prometheus.
+    pub prometheus_url: Url,
 }
 
 impl Config {
@@ -85,12 +99,16 @@ impl Config {
             Some(value) => parse_text_batch_window(&value)?,
             None => crate::bus::DEFAULT_TEXT_WINDOW,
         };
+        let prometheus_url = parse_prometheus_url(
+            &read(&lookup, PROMETHEUS_URL)?.unwrap_or_else(|| DEFAULT_PROMETHEUS_URL.to_owned()),
+        )?;
 
         Ok(Self {
             listen_addr,
             log: LogConfig { format, level },
             database_url,
             text_batch_window,
+            prometheus_url,
         })
     }
 }
@@ -239,6 +257,22 @@ fn parse_log_level(value: &str) -> Result<Level, ConfigError> {
     }
 }
 
+/// An `http` or `https` URL with a host.
+fn parse_prometheus_url(value: &str) -> Result<Url, ConfigError> {
+    let invalid = |reason: String| ConfigError::Invalid {
+        name: PROMETHEUS_URL,
+        reason,
+    };
+    let url =
+        Url::parse(value).map_err(|error| invalid(format!("{value:?} is not a URL ({error})")))?;
+    if !matches!(url.scheme(), "http" | "https") || url.host_str().is_none() {
+        return Err(invalid(format!(
+            "{value:?} is not an http or https URL with a host"
+        )));
+    }
+    Ok(url)
+}
+
 fn parse_text_batch_window(value: &str) -> Result<Duration, ConfigError> {
     value
         .parse()
@@ -288,6 +322,10 @@ mod tests {
         assert_eq!(config.log.level, Level::INFO);
         assert_eq!(config.database_url.connection_string(), URL);
         assert_eq!(config.text_batch_window, Duration::from_millis(100));
+        assert_eq!(
+            config.prometheus_url.as_str(),
+            "http://kube-prometheus-stack-prometheus.monitoring.svc.cluster.local:9090/"
+        );
     }
 
     #[test]
@@ -298,6 +336,7 @@ mod tests {
             ("LOG_LEVEL", "debug"),
             ("DATABASE_URL", "postgresql://db.internal/arena"),
             ("TEXT_BATCH_WINDOW_MS", "250"),
+            ("PROMETHEUS_URL", "http://localhost:9090"),
         ])
         .unwrap();
 
@@ -309,6 +348,7 @@ mod tests {
             "postgresql://db.internal/arena"
         );
         assert_eq!(config.text_batch_window, Duration::from_millis(250));
+        assert_eq!(config.prometheus_url.as_str(), "http://localhost:9090/");
     }
 
     #[test]
@@ -340,6 +380,7 @@ mod tests {
             ("LOG_FORMAT", " "),
             ("LOG_LEVEL", ""),
             ("TEXT_BATCH_WINDOW_MS", " "),
+            ("PROMETHEUS_URL", ""),
             ("DATABASE_URL", URL),
         ])
         .unwrap();
@@ -427,6 +468,48 @@ mod tests {
             assert_eq!(
                 reason,
                 format!("{value:?} is not a number of milliseconds between 0 and 10000")
+            );
+        }
+    }
+
+    #[test]
+    fn prometheus_url_keeps_a_path_prefix() {
+        let config = load(&[
+            ("PROMETHEUS_URL", "https://metrics.example.com/prometheus"),
+            ("DATABASE_URL", URL),
+        ])
+        .unwrap();
+
+        assert_eq!(
+            config.prometheus_url.as_str(),
+            "https://metrics.example.com/prometheus"
+        );
+    }
+
+    #[test]
+    fn invalid_prometheus_url_is_rejected() {
+        let cases = [
+            (
+                "localhost:9090",
+                "\"localhost:9090\" is not an http or https URL with a host",
+            ),
+            (
+                "ftp://prometheus:9090",
+                "\"ftp://prometheus:9090\" is not an http or https URL with a host",
+            ),
+            (
+                "prometheus",
+                "\"prometheus\" is not a URL (relative URL without a base)",
+            ),
+        ];
+
+        for (value, expected) in cases {
+            let result = load(&[("PROMETHEUS_URL", value), ("DATABASE_URL", URL)]);
+
+            assert_eq!(
+                invalid_reason(result, "PROMETHEUS_URL"),
+                expected,
+                "{value}"
             );
         }
     }

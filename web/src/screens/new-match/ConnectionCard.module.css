@@ -16,8 +16,9 @@
   font-weight: 600;
 }
 
-/* The dot carries the green; the label stays in the secondary text color,
-   which keeps the 4.5:1 contrast in both themes. */
+/* The dot carries the color, green when the referee can use the selected
+   connection, amber when it cannot; the label stays in the secondary text
+   color, which keeps the 4.5:1 contrast in both themes. */
 .status {
   display: inline-flex;
   flex-wrap: wrap;
@@ -33,7 +34,14 @@
   width: 6px;
   height: 6px;
   border-radius: 50%;
+}
+
+.connected {
   background: var(--gr);
+}
+
+.notConnected {
+  background: var(--am);
 }
 
 .options {

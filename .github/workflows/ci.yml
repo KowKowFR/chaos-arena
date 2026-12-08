@@ -30,6 +30,7 @@ jobs:
       rust: ${{ steps.filter.outputs.rust }}
       web: ${{ steps.filter.outputs.web }}
       images: ${{ steps.filter.outputs.images }}
+      web-image: ${{ steps.filter.outputs.web-image }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
@@ -67,6 +68,22 @@ jobs:
               - 'crates/*/Cargo.toml'
               - 'crates/*/build.rs'
               - '.cargo/**'
+              - '.github/workflows/ci.yml'
+            # What can break the web image or change what nginx must serve:
+            # its Dockerfile, context and nginx configuration, the
+            # dependencies it installs, the Node version, and what decides the
+            # layout of the build and its inline script. The sources of the
+            # app are built by the `web` job on every pull request and into
+            # the image by the release workflow.
+            web-image:
+              - 'web/Dockerfile'
+              - 'web/Dockerfile.dockerignore'
+              - 'web/nginx/**'
+              - 'web/package.json'
+              - 'web/package-lock.json'
+              - 'web/.nvmrc'
+              - 'web/index.html'
+              - 'web/vite.config.ts'
               - '.github/workflows/ci.yml'
 
   rust:
@@ -298,11 +315,230 @@ jobs:
           esac
           echo "notifier: 202, user id $uid, exit code $exit_code on SIGTERM; gateway: upstream answered $status over HTTPS"
 
+  # Builds the web image without pushing it, then checks it the way the
+  # cluster runs it: size, user, labels, a start on a read-only file system
+  # before the referee exists, the paths nginx serves and the proxy to the
+  # referee, live stream included.
+  web-image:
+    name: web-image
+    needs: changes
+    if: needs.changes.outputs.web-image == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      IMAGE: chaos-arena-web:ci
+      # Size budget of the image: 20 MB. nginx and Alpine take about 13 MB.
+      MAX_IMAGE_BYTES: "20000000"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # The BuildKit of the Docker engine, which leaves the image where
+      # `docker run` finds it. No layer cache: `npm ci` takes seconds, and the
+      # job runs only when the files of the image change.
+      - name: Build the image
+        run: docker build --file web/Dockerfile --build-arg "REVISION=$GITHUB_SHA" --tag "$IMAGE" .
+      - name: Check size, content and configuration
+        run: |
+          failed=0
+          fail() {
+            echo "::error::$1"
+            failed=1
+          }
+
+          # Size of the files of the image, uncompressed, measured as in the
+          # `images` job.
+          container="$(docker create "$IMAGE")"
+          docker export --output "$RUNNER_TEMP/rootfs.tar" "$container"
+          docker rm "$container" > /dev/null
+          bytes="$(tar --list --verbose --numeric-owner --file "$RUNNER_TEMP/rootfs.tar" | awk '{ total += $3 } END { print total }')"
+          megabytes="$(awk -v bytes="$bytes" 'BEGIN { printf "%.1f", bytes / 1000000 }')"
+          if [ "$bytes" -gt "$MAX_IMAGE_BYTES" ]; then
+            fail "$IMAGE is $megabytes MB: over the budget of $((MAX_IMAGE_BYTES / 1000000)) MB"
+          fi
+
+          # The build output and the configuration; nothing of design/.
+          files="$(tar --list --file "$RUNNER_TEMP/rootfs.tar")"
+          for path in srv/web/index.html etc/nginx/nginx.conf etc/nginx/conf.d/default.conf docker-entrypoint.d/40-referee.sh; do
+            if ! grep --quiet --line-regexp --fixed-strings "$path" <<< "$files"; then
+              fail "$IMAGE has no /$path"
+            fi
+          done
+          if grep --extended-regexp '(^|/)design/|\.dc\.html$|tokens\.css$' <<< "$files"; then
+            fail "$IMAGE contains files of design/"
+          fi
+
+          user="$(docker image inspect --format '{{ .Config.User }}' "$IMAGE")"
+          if ! grep --quiet --extended-regexp '^[1-9][0-9]*(:[1-9][0-9]*)?$' <<< "$user"; then
+            fail "$IMAGE runs as '$user': expected a numeric user other than root"
+          fi
+          for label in title=web "revision=$GITHUB_SHA"; do
+            value="$(docker image inspect --format "{{ index .Config.Labels \"org.opencontainers.image.${label%%=*}\" }}" "$IMAGE")"
+            if [ "$value" != "${label#*=}" ]; then
+              fail "$IMAGE has the ${label%%=*} label '$value': expected ${label#*=}"
+            fi
+          done
+
+          # The image builds with the Node major version the CI tests with.
+          nvmrc="$(cat web/.nvmrc)"
+          nvmrc="${nvmrc#v}"
+          node="$(sed -n 's/^FROM node:\([0-9][0-9]*\)[.-].*/\1/p' web/Dockerfile)"
+          if [ "$node" != "${nvmrc%%.*}" ]; then
+            fail "web/Dockerfile builds with Node $node, web/.nvmrc asks for $nvmrc"
+          fi
+
+          echo "$IMAGE: $bytes bytes ($megabytes MB), user $user"
+          {
+            echo "| Image | Size (bytes) | Size (MB) | User |"
+            echo "| --- | ---: | ---: | --- |"
+            echo "| \`web\` | $bytes | $megabytes | \`$user\` |"
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit "$failed"
+      # The restrictions are the ones the manifests apply in the cluster.
+      - name: Smoke test
+        env:
+          # Plays the referee: /api/healthz answers the URL it received, any
+          # other path the referee's 404 body, and /api/live one event that
+          # says whether compression was asked for, then a second one 3 s
+          # later. It never sends `X-Accel-Buffering`.
+          STAND_IN: |
+            require("node:http")
+              .createServer((request, response) => {
+                if (request.url.startsWith("/api/live")) {
+                  response.writeHead(200, { "content-type": "text/event-stream" });
+                  const encoding = request.headers["accept-encoding"] ?? null;
+                  response.write(`data: ${JSON.stringify({ encoding })}\n\n`);
+                  setTimeout(() => response.end("data: last\n\n"), 3000);
+                } else if (request.url.startsWith("/api/healthz")) {
+                  response.writeHead(200, { "content-type": "application/json" });
+                  response.end(JSON.stringify({ stand_in: true, url: request.url }));
+                } else {
+                  response.writeHead(404, { "content-type": "application/json" });
+                  response.end('{"error":{"code":"not_found","message":"stand-in"}}');
+                }
+              })
+              .listen(8080);
+          # Fails unless the CSP allows each inline script of the page by its
+          # hash, found here with a pattern of its own, not the one of the build.
+          CSP_CHECK: |
+            import base64, hashlib, re, sys
+            page, csp = open(sys.argv[1], encoding="utf-8").read(), sys.argv[2]
+            hashes = ["'sha256-%s'" % base64.b64encode(hashlib.sha256(code.encode()).digest()).decode()
+                      for code in re.findall(r"<script>(.*?)</script>", page, re.S)]
+            missing = [h for h in hashes if h not in csp]
+            print(f"{len(hashes)} inline script(s) in the page, not allowed by the CSP: {missing}")
+            sys.exit(1 if missing else 0)
+        run: |
+          trap 'docker logs web || true; docker logs stand-in || true' EXIT
+          fail() {
+            echo "::error::$1"
+            exit 1
+          }
+          base=http://127.0.0.1:8080
+          # The status of GET <path>; 000 when nothing answers.
+          status() {
+            curl --silent --output /dev/null --write-out '%{http_code}' --max-time 10 "$base$1" || true
+          }
+          expect() {  # <path> <status>
+            got="$(status "$1")"
+            if [ "$got" != "$2" ]; then fail "GET $1 answered $got: expected $2"; fi
+          }
+
+          # A REFEREE_URL nginx could not use stops the container at start
+          # (exit code 124: still running after 20 s).
+          code=0
+          timeout 20 docker run --rm --env REFEREE_URL=http://stand-in:8080/api "$IMAGE" > "$RUNNER_TEMP/bad-url.log" 2>&1 || code=$?
+          if [ "$code" = 0 ] || [ "$code" = 124 ] || ! grep --quiet 'REFEREE_URL must be' "$RUNNER_TEMP/bad-url.log"; then
+            cat "$RUNNER_TEMP/bad-url.log"
+            fail "the image did not refuse a REFEREE_URL that has a path (exit code $code)"
+          fi
+
+          # The UI starts first, while the referee does not exist yet: nginx
+          # serves the app and its probes, and answers 502 under /api/.
+          docker network create smoke > /dev/null
+          docker run --detach --name web --network smoke \
+            --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges \
+            --env REFEREE_URL=http://stand-in:8080 \
+            --publish 127.0.0.1:8080:8080 "$IMAGE"
+          for _ in $(seq 1 50); do
+            if [ "$(status /healthz)" = 200 ]; then break; fi
+            sleep 0.2
+          done
+          expect /healthz 200
+          expect / 200
+          expect /api/healthz 502
+
+          # The referee appears: nginx finds it by name, without a restart.
+          # The stand-in runs on the Node image of the build stage.
+          node_image="$(awk '$1 == "FROM" && $2 ~ /^node:/ { print $2; exit }' web/Dockerfile)"
+          docker run --detach --name stand-in --network smoke "$node_image" node --eval "$STAND_IN"
+          for _ in $(seq 1 150); do
+            if [ "$(status /api/healthz)" = 200 ]; then break; fi
+            sleep 0.2
+          done
+          body="$(curl --silent --max-time 10 "$base/api/healthz?probe=1")"
+          if [ "$body" != '{"stand_in":true,"url":"/api/healthz?probe=1"}' ]; then
+            fail "/api/healthz?probe=1 did not reach the referee as sent: $body"
+          fi
+          # The referee's errors come back untouched, never as index.html.
+          body="$(curl --silent --max-time 10 --write-out ' %{http_code}' "$base/api/nope")"
+          if [ "$body" != '{"error":{"code":"not_found","message":"stand-in"}} 404' ]; then
+            fail "/api/nope did not come back as the referee sent it: $body"
+          fi
+
+          # The app: index.html for its routes, a hashed file cached for good,
+          # a missing one a 404.
+          curl --silent --max-time 10 --output "$RUNNER_TEMP/index.html" "$base/"
+          if ! grep --quiet '<div id="root"></div>' "$RUNNER_TEMP/index.html"; then
+            fail "/ is not the index.html of the build"
+          fi
+          for path in /live /results/7f9c24e8-3b1a-4c5d-9e2f-0a1b2c3d4e5f; do
+            if ! curl --silent --max-time 10 "$base$path" | cmp --silent - "$RUNNER_TEMP/index.html"; then
+              fail "$path is not answered with index.html"
+            fi
+          done
+          asset="$(grep --only-matching '/assets/index-[^"]*\.js' "$RUNNER_TEMP/index.html" | head -n 1)"
+          if [ -z "$asset" ]; then fail "index.html names no script under /assets/"; fi
+          headers="$(curl --silent --max-time 10 --dump-header - --output /dev/null "$base$asset" | tr -d '\r')"
+          if ! grep --quiet '^HTTP/1.1 200' <<< "$headers"; then fail "GET $asset: $(head -n 1 <<< "$headers")"; fi
+          if ! grep --quiet --ignore-case '^cache-control: public, max-age=31536000, immutable$' <<< "$headers"; then
+            fail "$asset is not cached as an immutable file"
+          fi
+          expect /assets/index-missing.js 404
+
+          # A page: checked again at every load, no version of nginx, and a
+          # CSP that allows the inline script of the page it comes with.
+          headers="$(curl --silent --max-time 10 --dump-header - --output /dev/null "$base/live" | tr -d '\r')"
+          if ! grep --quiet --ignore-case '^cache-control: no-cache$' <<< "$headers"; then fail "/live may be cached"; fi
+          if ! grep --quiet --ignore-case '^server: nginx$' <<< "$headers"; then fail "the Server header says more than nginx"; fi
+          csp="$(grep --ignore-case '^content-security-policy:' <<< "$headers" || true)"
+          if [ -z "$csp" ]; then fail "/live has no Content-Security-Policy"; fi
+          python3 -c "$CSP_CHECK" "$RUNNER_TEMP/index.html" "$csp"
+
+          # The live stream: the first event arrives while the referee holds
+          # the response open, uncompressed although the browser accepts gzip,
+          # and the referee was not asked for compression.
+          stream="$(curl --silent --no-buffer --max-time 2 --dump-header - --header 'Accept-Encoding: gzip' "$base/api/live" | tr -d '\r' || true)"
+          if ! grep --quiet --ignore-case '^content-type: text/event-stream' <<< "$stream"; then fail "/api/live is not an event stream"; fi
+          if grep --quiet --ignore-case '^content-encoding:' <<< "$stream"; then fail "/api/live is compressed"; fi
+          if ! grep --quiet '^data: {"encoding":null}$' <<< "$stream"; then
+            fail "/api/live: the first event did not arrive within 2 s, or the referee was asked to compress"
+          fi
+
+          # nginx runs as the unprivileged user and stops cleanly on the stop
+          # signal of the image (SIGQUIT).
+          pid="$(docker inspect --format '{{ .State.Pid }}' web)"
+          uid="$(awk '/^Uid:/ { print $2 }' "/proc/$pid/status")"
+          if [ "$uid" != 101 ]; then fail "nginx runs with the user id $uid: expected 101"; fi
+          docker kill --signal QUIT web > /dev/null
+          if ! exit_code="$(timeout 15 docker wait web)" || [ "$exit_code" != 0 ]; then
+            fail "nginx did not exit cleanly within 15 seconds of SIGQUIT (exit code: ${exit_code:-none})"
+          fi
+          echo "web: routes, assets, CSP, /api/ and the live stream as expected; user id $uid; exit code $exit_code on SIGQUIT"
+
   # Single required status check: green when every job that ran succeeded.
   ci-ok:
     name: ci-ok
     if: always()
-    needs: [changes, rust, web, images]
+    needs: [changes, rust, web, images, web-image]
     runs-on: ubuntu-latest
     timeout-minutes: 2
     steps:

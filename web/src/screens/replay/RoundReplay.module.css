@@ -1,0 +1,127 @@
+/* The replay of a round (design/reference/05-replay.dc.html): header, player
+   card, then the step card next to the side cards. From 1280 px up the side
+   cards take a 300 px column (DESIGN.md §7); below, everything takes the
+   full width, the side cards under the step card. */
+
+/* Eyebrow and title on the left, the pills at their foot on the right; the
+   pills go under the title when the line is too narrow. */
+.header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.eyebrow {
+  margin: 0;
+  color: var(--mu);
+  font-size: 14px;
+}
+
+/* Page title: 36 px / 600 / -0.035em. */
+.heading {
+  margin: 6px 0 0;
+  font-size: 36px;
+  font-weight: 600;
+  letter-spacing: -0.035em;
+}
+
+.pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+/* Header pills: 13 px, padding 5 x 11; the winner at 500 on the tint of its
+   side, the fault muted on --sf2. */
+.pill {
+  padding: 5px 11px;
+  border-radius: 999px;
+  font-size: 13px;
+}
+
+.winner {
+  font-weight: 500;
+}
+
+.red {
+  background: var(--reS);
+  color: var(--re);
+}
+
+.blue {
+  background: var(--blS);
+  color: var(--bl);
+}
+
+.neutral {
+  background: var(--sf2);
+  color: var(--mu);
+}
+
+/* Under the header while the round is played. Not in the mockup. */
+.note {
+  max-width: 720px;
+  margin: 14px 0 0;
+  color: var(--mu);
+  font-size: 14px;
+  line-height: 1.55;
+}
+
+.note a {
+  color: var(--tx);
+  font-weight: 500;
+}
+
+.player {
+  margin-top: 28px;
+}
+
+/* The player card without a step to play. */
+.empty {
+  padding: 18px 20px;
+}
+
+.emptyText {
+  margin: 0;
+  color: var(--mu);
+  font-size: 14px;
+  line-height: 1.55;
+}
+
+.row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: start;
+  gap: 14px;
+  margin-top: 14px;
+}
+
+.side {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+}
+
+/* Entrance: blocks rise one after the other, 0.1 s apart. */
+.delay1 {
+  animation-delay: 0.1s;
+}
+
+.delay2 {
+  animation-delay: 0.2s;
+}
+
+.delay3 {
+  animation-delay: 0.3s;
+}
+
+@media (min-width: 1280px) {
+  /* What the mockup's `flex: 999 1 520px` next to `flex: 1 1 300px`
+     resolves to: the step card takes the rest. */
+  .row {
+    grid-template-columns: minmax(0, 1fr) 300px;
+  }
+}

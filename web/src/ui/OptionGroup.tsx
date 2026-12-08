@@ -12,6 +12,13 @@ export interface OptionItem<Value extends string> {
   description?: string;
   /** Content at the end of a row, such as an indicator. */
   trailing?: ReactNode;
+  /**
+   * Why the option cannot be selected right now, in a few words: "Not
+   * available on the referee". Setting it disables the option. It keeps its
+   * place, dimmed, with this reason under its description; the arrow keys
+   * skip it and a click does nothing. The reason is read with the option.
+   */
+  unavailable?: string;
 }
 
 /** Either a text label or the id of the visible element(s) that name the group. */
@@ -46,7 +53,8 @@ type OptionGroupProps<Value extends string> = GroupName & {
  * enters the group on the selected option and leaves it; the arrow keys
  * move to the previous or next option and select it; Space selects the
  * focused option. The title names the radio button; the badge, the
- * description and the trailing content describe it.
+ * description, the reason it is unavailable and the trailing content
+ * describe it.
  */
 export function OptionGroup<Value extends string>({
   label,
@@ -74,15 +82,27 @@ export function OptionGroup<Value extends string>({
         const descriptionId = option.description
           ? `${groupId}-${index}-description`
           : undefined;
+        const unavailableId = option.unavailable
+          ? `${groupId}-${index}-unavailable`
+          : undefined;
         const trailingId = option.trailing
           ? `${groupId}-${index}-trailing`
           : undefined;
-        const describedBy = classNames(badgeId, descriptionId, trailingId);
+        const describedBy = classNames(
+          badgeId,
+          descriptionId,
+          unavailableId,
+          trailingId,
+        );
 
         return (
           <label
             key={option.value}
-            className={classNames(styles.option, selected && styles.selected)}
+            className={classNames(
+              styles.option,
+              selected && styles.selected,
+              option.unavailable && styles.unavailable,
+            )}
           >
             <input
               type="radio"
@@ -90,6 +110,7 @@ export function OptionGroup<Value extends string>({
               name={groupId}
               value={option.value}
               checked={selected}
+              disabled={Boolean(option.unavailable)}
               onChange={() => onChange(option.value)}
               aria-labelledby={titleId}
               aria-describedby={describedBy || undefined}
@@ -109,6 +130,11 @@ export function OptionGroup<Value extends string>({
               {option.description && (
                 <span id={descriptionId} className={styles.description}>
                   {option.description}
+                </span>
+              )}
+              {option.unavailable && (
+                <span id={unavailableId} className={styles.reason}>
+                  {option.unavailable}
                 </span>
               )}
             </span>

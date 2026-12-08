@@ -1,0 +1,208 @@
+/* Step card of design/reference/05-replay.dc.html. The card surface comes
+   from Card (design/DESIGN.md §4). */
+.card {
+  min-width: 0;
+  padding: 24px 26px;
+}
+
+/* Actor on the left, verdict on the right. */
+.top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.actor {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+  font-weight: 500;
+}
+
+/* Side chip (DESIGN.md §4): 8 x 8, radius 3; amber for the referee. */
+.chip {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 3px;
+}
+
+.red {
+  background: var(--re);
+}
+
+.blue {
+  background: var(--bl);
+}
+
+.referee {
+  background: var(--am);
+}
+
+/* Verdict pill: 12.5 px / 500, padding 4 x 10, its color on a 14 % tint.
+   Grey is not in the mockup: a verdict that is neither good nor bad. */
+.verdict {
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 12.5px;
+  font-weight: 500;
+}
+
+.good {
+  background: color-mix(in srgb, var(--gr) 14%, transparent);
+  color: var(--gr);
+}
+
+.bad {
+  background: color-mix(in srgb, var(--re) 14%, transparent);
+  color: var(--re);
+}
+
+.neutral {
+  background: var(--sf2);
+  color: var(--mu);
+}
+
+/* Title of the step: 22 px / 600 / -0.02em. */
+.title {
+  margin: 14px 0 0;
+  font-size: 22px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  overflow-wrap: anywhere;
+}
+
+/* What the agent wrote: 16 px muted, line-height 1.6. Its line breaks are
+   kept, and a long word wraps instead of widening the card. */
+.statement {
+  margin: 10px 0 0;
+  color: var(--mu);
+  font-size: 16px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* Nothing was written: said in italics, as a note rather than a quote. */
+.empty {
+  font-style: italic;
+}
+
+/* Code panel: 1 px border, radius 12, its header on --sf2. */
+.panel {
+  margin-top: 20px;
+  overflow: hidden;
+  border: 1px solid var(--bd);
+  border-radius: var(--radius-md);
+}
+
+.panelHeader {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 9px 14px;
+  background: var(--sf2);
+  color: var(--mu);
+  font-size: 12px;
+}
+
+.time {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+/* The call in blue and what came back muted, Geist Mono 13.5 px. Line
+   breaks are kept and long lines wrap: nothing scrolls sideways. */
+.call,
+.result {
+  margin: 0;
+  padding: 14px;
+  font-family: var(--font-mono);
+  font-size: 13.5px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.call {
+  border-bottom: 1px solid var(--bd);
+  color: var(--bl);
+}
+
+.result {
+  color: var(--mu);
+}
+
+/* A line of its own inside a block. */
+.line {
+  display: block;
+}
+
+.label {
+  font-weight: 500;
+}
+
+/* Kind tags of the Live screen's terminal (src/screens/live/searches): 11 px,
+   padding 1 x 7, radius 5, the color of the kind on a 14 % tint of it. */
+.tag {
+  padding: 1px 7px;
+  border-radius: 5px;
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.promql {
+  background: color-mix(in srgb, var(--am) 14%, transparent);
+  color: var(--am);
+}
+
+.k8s {
+  background: color-mix(in srgb, var(--gr) 14%, transparent);
+  color: var(--gr);
+}
+
+.logs {
+  background: color-mix(in srgb, var(--bl) 14%, transparent);
+  color: var(--bl);
+}
+
+.declare {
+  background: color-mix(in srgb, var(--re) 14%, transparent);
+  color: var(--re);
+}
+
+.action {
+  background: color-mix(in srgb, var(--tx) 14%, transparent);
+  color: var(--tx);
+  font-weight: 500;
+}
+
+.unknown {
+  background: color-mix(in srgb, var(--mu) 14%, transparent);
+  color: var(--mu);
+}
+
+/* Red's attack, in the color of its side. */
+.attack,
+.refused {
+  background: var(--reS);
+  color: var(--re);
+}
+
+/* What came back, in the colors of the Live screen: a call that failed to
+   run and a wrong diagnosis in red, a partial one amber, a correct one
+   green. */
+.error,
+.wrong {
+  color: var(--re);
+}
+
+.partial {
+  color: var(--am);
+}
+
+.correct {
+  color: var(--gr);
+}
