@@ -1,0 +1,68 @@
+/* Replay (design/reference/05-replay.dc.html).
+   Breakpoints (design/DESIGN.md §7): 768 px for the page padding; the
+   layout of a round is in RoundReplay.module.css. */
+
+/* line-height 1.3 is what the mockup gets from Geist where it sets none. */
+.page {
+  padding: 24px;
+  line-height: 1.3;
+}
+
+.content {
+  max-width: 1040px;
+}
+
+/* Back link: 14 px muted, its 14 px chevron 6 px away. */
+.back {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--mu);
+  font-size: 14px;
+  text-decoration: none;
+}
+
+/* The title while no round is on screen: the page title, 36 px / 600. */
+.title {
+  margin: 14px 0 0;
+  font-size: 36px;
+  font-weight: 600;
+  letter-spacing: -0.035em;
+}
+
+/* Loading, failure, no round: where the player card would be. */
+.state {
+  margin-top: 28px;
+}
+
+/* A loaded round: its header where the mockup has it. */
+.round {
+  margin-top: 14px;
+}
+
+/* Entrance: blocks rise one after the other, 0.1 s apart. */
+.delay1 {
+  animation-delay: 0.1s;
+}
+
+.delay2 {
+  animation-delay: 0.2s;
+}
+
+/* The way to the results: a secondary button (DESIGN.md §4). */
+.action {
+  padding: 12px 20px;
+  border: 1px solid var(--bd);
+  border-radius: var(--radius-md);
+  background: var(--sf);
+  color: var(--tx);
+  font-weight: 500;
+  line-height: 1.3;
+  text-decoration: none;
+}
+
+@media (min-width: 768px) {
+  .page {
+    padding: 48px 56px 64px;
+  }
+}
