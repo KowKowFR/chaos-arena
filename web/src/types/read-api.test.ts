@@ -715,7 +715,8 @@ describe("read API scalars", () => {
       "finished",
       "stopped",
     ]);
-    expect(samples.RoundOutcome).toHaveLength(5);
+    expect(samples.RoundOutcome).toHaveLength(6);
+    expect(samples.RoundOutcome).toContain("stopped");
     expect(samples.Actor).toEqual(["red", "blue", "referee"]);
   });
 });

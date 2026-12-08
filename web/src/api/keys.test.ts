@@ -23,6 +23,7 @@ describe("apiKeys", () => {
       ROUND,
     ]);
     expect(apiKeys.createTournament()).toEqual(["api", "create-tournament"]);
+    expect(apiKeys.stopTournament()).toEqual(["api", "stop-tournament"]);
   });
 
   it("gives the same key to the same report, however the latest is asked for", () => {
