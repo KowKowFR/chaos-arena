@@ -8,6 +8,7 @@
 //! | --- | --- |
 //! | [`Llm`] | The trait: one turn of a model |
 //! | [`Conversation`] | The history of a conversation, which can only be continued correctly |
+//! | [`ClaudeLlm`] | The Claude Messages API, for the four models of the roadmap |
 //! | [`fake::FakeLlm`] | A scripted model for tests, that enforces the rules of a conversation |
 //!
 //! # A loop
@@ -77,7 +78,8 @@
 //!   tool call, so every model decides by itself whether to call a tool. A
 //!   loop names the tool it expects in its prompt and checks the [`Step`].
 //! - **No per-request setting.** The output limit, the effort and what is
-//!   shown of the thinking belong to the implementation and are fixed when the side is set up: a request
+//!   shown of the thinking belong to the implementation ([`ClaudeOptions`])
+//!   and are fixed when the side is set up: a request
 //!   that changes them in the middle of a conversation defeats the prompt
 //!   cache.
 //!
@@ -94,6 +96,7 @@ use std::fmt;
 
 use async_trait::async_trait;
 
+mod claude_llm;
 mod conversation;
 mod error;
 pub mod fake;
@@ -104,6 +107,7 @@ pub use ::claude::{
     ToolUseBlock, Truncation,
 };
 
+pub use claude_llm::{ClaudeLlm, ClaudeModel, ClaudeOptions};
 pub use conversation::{Conversation, ConversationError};
 pub use error::{LlmError, LlmErrorKind};
 pub use turn::{
