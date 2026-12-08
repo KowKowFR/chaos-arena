@@ -9,7 +9,8 @@
 //! Unlike Blue's, Red's prompt has no placeholder. It explains the game;
 //! everything that changes from one round to the next (the catalogue with its
 //! bounds, the state of the cluster, the history) comes in the message that
-//! opens Red's turn, built from the briefing. The system prompt is
+//! opens Red's turn, built from the briefing by
+//! [`opening_message`](super::opening_message). The system prompt is
 //! therefore the same, byte for byte, in every round.
 //!
 //! ```
@@ -106,10 +107,7 @@ mod tests {
     use common::{DiagnosisOutcome, FaultKind, Service, ToolName};
 
     use super::{RedPromptVersion, UnknownRedPromptVersion};
-
-    /// The tool Red's model answers with, and its fields.
-    const SUBMIT_ATTACK: &str = "submit_attack";
-    const ATTACK_FIELDS: [&str; 4] = ["kind", "target", "intensity", "justification"];
+    use crate::red::answer::{ATTACK_FIELDS, SUBMIT_ATTACK};
 
     /// Code terms a prompt may use besides the vocabulary of `common`: the
     /// tool of the answer, its fields, and the JSON value of an intensity a
