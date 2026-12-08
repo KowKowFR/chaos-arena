@@ -47,10 +47,12 @@ use crate::state::AppState;
     paths(
         super::models::catalogue,
         super::tournaments::create,
+        super::usage::report,
     ),
     tags(
         (name = "models", description = "The models a tournament can be played with."),
         (name = "tournaments", description = "Creating a tournament and reading its results."),
+        (name = "usage", description = "The tokens and the credits the agents spent."),
     )
 )]
 pub(crate) struct ReadApi;
@@ -144,12 +146,14 @@ mod tests {
     use axum::http::{Method, Request, StatusCode};
     use common::read_api::{
         AiPlayer, BluePlayer, ErrorBody, ErrorCode, RedPlayer, Tournament, TournamentConfig,
+        UsagePeriod,
     };
     use serde_json::{json, Value};
     use tower::ServiceExt;
 
     use super::{document, plain_doc_links};
     use crate::models;
+    use crate::read_api::usage::tests as usage_tests;
     use crate::test_support::state;
 
     /// Where the description is exported, from the root of the repository.
@@ -248,6 +252,7 @@ mod tests {
                 "post",
                 &["201", "400", "409", "422", "500"],
             ),
+            ("/api/usage", "get", &["200", "400", "404", "500"]),
         ];
 
         let paths = document["paths"].as_object().unwrap();
@@ -286,6 +291,10 @@ mod tests {
             Some(created_at),
             Some("the target did not come back to green".to_owned()),
         );
+        let mut month = usage_tests::tournament_inputs();
+        month.period = UsagePeriod::Month;
+        month.tournament = None;
+        month.tournament_rounds.clear();
 
         let values = [
             ("ModelCatalogue", serde_json::to_value(models::catalogue())),
@@ -295,6 +304,11 @@ mod tests {
                 "TournamentConfig",
                 serde_json::to_value(TournamentConfig::default()),
             ),
+            (
+                "UsageReport",
+                serde_json::to_value(usage_tests::tournament_inputs().report()),
+            ),
+            ("UsageReport", serde_json::to_value(month.report())),
             (
                 "ErrorBody",
                 serde_json::to_value(ErrorBody::new(ErrorCode::InvalidConfig, "rounds")),

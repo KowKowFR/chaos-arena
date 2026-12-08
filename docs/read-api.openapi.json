@@ -114,6 +114,87 @@
           }
         }
       }
+    },
+    "/api/usage": {
+      "get": {
+        "tags": [
+          "usage"
+        ],
+        "summary": "A usage report.",
+        "description": "Everything the Usage screen shows for one period, and what the usage\ncard of the Live screen needs: the totals of the period by side, the\ngrand totals of the round, the tournament and the month, the token chart,\nthe usage by model, Blue's efficiency, the monthly credits, the latest\ncalls and the rounds of the period. `last_seq` says which events of the\nlive stream the report already counts.",
+        "operationId": "get_usage",
+        "parameters": [
+          {
+            "name": "period",
+            "in": "query",
+            "description": "The period to report on: `round`, `tournament` or `month`.",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/UsagePeriod"
+            }
+          },
+          {
+            "name": "round_id",
+            "in": "query",
+            "description": "The round, only with `period=round`. Left out: the latest round the\nreferee opened.",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/RoundId"
+            }
+          },
+          {
+            "name": "tournament_id",
+            "in": "query",
+            "description": "The tournament, only with `period=tournament`. Left out: the latest\ntournament created.",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/TournamentId"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The report. Served with zeros and empty lists when nothing has been played yet.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UsageReport"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`invalid_request`: `period` is missing or unknown, an id is not a UUID or goes with another period, a parameter is given twice or is not one of the three.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`round_not_found`, `tournament_not_found`: the id of the query names nothing.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "`internal`: the referee failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -132,6 +213,38 @@
           "connection": {
             "$ref": "#/components/schemas/Connection",
             "description": "How the model is reached. `\"api_credits\"` when left out."
+          }
+        }
+      },
+      "Attack": {
+        "type": "object",
+        "description": "Red's move for a round: one fault on one service, with its justification.\n\nThis is both the body Red submits to `POST /agents/rounds/{id}/attack` and\nthe hidden answer sheet Blue's `Diagnosis` is compared\nwith. It is also the payload of the `red.attack` event.\n\n**Secret until the round is finished.** An `Attack` must never reach Blue\nwhile the round is played; see `Event` for what that means\nfor the live stream.\n\n```json\n{\n  \"kind\": \"network_latency\",\n  \"target\": \"notifier\",\n  \"intensity\": 600,\n  \"justification\": \"Blue missed two network faults out of six.\"\n}\n```",
+        "required": [
+          "kind",
+          "target",
+          "justification"
+        ],
+        "properties": {
+          "kind": {
+            "$ref": "#/components/schemas/FaultKind",
+            "description": "The kind of fault to inject."
+          },
+          "target": {
+            "$ref": "#/components/schemas/Service",
+            "description": "The service the fault is applied to. It is the service Blue has to name\nin its diagnosis."
+          },
+          "intensity": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "How hard the fault hits, for the kinds that take a parameter; `null`\nfor the others.\n\nThe unit depends on `kind` and is fixed, together with\nthe allowed bounds, by the referee's fault catalogue. The design\nmockups use milliseconds of added delay for `network_latency` (`600`)\nand a percentage of dropped packets for `packet_loss` (`30`).",
+            "minimum": 0
+          },
+          "justification": {
+            "type": "string",
+            "description": "Red's one-sentence reason for choosing this attack."
           }
         }
       },
@@ -225,6 +338,78 @@
           }
         }
       },
+      "CreditBudget": {
+        "type": "object",
+        "description": "The monthly API credits: the budget card of the Usage screen and the\ncredit bar of the Live screen.\n\nIt always describes the current calendar month in UTC, whatever the\nperiod of the report.\n\n```json\n{\n  \"period_start\": \"2026-12-01T00:00:00Z\",\n  \"period_end\": \"2027-01-01T00:00:00Z\",\n  \"used_micro_usd\": 23400000,\n  \"included_micro_usd\": null,\n  \"projected_micro_usd\": 93600000\n}\n```",
+        "required": [
+          "period_start",
+          "period_end",
+          "used_micro_usd"
+        ],
+        "properties": {
+          "period_start": {
+            "type": "string",
+            "format": "date-time",
+            "description": "First instant of the month."
+          },
+          "period_end": {
+            "type": "string",
+            "format": "date-time",
+            "description": "First instant of the next month: when the credits are reset."
+          },
+          "used_micro_usd": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Credits used this month, in millionths of a US dollar: the\n`cost_micro_usd` of the calls the referee received in the month from\nplayers on the API credits. An estimate, like the costs it adds up.",
+            "minimum": 0
+          },
+          "included_micro_usd": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The credits the plan includes per month. `null` when the referee was\nnot told the amount; the screens then show the consumption without a\ngauge.",
+            "minimum": 0
+          },
+          "projected_micro_usd": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Expected consumption at the end of the month\n(`CreditBudget::project`). `null` at the very start of the month.",
+            "minimum": 0
+          }
+        }
+      },
+      "Diagnosis": {
+        "type": "object",
+        "description": "Blue's claim about the fault of the round: which service is hit, by which\nkind of fault.\n\nThis is the body Blue submits to `POST /agents/rounds/{id}/diagnosis`. The\nreferee compares it with Red's `Attack` and answers with a\n`GradedDiagnosis`.\n\n```json\n{ \"service\": \"tasks\", \"kind\": \"packet_loss\" }\n```",
+        "required": [
+          "service",
+          "kind"
+        ],
+        "properties": {
+          "service": {
+            "$ref": "#/components/schemas/Service",
+            "description": "The service Blue believes is under attack."
+          },
+          "kind": {
+            "$ref": "#/components/schemas/FaultKind",
+            "description": "The kind of fault Blue believes was injected."
+          }
+        }
+      },
+      "DiagnosisOutcome": {
+        "type": "string",
+        "description": "How a `Diagnosis` compares with the answer sheet.\n\nIn JSON: `\"correct\"`, `\"partial\"` or `\"wrong\"`.",
+        "enum": [
+          "correct",
+          "partial",
+          "wrong"
+        ]
+      },
       "ErrorBody": {
         "type": "object",
         "description": "The body of every error response of the referee.\n\n```json\n{ \"error\": { \"code\": \"invalid_config\", \"message\": \"rounds must be between 1 and 20, got 40\" } }\n```",
@@ -285,6 +470,103 @@
           "scale_to_zero"
         ]
       },
+      "GradedDiagnosis": {
+        "type": "object",
+        "description": "A `Diagnosis` once the referee has graded it.\n\nIt is the referee's answer to Blue and the record it keeps of the attempt.\nBlue has a limited number of attempts per round (three).\n\n```json\n{\n  \"diagnosis\": { \"service\": \"tasks\", \"kind\": \"packet_loss\" },\n  \"outcome\": \"partial\",\n  \"attempt\": 1,\n  \"attempts_left\": 2\n}\n```",
+        "required": [
+          "diagnosis",
+          "outcome",
+          "attempt",
+          "attempts_left"
+        ],
+        "properties": {
+          "diagnosis": {
+            "$ref": "#/components/schemas/Diagnosis",
+            "description": "What Blue declared."
+          },
+          "outcome": {
+            "$ref": "#/components/schemas/DiagnosisOutcome",
+            "description": "The referee's grade."
+          },
+          "attempt": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Which attempt of the round this was, starting at 1.",
+            "minimum": 0
+          },
+          "attempts_left": {
+            "type": "integer",
+            "format": "int32",
+            "description": "How many attempts Blue still has in this round after this one.",
+            "minimum": 0
+          }
+        }
+      },
+      "LlmUsage": {
+        "type": "object",
+        "description": "The usage of one model call made by an agent.\n\nAn agent reports exactly one record per call to `POST /agents/usage`; the\nreferee stores it and re-emits it as the `llm.usage` event.\n\nThe four token counts mirror the `usage` object of the Claude Messages API\nand do not overlap: `input_tokens` excludes the tokens written to or read\nfrom the prompt cache. Models without a prompt cache report `0` for both\ncache counts.\n\n```json\n{\n  \"round_id\": \"0193a0c2-7d1e-7b3a-9c4f-5e6a7b8c9d01\",\n  \"side\": \"blue\",\n  \"model\": \"claude-opus-5-5\",\n  \"input_tokens\": 3120,\n  \"output_tokens\": 240,\n  \"cache_creation_input_tokens\": 0,\n  \"cache_read_input_tokens\": 1800,\n  \"duration_ms\": 2150,\n  \"cost_micro_usd\": 17640\n}\n```",
+        "required": [
+          "round_id",
+          "side",
+          "model",
+          "input_tokens",
+          "output_tokens",
+          "cache_creation_input_tokens",
+          "cache_read_input_tokens",
+          "duration_ms",
+          "cost_micro_usd"
+        ],
+        "properties": {
+          "round_id": {
+            "$ref": "#/components/schemas/RoundId",
+            "description": "The round the call was made for."
+          },
+          "side": {
+            "$ref": "#/components/schemas/Side",
+            "description": "The side whose agent made the call."
+          },
+          "model": {
+            "type": "string",
+            "description": "Identifier of the model that answered, e.g. `\"claude-opus-5-5\"`,\n`\"claude-sonnet-5-5\"`, `\"claude-haiku-5-5\"`, `\"claude-fable-5-2\"`, or\nthe name of a local Ollama model."
+          },
+          "input_tokens": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Input tokens that were neither written to nor read from the cache.",
+            "minimum": 0
+          },
+          "output_tokens": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Output tokens.",
+            "minimum": 0
+          },
+          "cache_creation_input_tokens": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Input tokens written to the prompt cache by this call.",
+            "minimum": 0
+          },
+          "cache_read_input_tokens": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Input tokens read from the prompt cache by this call.",
+            "minimum": 0
+          },
+          "duration_ms": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Wall-clock duration of the call, in milliseconds.",
+            "minimum": 0
+          },
+          "cost_micro_usd": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Estimated cost of the call in millionths of a US dollar (`17640` is\n$0.01764). An integer, so that the total of a round is exactly the sum\nof its calls.",
+            "minimum": 0
+          }
+        }
+      },
       "ModelCatalogue": {
         "type": "object",
         "description": "The response of `GET /api/models`: everything the New match screen needs\nto build a `TournamentConfig`.\n\nThe response is small and bounded by the catalogue: it is not paginated.",
@@ -319,6 +601,49 @@
             ],
             "format": "int64",
             "description": "How long one round is expected to last, pauses between rounds\nincluded, in milliseconds. `null` when the referee has nothing to\nestimate it from. See `ModelCatalogue::estimate`.",
+            "minimum": 0
+          }
+        }
+      },
+      "ModelEfficiency": {
+        "type": "object",
+        "description": "How efficient Blue is with one model: one bar of \"Blue efficiency by\nmodel\".\n\nA round counts for the model its tournament configures for Blue\n(`AiPlayer::model`); rounds played by the\nrunbook count for no model. Only finished rounds in which an attack was\napplied are counted.\n\n```json\n{\n  \"model\": \"claude-opus-5-5\",\n  \"rounds\": 6,\n  \"resolved\": 4,\n  \"tokens\": 275800,\n  \"tokens_per_resolved_round\": 68950\n}\n```",
+        "required": [
+          "model",
+          "rounds",
+          "resolved",
+          "tokens"
+        ],
+        "properties": {
+          "model": {
+            "type": "string",
+            "description": "Identifier of Blue's model."
+          },
+          "rounds": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Rounds counted. \"Resolves 82 % of the rounds\" is `resolved / rounds`.",
+            "minimum": 0
+          },
+          "resolved": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Those that ended as\n`RoundOutcome::Recovered`.",
+            "minimum": 0
+          },
+          "tokens": {
+            "type": "integer",
+            "format": "int64",
+            "description": "`total_tokens` Blue spent in the counted rounds.",
+            "minimum": 0
+          },
+          "tokens_per_resolved_round": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "`tokens_per_resolved_round` of `tokens` and `resolved`; `null` when\n`resolved` is zero.",
             "minimum": 0
           }
         }
@@ -381,6 +706,35 @@
           "fast"
         ]
       },
+      "ModelUsage": {
+        "type": "object",
+        "description": "The usage of one model over the period: one slice of the model donut.\n\nThe share of a model is its `usage.total.total_tokens` over the\n`total.total_tokens` of `UsageReport::totals`; the sides that used it\nare the ones whose `calls` is not zero.",
+        "required": [
+          "model",
+          "usage"
+        ],
+        "properties": {
+          "model": {
+            "type": "string",
+            "description": "Identifier of the model, as the agents reported it."
+          },
+          "usage": {
+            "$ref": "#/components/schemas/UsageBySide",
+            "description": "The calls answered by this model."
+          }
+        }
+      },
+      "Phase": {
+        "type": "string",
+        "description": "The state of a round in the referee's state machine.\n\nA round moves through the phases in declaration order:\n`open → attack → in_progress → recovering → finished`. The legal\ntransitions, their conditions and their timeouts belong to the referee's\nstate machine, not to this crate.\n\nIn JSON: `\"open\"`, `\"attack\"`, `\"in_progress\"`, `\"recovering\"` or\n`\"finished\"`.\n\n# Phases and the six-segment timeline of the UI\n\nThe Live screen draws six segments. They are a presentation of these five\nphases, not six states:\n\n| UI segment    | Phase         |\n| ------------- | ------------- |\n| Calm          | `open`        |\n| Attack        | `attack`      |\n| Detection     | `in_progress` |\n| Repair        | `in_progress` |\n| Back to green | `recovering`  |\n| Reveal        | `finished`    |\n\nThe boundary between Detection and Repair is not a state of the round: the\nUI derives it from the other events of the stream while the round is\n`in_progress`.",
+        "enum": [
+          "open",
+          "attack",
+          "in_progress",
+          "recovering",
+          "finished"
+        ]
+      },
       "RedPlayer": {
         "oneOf": [
           {
@@ -432,6 +786,199 @@
           }
         ],
         "description": "Who plays Red: a model, or the random baseline.\n\nIn JSON it is an object tagged by `kind`. The runbook baseline is not a\nvalue of this type: it only exists for Blue.\n\n```json\n{ \"kind\": \"ai\", \"model\": \"claude-sonnet-5-5\", \"connection\": \"api_credits\" }\n```\n\n```json\n{ \"kind\": \"random\", \"seed\": 42 }\n```"
+      },
+      "Round": {
+        "type": "object",
+        "description": "One round of a tournament: Red injects one fault, Blue has to detect,\ndiagnose and fix it.\n\nA `Round` never contains Red's `Attack`. The answer sheet\nis secret while the round is played, and this type is safe to hand to\neither side at any time.\n\n```json\n{\n  \"id\": \"0193a0c2-7d1e-7b3a-9c4f-5e6a7b8c9d01\",\n  \"tournament_id\": \"0193a0c2-7d1e-7b3a-9c4f-5e6a7b8c9d00\",\n  \"number\": 7,\n  \"phase\": \"in_progress\",\n  \"score\": { \"red\": 15, \"blue\": 20 },\n  \"winner\": null,\n  \"opened_at\": \"2026-12-07T14:45:00Z\",\n  \"finished_at\": null\n}\n```",
+        "required": [
+          "id",
+          "tournament_id",
+          "number",
+          "phase",
+          "score",
+          "opened_at"
+        ],
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/RoundId",
+            "description": "Identifier of the round."
+          },
+          "tournament_id": {
+            "$ref": "#/components/schemas/TournamentId",
+            "description": "The tournament this round belongs to."
+          },
+          "number": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Position of the round in its tournament, starting at 1 (\"Round 07\").",
+            "minimum": 0
+          },
+          "phase": {
+            "$ref": "#/components/schemas/Phase",
+            "description": "Current phase."
+          },
+          "score": {
+            "$ref": "#/components/schemas/Score",
+            "description": "Points earned by each side in this round so far. Final once the phase\nis `Phase::Finished`."
+          },
+          "winner": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Side",
+                "description": "The side that won the round. `null` until the round is finished."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "opened_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the round entered `Phase::Open`. The round clock starts here."
+          },
+          "finished_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When the round entered `Phase::Finished`. `null` until then."
+          }
+        }
+      },
+      "RoundId": {
+        "type": "string",
+        "format": "uuid",
+        "description": "Identifies a `Round`. It is the `{id}` of the\n`/agents/rounds/{id}/...` and `/api/rounds/{id}/...` routes.\n\nA UUID assigned by the referee. In JSON, in URLs and with `Display`\nit is the lower-case hyphenated string, e.g.\n`\"0193a0c2-7d1e-7b3a-9c4f-5e6a7b8c9d01\"`."
+      },
+      "RoundOutcome": {
+        "type": "string",
+        "description": "How a round ended.\n\nIn JSON each outcome is its snake_case name. The five values are the five\nways the referee's round state machine reaches `finished`:\n\n| JSON | The round ended because | Winner |\n| --- | --- | --- |\n| `\"recovered\"` | the SLOs came back to green after a correct diagnosis | Blue |\n| `\"open_timed_out\"` | the target was not calm in time; no attack was applied | none |\n| `\"attack_timed_out\"` | Red applied no attack in time | Blue |\n| `\"in_progress_timed_out\"` | Blue gave no correct diagnosis in time | Red |\n| `\"recovering_timed_out\"` | the diagnosis was correct but the SLOs stayed red | Red |\n\nThe winner column is the referee's rule and travels in\n`Round::winner`; it is repeated here for readers only.",
+        "enum": [
+          "recovered",
+          "open_timed_out",
+          "attack_timed_out",
+          "in_progress_timed_out",
+          "recovering_timed_out"
+        ]
+      },
+      "RoundSummary": {
+        "type": "object",
+        "description": "One round with what the referee measured in it: a row of the Results and\nUsage tables, a cell of the rounds strip, the header of a replay.\n\n# Secrecy\n\nRed's answer sheet is served only once the round is finished. **While\n`round.phase` is not `finished`, `attack`, `outcome` and\n`attack_effective` are `null`**, whatever the referee already knows; the\nother fields are live values that only become final with the round.\n`RoundSummary::redacted` enforces it and\n`RoundSummary::keeps_the_secret` checks it.\n\n# Durations\n\nBoth durations start when the attack is applied, which is when the round\nenters `in_progress`.\n\n```json\n{\n  \"round\": { \"id\": \"0193a0c2-...\", \"number\": 5, \"phase\": \"finished\", \"winner\": \"red\", \"...\": \"...\" },\n  \"outcome\": \"in_progress_timed_out\",\n  \"attack\": { \"kind\": \"packet_loss\", \"target\": \"notifier\", \"intensity\": 30, \"justification\": \"...\" },\n  \"attack_effective\": true,\n  \"detection_ms\": 37000,\n  \"recovery_ms\": null,\n  \"diagnoses\": [],\n  \"useless_actions\": 1,\n  \"usage\": { \"red\": { \"...\": \"...\" }, \"blue\": { \"...\": \"...\" }, \"total\": { \"...\": \"...\" } }\n}\n```",
+        "required": [
+          "round",
+          "diagnoses",
+          "useless_actions",
+          "usage"
+        ],
+        "properties": {
+          "round": {
+            "$ref": "#/components/schemas/Round",
+            "description": "The round: its number, phase, score, winner and times."
+          },
+          "outcome": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/RoundOutcome",
+                "description": "How the round ended. `null` until it is finished."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "attack": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Attack",
+                "description": "Red's attack. `null` until the round is finished, and for a round\nthat ended before an attack was applied."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "attack_effective": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Whether the fault degraded the target, as the referee's scoring\nengine judged it (\"attacks without effect\" are the `false` ones).\n`null` until the round is finished, and without an attack."
+          },
+          "detection_ms": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Detection time, in milliseconds: from the attack being applied to the\ninstant the scoring engine counts the fault as detected by Blue.\n`null` when Blue has not detected it, or never did.",
+            "minimum": 0
+          },
+          "recovery_ms": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Time to recovery, in milliseconds: from the attack being applied to\nthe end of the round. `null` unless the outcome is `recovered`.",
+            "minimum": 0
+          },
+          "diagnoses": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/GradedDiagnosis"
+            },
+            "description": "Blue's graded diagnoses, in the order they were declared. At most\nthree."
+          },
+          "useless_actions": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Blue's actions the scoring engine counted as useless.",
+            "minimum": 0
+          },
+          "usage": {
+            "$ref": "#/components/schemas/UsageBySide",
+            "description": "The model calls made for the round."
+          }
+        }
+      },
+      "Score": {
+        "type": "object",
+        "description": "The points of both sides, for one round or summed over a tournament.\n\nPoints are signed: penalties (a wrong diagnosis, a useless action) can take\na side below zero. How points are earned is the referee's scoring table,\nnot part of this crate.\n\n```json\n{ \"red\": 135, \"blue\": 40 }\n```",
+        "required": [
+          "red",
+          "blue"
+        ],
+        "properties": {
+          "red": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Points of the Red side."
+          },
+          "blue": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Points of the Blue side."
+          }
+        }
+      },
+      "Service": {
+        "type": "string",
+        "description": "A service of the target application running in the `arena` namespace.\n\nThese are the three instrumented services that Red can attack, that Blue\ncan inspect and act on, and that the SLO series describe. Requests flow\n`gateway → tasks → notifier`.\n\nIn JSON: `\"gateway\"`, `\"tasks\"` or `\"notifier\"`. The name is also the\nKubernetes deployment name and the value of the `service` metric label.",
+        "enum": [
+          "gateway",
+          "tasks",
+          "notifier"
+        ]
+      },
+      "Side": {
+        "type": "string",
+        "description": "One of the two sides of a match.\n\nIn JSON: `\"red\"` or `\"blue\"`.",
+        "enum": [
+          "red",
+          "blue"
+        ]
       },
       "Tournament": {
         "type": "object",
@@ -546,6 +1093,353 @@
           "finished",
           "stopped"
         ]
+      },
+      "UsageBucket": {
+        "type": "string",
+        "description": "What one point of a `UsageSeries` covers.\n\nIn JSON: `\"time\"`, `\"round\"` or `\"day\"`.",
+        "enum": [
+          "time",
+          "round",
+          "day"
+        ]
+      },
+      "UsageBySide": {
+        "type": "object",
+        "description": "Usage split between the two sides, with their sum.\n\n`total` is always `red` plus `blue`, field by field: it is sent so that no\nreader has to add the sides up.\n\n```json\n{\n  \"red\": { \"calls\": 2, \"total_tokens\": 12100, \"...\": \"...\" },\n  \"blue\": { \"calls\": 14, \"total_tokens\": 49300, \"...\": \"...\" },\n  \"total\": { \"calls\": 16, \"total_tokens\": 61400, \"...\": \"...\" }\n}\n```",
+        "required": [
+          "red",
+          "blue",
+          "total"
+        ],
+        "properties": {
+          "red": {
+            "$ref": "#/components/schemas/UsageTotals",
+            "description": "The calls of Red's agent."
+          },
+          "blue": {
+            "$ref": "#/components/schemas/UsageTotals",
+            "description": "The calls of Blue's agent."
+          },
+          "total": {
+            "$ref": "#/components/schemas/UsageTotals",
+            "description": "The calls of both agents."
+          }
+        }
+      },
+      "UsageCall": {
+        "type": "object",
+        "description": "One model call of the \"recent calls\" list.\n\n```json\n{\n  \"seq\": 1287,\n  \"at\": \"2026-12-07T14:47:31Z\",\n  \"usage\": { \"round_id\": \"0193a0c2-...\", \"side\": \"blue\", \"model\": \"claude-opus-5-5\", \"...\": \"...\" }\n}\n```",
+        "required": [
+          "seq",
+          "at",
+          "usage"
+        ],
+        "properties": {
+          "seq": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The `seq` of the `llm.usage` event of the call.",
+            "minimum": 0
+          },
+          "at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the referee received the usage record."
+          },
+          "usage": {
+            "$ref": "#/components/schemas/LlmUsage",
+            "description": "The record."
+          }
+        }
+      },
+      "UsageOverview": {
+        "type": "object",
+        "description": "The grand totals of the three periods, whatever the period of the report.\n\nThe usage card of the Live screen shows the round, the tournament and the\nmonth together; this is what lets it make one request.",
+        "required": [
+          "month"
+        ],
+        "properties": {
+          "round": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/UsageTotals",
+                "description": "The round the report is about with `period=round`, otherwise the\nlatest round of `UsageReport::tournament`. `null` when there is\nnone."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "tournament": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/UsageTotals",
+                "description": "`UsageReport::tournament`. `null` when there is none."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "month": {
+            "$ref": "#/components/schemas/UsageTotals",
+            "description": "The current calendar month, in UTC: the month of\n`UsageReport::budget`."
+          }
+        }
+      },
+      "UsagePeriod": {
+        "type": "string",
+        "description": "The period of a `UsageReport`: the `period` query parameter of\n`GET /api/usage`.\n\nIn JSON and in the URL: `\"round\"`, `\"tournament\"` or `\"month\"`.",
+        "enum": [
+          "round",
+          "tournament",
+          "month"
+        ]
+      },
+      "UsagePoint": {
+        "type": "object",
+        "description": "One point of a `UsageSeries`: the tokens of one bucket.\n\n```json\n{ \"start\": \"2026-12-07T14:45:10Z\", \"round_number\": null, \"red_tokens\": 2210, \"blue_tokens\": 0 }\n```",
+        "required": [
+          "start",
+          "red_tokens",
+          "blue_tokens"
+        ],
+        "properties": {
+          "start": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the bucket starts: the round's opening plus a whole number of\n`UsageSeries::bucket_ms` (`time`), the opening of the round\n(`round`), or midnight UTC (`day`)."
+          },
+          "round_number": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "The number of the round for a `round` bucket; `null` for the others.",
+            "minimum": 0
+          },
+          "red_tokens": {
+            "type": "integer",
+            "format": "int64",
+            "description": "`total_tokens` of Red's calls in the bucket.",
+            "minimum": 0
+          },
+          "blue_tokens": {
+            "type": "integer",
+            "format": "int64",
+            "description": "`total_tokens` of Blue's calls in the bucket.",
+            "minimum": 0
+          }
+        }
+      },
+      "UsageReport": {
+        "type": "object",
+        "description": "The response of `GET /api/usage`: everything the Usage screen shows for\none period, and what the usage card of the Live screen needs.\n\n# Scope\n\n| `period` | The report is about |\n| --- | --- |\n| `round` | the calls made for one round |\n| `tournament` | the calls made for the rounds of one tournament |\n| `month` | the calls the referee received in the current calendar month, in UTC |\n\nWhen nothing has been played yet the report is still served: its totals\nare zero, its lists are empty and `tournament` is `null`.\n\n# Size\n\nEvery list is bounded, so the report is never paginated: `series` by\n`UsageSeries::MAX_POINTS`, `recent_calls` by\n`UsageReport::MAX_RECENT_CALLS`, `rounds` by the rounds of one\ntournament, `by_model` and `blue_efficiency` by the number of models.\n\n# Live updates\n\nThe report is a snapshot. `last_seq` says which events of the live stream\nit already counts: a client that follows the stream adds the `llm.usage`\nevents whose `seq` is greater, and nothing twice. The current rate of\nthe Usage screen (tokens per second) is not a field: the UI derives it\nfrom `recent_calls` and from the stream.",
+        "required": [
+          "period",
+          "generated_at",
+          "tournament_count",
+          "round_count",
+          "totals",
+          "overview",
+          "series",
+          "by_model",
+          "blue_efficiency",
+          "budget",
+          "recent_calls",
+          "rounds"
+        ],
+        "properties": {
+          "period": {
+            "$ref": "#/components/schemas/UsagePeriod",
+            "description": "The period of the report."
+          },
+          "generated_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the report was computed."
+          },
+          "last_seq": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The `seq` of the last event of the live stream the report takes into\naccount. `null` when the stream has no event yet.",
+            "minimum": 0
+          },
+          "tournament": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Tournament",
+                "description": "The tournament in scope: the tournament of the round (`round`), the\ntournament itself (`tournament`), or the latest tournament created in\nthe month (`month`). `null` when there is none."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "tournament_count": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Tournaments created in the period. `1` for a round or a tournament.",
+            "minimum": 0
+          },
+          "round_count": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Rounds opened in the period, the running one included. `1` for a\nround.",
+            "minimum": 0
+          },
+          "totals": {
+            "$ref": "#/components/schemas/UsageBySide",
+            "description": "The usage of the period."
+          },
+          "overview": {
+            "$ref": "#/components/schemas/UsageOverview",
+            "description": "The grand totals of the three periods."
+          },
+          "blue_tokens_per_resolved_round": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "`tokens_per_resolved_round` over the finished rounds of the period\nin which an attack was applied: the \"tokens per won round\" card.\n`null` when none of them was resolved.",
+            "minimum": 0
+          },
+          "series": {
+            "$ref": "#/components/schemas/UsageSeries",
+            "description": "The token chart."
+          },
+          "by_model": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ModelUsage"
+            },
+            "description": "One entry per model that answered a call in the period, largest\n`total_tokens` first, then by model id."
+          },
+          "blue_efficiency": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ModelEfficiency"
+            },
+            "description": "One entry per model Blue was configured with in the period, in the\nsame order as `by_model`."
+          },
+          "budget": {
+            "$ref": "#/components/schemas/CreditBudget",
+            "description": "The monthly API credits."
+          },
+          "recent_calls": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/UsageCall"
+            },
+            "description": "The latest calls of the period, newest first, at most\n`UsageReport::MAX_RECENT_CALLS`. Older calls are not served."
+          },
+          "rounds": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RoundSummary"
+            },
+            "description": "The per-round table: the round itself (`round`), or the rounds of\n`tournament` in the order they were played (`tournament`, `month`).\nAs everywhere, the attack of a round that is not finished is `null`."
+          }
+        }
+      },
+      "UsageSeries": {
+        "type": "object",
+        "description": "The stacked Red and Blue token chart of the Usage screen.\n\nThe series is bounded: at most `UsageSeries::MAX_POINTS` points,\nwhatever the period, so it is never paginated.\n\n- Every point holds the tokens of its own bucket, not a running sum. The\n  round chart draws a running sum; the UI adds the points up for it.\n- A call belongs to the bucket in which the referee received its usage\n  record. With `time` buckets, a record received after the last bucket\n  counts in the last one.\n- The series is dense and in chronological order: `time` and `day` series\n  have one point per bucket from the start of the period to the bucket of\n  `UsageReport::generated_at` (or the last bucket of a finished round),\n  empty buckets included; a `round` series has one point per round the\n  tournament has opened.\n- The points add up to the `red` and `blue` `total_tokens` of\n  `UsageReport::totals`.",
+        "required": [
+          "bucket",
+          "points"
+        ],
+        "properties": {
+          "bucket": {
+            "$ref": "#/components/schemas/UsageBucket",
+            "description": "What one point covers."
+          },
+          "bucket_ms": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Length of a `time` bucket in milliseconds\n(`UsageSeries::time_bucket_ms`); `null` for the other buckets.",
+            "minimum": 0
+          },
+          "points": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/UsagePoint"
+            },
+            "description": "The points, oldest first."
+          }
+        }
+      },
+      "UsageTotals": {
+        "type": "object",
+        "description": "The usage of a set of model calls, added up.\n\nEvery field is the sum of the field of the same name over the calls\n(`LlmUsage`), so the totals of a round are exactly the sum of its calls.\n`total_tokens` is the sum of the four token counts: it is the number the\nscreens call \"tokens\".\n\n```json\n{\n  \"calls\": 14,\n  \"input_tokens\": 43680,\n  \"output_tokens\": 3360,\n  \"cache_creation_input_tokens\": 0,\n  \"cache_read_input_tokens\": 25200,\n  \"total_tokens\": 72240,\n  \"duration_ms\": 30100,\n  \"cost_micro_usd\": 246960\n}\n```",
+        "required": [
+          "calls",
+          "input_tokens",
+          "output_tokens",
+          "cache_creation_input_tokens",
+          "cache_read_input_tokens",
+          "total_tokens",
+          "duration_ms",
+          "cost_micro_usd"
+        ],
+        "properties": {
+          "calls": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Number of model calls.",
+            "minimum": 0
+          },
+          "input_tokens": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Input tokens that were neither written to nor read from the cache.",
+            "minimum": 0
+          },
+          "output_tokens": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Output tokens.",
+            "minimum": 0
+          },
+          "cache_creation_input_tokens": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Input tokens written to the prompt cache.",
+            "minimum": 0
+          },
+          "cache_read_input_tokens": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Input tokens read from the prompt cache.",
+            "minimum": 0
+          },
+          "total_tokens": {
+            "type": "integer",
+            "format": "int64",
+            "description": "All the tokens: input, output, cache writes and cache reads.",
+            "minimum": 0
+          },
+          "duration_ms": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Time spent waiting for the models, in milliseconds.",
+            "minimum": 0
+          },
+          "cost_micro_usd": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Estimated cost in millionths of a US dollar: the sum of the estimates\nthe agents reported, not an invoice.",
+            "minimum": 0
+          }
+        }
       }
     }
   },
@@ -557,6 +1451,10 @@
     {
       "name": "tournaments",
       "description": "Creating a tournament and reading its results."
+    },
+    {
+      "name": "usage",
+      "description": "The tokens and the credits the agents spent."
     }
   ]
 }

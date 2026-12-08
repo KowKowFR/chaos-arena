@@ -18,6 +18,7 @@ mod live;
 mod models;
 pub(crate) mod openapi;
 mod tournaments;
+mod usage;
 
 pub(super) fn router() -> Router<AppState> {
     Router::new()
@@ -25,4 +26,5 @@ pub(super) fn router() -> Router<AppState> {
         .merge(models::router())
         .merge(openapi::router())
         .merge(tournaments::router())
+        .merge(usage::router())
 }
