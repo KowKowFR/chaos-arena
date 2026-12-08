@@ -999,6 +999,51 @@ export const en = {
           "No connection to the referee: these are the last totals received.",
       },
     },
+
+    // The 3D arena above the agent cards (src/screens/live/arena).
+    arena: {
+      title: "Arena",
+      role: "the rack takes the leader's color",
+      // The button that hides or shows the scene. The hidden end completes
+      // what a screen reader hears: "Hide the arena".
+      hide: "Hide",
+      show: "Show",
+      target: " the arena",
+      // Under the still picture shown where 3D is not available, or failed.
+      still: "Still picture: 3D is not available in this browser.",
+      sides: {
+        red: "Red",
+        blue: "Blue",
+      },
+      colors: {
+        red: "red",
+        blue: "blue",
+      },
+      // Text alternative of the scene: sentences put one after the other.
+      // Activity only: never what a side wrote or which fault Red chose.
+      summary: {
+        noRound: "No round in progress.",
+        noScore: "No score yet: the rack is neutral.",
+        level: (points: number) =>
+          `Level at ${points} points: the rack is neutral.`,
+        leads: (leader: string, ahead: number, behind: number, color: string) =>
+          `${leader} leads ${ahead} to ${behind}: the rack glows ${color}.`,
+        // Keyed by pose (src/screens/live/arena/pose.ts).
+        poses: {
+          idle: (side: string) => `${side} is resting.`,
+          typing: (side: string) => `${side} is typing.`,
+          cheer: (side: string) => `${side} cheers.`,
+          slump: (side: string) => `${side} slumps.`,
+        },
+        // The beacon on the rack, keyed by health (src/screens/live/arena/view.ts).
+        health: {
+          none: "",
+          healthy: "The service is healthy.",
+          fault: "The attack has landed: a fault is active.",
+          recovering: "The fault was found: the service is recovering.",
+        },
+      },
+    },
   },
 
   // --- Results (src/screens/results) ---
