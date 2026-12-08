@@ -32,6 +32,11 @@ use serde::Serialize;
 use serde_json::json;
 use ts_rs::{Config, TypeVisitor, TS};
 
+use crate::read_api::samples as read_api_samples;
+use crate::read_api::{
+    Actor, Connection, ErrorBody, ErrorCode, ModelSpeed, RoundOutcome, RoundSummary,
+    TournamentStatus, UsageBucket, UsagePeriod, UsageQuery,
+};
 use crate::testing::{round_id, timestamp, tool_call_id, tournament_id};
 use crate::{
     AgentText, Attack, Diagnosis, DiagnosisOutcome, Event, EventPayload, FaultKind,
@@ -325,6 +330,8 @@ fn bindings() -> Bindings {
     bindings.add(event_payloads());
     bindings.add(events());
 
+    read_api(&mut bindings);
+
     // Declared by `ts-rs` for the arguments of a tool call.
     bindings.add([
         json!(null),
@@ -337,6 +344,106 @@ fn bindings() -> Bindings {
     ]);
 
     bindings
+}
+
+/// The types of the read API. Their samples live with the module, where
+/// its unit tests use them too.
+fn read_api(bindings: &mut Bindings) {
+    use read_api_samples as samples;
+
+    bindings.add(Connection::ALL);
+    bindings.add(ModelSpeed::ALL);
+    bindings.add(TournamentStatus::ALL);
+    bindings.add(RoundOutcome::ALL);
+    bindings.add(Actor::ALL);
+    bindings.add(UsagePeriod::ALL);
+    bindings.add(UsageBucket::ALL);
+    bindings.add(error_codes());
+
+    // The tournament configuration.
+    bindings.add(samples::ai_players());
+    bindings.add(samples::red_players());
+    bindings.add(samples::blue_players());
+    bindings.add(samples::tournament_configs().map(|config| config.blue_budget));
+    bindings.add(samples::tournament_configs());
+
+    // `GET /api/models` and `POST /api/tournaments`.
+    let catalogue = samples::model_catalogue();
+    bindings.add(catalogue.models.clone());
+    bindings.add(catalogue.connections.clone());
+    bindings.add([catalogue]);
+    let [running, finished] = samples::tournaments();
+    bindings.add([running, finished, samples::stopped_tournament()]);
+
+    // `GET /api/tournaments/{id}/results`.
+    let results = samples::tournament_results();
+    let [matchup, _] = samples::matchups();
+    bindings.add(round_summaries());
+    bindings.add([matchup.overall, Default::default()]);
+    bindings.add(matchup.by_fault.iter().copied().take(3));
+    bindings.add(results.matchups.iter().map(|matchup| matchup.red.clone()));
+    bindings.add(results.matchups.iter().map(|matchup| matchup.rounds_won));
+    bindings.add([matchup]);
+    bindings.add([results]);
+
+    // `GET /api/rounds/{id}/log`.
+    bindings.add(samples::lost_round_steps().map(|step| step.detail));
+    bindings.add(samples::lost_round_steps());
+    bindings.add(samples::round_logs());
+
+    // `GET /api/usage`.
+    let [round, tournament, empty] = samples::usage_reports();
+    bindings.add(usage_queries());
+    bindings.add(samples::usage_totals());
+    bindings.add([tournament.totals, Default::default()]);
+    bindings.add([round.overview, empty.overview]);
+    bindings.add(round.series.points.iter().copied().take(3));
+    bindings.add([&round, &tournament, &empty].map(|report| report.series.clone()));
+    bindings.add(tournament.by_model.clone());
+    bindings.add(tournament.blue_efficiency.clone());
+    bindings.add([round.budget, empty.budget]);
+    bindings.add(round.recent_calls.clone());
+    bindings.add([round, tournament, empty]);
+
+    // Errors.
+    let errors = error_bodies();
+    bindings.add(errors.iter().map(|body| body.error.clone()));
+    bindings.add(errors);
+}
+
+fn error_codes() -> Vec<ErrorCode> {
+    let mut codes = ErrorCode::KNOWN.to_vec();
+    codes.push(ErrorCode::Other("tournament_paused".to_owned()));
+    codes
+}
+
+fn error_bodies() -> [ErrorBody; 2] {
+    [
+        ErrorBody::new(
+            ErrorCode::InvalidConfig,
+            "rounds must be between 1 and 20, got 40",
+        ),
+        ErrorBody::new(ErrorCode::TournamentRunning, "a tournament is running"),
+    ]
+}
+
+/// A finished round with its answer sheet, a lost one, one that is being
+/// played and one that ended before any attack.
+fn round_summaries() -> [RoundSummary; 4] {
+    [
+        read_api_samples::won_round(),
+        read_api_samples::lost_round(),
+        read_api_samples::running_round(),
+        read_api_samples::forfeited_round(),
+    ]
+}
+
+fn usage_queries() -> [UsageQuery; 3] {
+    [
+        UsageQuery::latest(UsagePeriod::Month),
+        UsageQuery::round(round_id()),
+        UsageQuery::tournament(tournament_id()),
+    ]
 }
 
 fn tool_names() -> Vec<ToolName> {
@@ -616,33 +723,73 @@ fn every_public_wire_type_is_exported_once() {
     assert_eq!(
         exported,
         [
+            "Actor",
             "AgentText",
+            "AiPlayer",
             "Attack",
+            "AttackStats",
+            "BlueBudget",
+            "BluePlayer",
+            "Connection",
+            "ConnectionInfo",
+            "CreditBudget",
+            "DefenceStats",
             "Diagnosis",
             "DiagnosisOutcome",
+            "ErrorBody",
+            "ErrorCode",
+            "ErrorDetail",
             "Event",
             "EventPayload",
             "FaultKind",
+            "FaultStats",
             "GradedDiagnosis",
             "JsonValue",
             "LlmUsage",
+            "MatchupResults",
+            "ModelCatalogue",
+            "ModelEfficiency",
+            "ModelInfo",
+            "ModelSpeed",
+            "ModelUsage",
             "Phase",
             "PhaseChange",
+            "RedPlayer",
             "RefusalReason",
             "Round",
             "RoundId",
+            "RoundLog",
+            "RoundOutcome",
+            "RoundStep",
+            "RoundSummary",
+            "RoundsWon",
             "Score",
             "ScoreUpdate",
             "Service",
             "Side",
             "SloSample",
+            "StepDetail",
             "ToolCall",
             "ToolCallId",
             "ToolKind",
             "ToolName",
             "ToolResult",
             "ToolVerdict",
+            "Tournament",
+            "TournamentConfig",
             "TournamentId",
+            "TournamentResults",
+            "TournamentStatus",
+            "UsageBucket",
+            "UsageBySide",
+            "UsageCall",
+            "UsageOverview",
+            "UsagePeriod",
+            "UsagePoint",
+            "UsageQuery",
+            "UsageReport",
+            "UsageSeries",
+            "UsageTotals",
         ]
     );
 }

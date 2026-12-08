@@ -13,6 +13,16 @@ The web UI follows the specification in [design/DESIGN.md](design/DESIGN.md): pr
 | [`design/logo/`](design/logo) | Logo mark and lockups as SVG |
 | [`design/reference/`](design/reference) | Mockup sources of each screen, to port to React components and never to ship |
 
+## Container images
+
+One `Dockerfile` builds the six Rust binaries, chosen with a build argument:
+
+```sh
+docker build --build-arg BIN=notifier --tag chaos-arena-notifier .
+```
+
+See [docs/container-images.md](docs/container-images.md) for the other commands, the build arguments and what the images guarantee.
+
 ## License
 
 [MIT](LICENSE)
