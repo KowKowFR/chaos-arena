@@ -3,7 +3,8 @@ import userEvent from "@testing-library/user-event";
 import { createBrowserRouter, matchRoutes } from "react-router";
 import { RouterProvider } from "react-router/dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { renderApp } from "../test/renderApp.tsx";
+import { fakeApi, sampleAnswers } from "../api/fakeApi.ts";
+import { apiWrapper, renderApp } from "../test/renderApp.tsx";
 import { paths, replayPath, resultsPath } from "./paths.ts";
 import { routes } from "./routes.tsx";
 
@@ -101,7 +102,10 @@ describe("routes", () => {
     window.history.replaceState(null, "", "/usage");
     const router = createBrowserRouter(routes);
 
-    render(<RouterProvider router={router} />);
+    // Inside the provider of the referee's API, as main.tsx renders it.
+    render(<RouterProvider router={router} />, {
+      wrapper: apiWrapper(fakeApi(sampleAnswers())).wrapper,
+    });
 
     expect(await heading("Usage")).toBeInTheDocument();
     expect(navLink("Usage")).toHaveAttribute("aria-current", "page");

@@ -86,6 +86,7 @@ mod fake;
 mod real;
 mod request;
 mod types;
+mod unavailable;
 
 use std::collections::BTreeMap;
 
@@ -95,11 +96,13 @@ use common::Service;
 pub use self::error::ClusterError;
 pub use self::fake::{Call, FakeCluster, Operation};
 pub use self::real::KubeCluster;
+pub(crate) use self::request::validate_name;
 pub use self::types::{
     Condition, Container, ContainerSpec, ContainerState, CustomKind, CustomObject, Deployment,
     Description, EnvVar, Event, EventKind, LogQuery, MemoryLimit, ObjectRef, Pod, PodPhase,
     PodTemplate, Replicas, Resources, Revision, Rollback, Termination,
 };
+pub use self::unavailable::UnavailableCluster;
 
 /// The namespace of the target application, the only one the game touches.
 pub const ARENA_NAMESPACE: &str = "arena";

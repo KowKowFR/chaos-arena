@@ -1,8 +1,11 @@
 # Referee database
 
 The referee keeps everything it records in PostgreSQL: tournaments, their
-rounds, Red's attacks, every tool call and its verdict, Blue's graded
-diagnoses, the usage of every model call and the events of the live stream.
+rounds, Red's attacks and the faults they put in the cluster, every tool call
+and its verdict, Blue's graded diagnoses, the usage of every model call, the
+answers given to the agents' idempotency keys and the events of the live
+stream. The round engine (`crates/referee/src/engine/`) keeps nothing else: a
+referee that restarts resumes the game from these tables.
 
 - Migrations: `crates/referee/migrations/`, embedded in the binary and applied
   at startup.
@@ -64,9 +67,11 @@ Three things PostgreSQL cannot hold, whatever the column:
 
 ```
 tournaments ─< rounds ─┬─ attacks      (one per round)
+                       ├─< injections   (one pending per round at most)
                        ├─< tool_calls ─── diagnoses (one per declare call)
                        ├─< diagnoses    (three per round at most)
                        ├─< llm_calls
+                       ├─< idempotency_keys
                        └─< events       (numbered by event_seq)
 ```
 
@@ -86,10 +91,16 @@ tournaments ─< rounds ─┬─ attacks      (one per round)
 - The score of a tournament is the sum of the scores of its rounds; it is not
   stored.
 
-Written by M3-15 (`POST /api/tournaments`), ended by the tournament loop
-(M3-12 stops it when green is not reached). Read by M3-15 and by M6-01 to
-resume: an interrupted tournament is one with `ended_at IS NULL`, and its
-position is its last round.
+Written by the round engine on `POST /api/tournaments`
+(`tournaments::create`: the configuration as the engine runs it, every
+default and the seed of a random Red filled in, so that it reads back as a
+`TournamentConfig`), and ended by it (`tournaments::end`: finished, or stopped
+with the reason, for instance when green is not reached between two rounds).
+Read by the engine at startup to resume (`tournaments::running`, newest
+first: the referee runs one at a time and stops any older one it finds), by
+M3-15, and by M6-01: an interrupted tournament is one with `ended_at IS NULL`,
+and its position is its last round. `tournaments::count_in_series` bounds a
+series (`config->>'series'`).
 
 ### `rounds` (`common::Round`)
 
@@ -103,6 +114,7 @@ position is its last round.
 | `winner` | `text` | `red`, `blue` or null. |
 | `opened_at` | `timestamptz` not null | |
 | `finished_at` | `timestamptz` | |
+| `phase_since` | `timestamptz` not null | When the round entered its current phase (migration `0002`). |
 
 - `rounds_tournament_number_key`: unique `(tournament_id, number)`. Also the
   index for "the rounds of a tournament in order" and "its last round".
@@ -111,11 +123,18 @@ position is its last round.
   `finished`.
 - `rounds_winner_finished_check`: a winner only on a finished round. A
   finished round without a winner is allowed.
+- `rounds_phase_since_check`: a phase does not start before its round.
 
-Written by the round state machine (M3-03) and the scoring engine (M3-11).
-The schema does not check transitions: that is the state machine. It does not
-store when the current phase began either: it is the `at` of the last
-`round.opened` or `round.phase` event of the round.
+Written by the round engine with the state machine (M3-03): `rounds::insert`
+opens a round (its `phase_since` is its opening, or its end when it is stored
+finished), `rounds::set_phase` moves a round that is not finished,
+`rounds::finish` ends it with its winner and its score (zero until the
+scoring engine, M3-11). The schema does not check transitions: that is the
+state machine. `phase_since` is stored with the phase because the timeout of
+a phase runs from it: a referee that restarts finds the deadline where it
+was. The events say the same (the `at` of the last `round.opened` or
+`round.phase` of the round), but an event is published after its row is
+committed and can be missing after a crash; the column cannot.
 
 ### `attacks` (`common::Attack`)
 
@@ -142,6 +161,61 @@ store when the current phase began either: it is the `at` of the last
 - This table is the hidden answer sheet: nothing that serves Blue may read it
   before the round is finished.
 - No index on `kind`: the per-kind aggregations of M6-03 read every row.
+- Written by M3-06 when an attack is accepted, in one transaction with the
+  move of its round to `in_progress` and Red's idempotency key. Read by the
+  engine to grade the diagnoses, by `attacks::kind_of_round` for "same kind
+  not twice in a row", and by `attacks::history` for Red's briefing (its
+  attacks in the finished rounds of the tournament, with the grade of Blue's
+  last diagnosis and the winner).
+
+### `injections` (`faults::Injection`)
+
+| Column | Type | Notes |
+| --- | --- | --- |
+| `id` | `bigint` identity | Primary key; insertion order. |
+| `round_id` | `uuid` not null | References `rounds`. |
+| `injection` | `jsonb` not null | The `Injection`: round, target, fault, and what removing it restores (the previous replicas, the previous value of a variable). |
+| `created_at` | `timestamptz` not null | Default `now()`. |
+| `removed_at` | `timestamptz` | When the referee removed the fault or made sure nothing was left of it; null while it may still be in the cluster. |
+
+- `injections_round_pending_key`: unique `(round_id)` where `removed_at IS
+  NULL`. A round has at most one fault that may be in the cluster; an attack
+  whose fault failed to apply leaves a removed row, and the next attempt adds
+  its own.
+- `injections_injection_check`: a JSON object.
+
+A fault is planned, **stored here, then applied**: whatever happens after (a
+failed request, a crash), the referee can find what it may have left and take
+it away. `injections::pending` is what the engine sweeps at startup and after
+a failed removal; `injections::mark_removed` closes a row, in the transaction
+of a correct diagnosis, or after the cleanup of a round. It names the fault:
+nothing that serves Blue may read this table.
+
+### `idempotency_keys`
+
+| Column | Type | Notes |
+| --- | --- | --- |
+| `side` | `text` not null | `red`, `blue`. |
+| `key` | `uuid` not null | The `Idempotency-Key` of the request. |
+| `round_id` | `uuid` not null | References `rounds`: the round the request was about. |
+| `request` | `text` not null | What identifies the request: `POST <path> <body as the referee read it>`. |
+| `status` | `smallint` not null | The HTTP status of the answer. |
+| `body` | `jsonb` | The answer as it was sent; null for an answer without a body (204). |
+| `created_at` | `timestamptz` not null | Default `now()`. |
+
+- `idempotency_keys_pkey`: `(side, key)`. Keys are scoped by side and kept as
+  long as their round.
+- `idempotency_keys_status_check`: 200 to 299. Only answers that were given
+  are stored: a request that failed is processed again when it is retried.
+- `idempotency_keys_side_check`, `idempotency_keys_round_id_fkey`.
+
+The contract is `docs/agent-api.md` ("Idempotency and retries"): a key seen
+with the same request returns the stored answer, with another request
+`idempotency_key_reused`. A key is written **in the transaction of the record
+its request produced** (the attack, the tool call), so that a crash cannot
+leave one without the other; a refused attack, which changes nothing else, is
+a row of its own. The engine serves one request at a time, so two requests
+with the same key are answered one after the other.
 
 ### `tool_calls` (`common::ToolCall`, `common::ToolResult`)
 
@@ -213,9 +287,12 @@ store when the current phase began either: it is the `at` of the last
 On the event stream a diagnosis is a `declare` tool call whose result carries
 the grade, and the table follows: M3-10 stores the `declare` call in
 `tool_calls`, then `tool_calls::record_result` writes its result and the
-diagnosis in one statement. A refused `declare` (attempts exhausted) is a row
-of `tool_calls` only. The number of attempts used in a round is
-`count(*) FROM diagnoses WHERE round_id = $1`.
+diagnosis in one statement, in one transaction with Blue's idempotency key
+and, for a correct diagnosis, the move of the round to `recovering` and the
+removal of its fault. A refused `declare` (attempts exhausted, call budget
+spent) is a row of `tool_calls` only. The number of attempts used in a round
+is `diagnoses::count_for_round`; what a side used of its budget is
+`tool_calls::used`.
 
 ### `llm_calls` (`common::LlmUsage`)
 
@@ -247,9 +324,10 @@ FROM llm_calls WHERE round_id = $1 GROUP BY side, model
 -- period=month:      WHERE created_at >= date_trunc('month', now())
 ```
 
-A report is not deduplicated: an agent that retries `POST /agents/usage`
-after a lost answer is counted twice. If that matters, M3-14 adds a request
-identifier and a unique constraint.
+The table does not deduplicate a report by itself: the `Idempotency-Key` of
+`POST /agents/usage` does, once M3-14 stores it in `idempotency_keys` in the
+transaction of the row (status 204, no body), as the attack and the tool
+calls do.
 
 ### `events` (`common::Event`) and `event_seq`
 
@@ -327,15 +405,16 @@ serve this table to Blue.
 
 | Issue | Writes | Reads |
 | --- | --- | --- |
-| M3-03 Round state machine | `rounds` (phase, end) | `rounds` |
-| M3-06 Red attack | `attacks` | `attacks` of the previous round |
-| M3-07 to M3-09 Tools and guardrails | `tool_calls` (every verdict, then the result) | counts on `tool_calls` |
-| M3-10 Diagnosis | `tool_calls` (the `declare` call), `diagnoses` | `attacks`, `diagnoses` |
-| M3-11 Scoring | `rounds` (scores, winner) | `rounds`, `diagnoses`, `tool_calls` |
-| M3-12 Cleanup | `tournaments` (`ended_at`, `stop_reason`) | |
+| M3-03 Round state machine, through the engine | `rounds` (phase, `phase_since`, end) | `rounds` |
+| M3-06 Red attack | `injections`, `attacks`, `idempotency_keys` | `attacks` of the previous round and Red's history |
+| M3-07 to M3-09 Tools and guardrails | `tool_calls` (every verdict, then the result), `idempotency_keys` | `tool_calls::used` |
+| M3-10 Diagnosis | `tool_calls` (the `declare` call), `diagnoses`, `idempotency_keys`; `rounds` and `injections` on a correct one | `attacks`, `diagnoses` |
+| M3-11 Scoring | `rounds` (scores, winner) | `events` of the round (the engine passes them), `rounds`, `diagnoses`, `tool_calls` |
+| M3-12 Cleanup | `injections` (`removed_at`), `tournaments` (`ended_at`, `stop_reason`) | `injections` pending |
 | M3-13 Event bus | `events`, for every other issue | `events` after a `seq`, the newest `seq`, the newest `round.opened` |
-| M3-14 Usage ingestion | `llm_calls` | |
-| M3-15 Read API | `tournaments` | every table |
+| M3-14 Usage ingestion | `llm_calls`, `idempotency_keys` | |
+| M3-15 Read API | `tournaments` (through the engine) | every table |
+| The engine at startup | `tournaments` (ends what it cannot resume), `injections` (sweeps) | the running tournament, its last round, `injections` pending, budgets |
 | M6-01 Runner | | `tournaments`, `rounds` to resume |
 | M6-03 Aggregation | views on top of these tables, in a new migration | |
 

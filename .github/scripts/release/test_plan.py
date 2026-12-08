@@ -17,7 +17,10 @@ import plan
 from testsupport import REPOSITORY_ROOT, GitRepo, read_outputs, tool
 
 ROOT = "/work"
+# The Rust images, one per binary, and every image a release builds: those
+# and the images of EXTRA_IMAGES.
 ALL = {"agents", "eval", "gateway", "notifier", "referee", "tasks"}
+IMAGES = ALL | {"web"}
 
 # The workspace as it is today: who depends on whom, with the dev-dependency
 # of `tasks` on `gateway` and `notifier` that must not count.
@@ -85,7 +88,7 @@ class FakeRegistry:
         return self._tags.get(image.rsplit("chaos-arena-", 1)[1])
 
 
-def released(revision: str, names=ALL) -> dict[str, set[str]]:
+def released(revision: str, names=IMAGES) -> dict[str, set[str]]:
     return {name: {revision} for name in names}
 
 
@@ -211,15 +214,39 @@ class InputsTest(unittest.TestCase):
         image_specs = plan.image_specs(workspace, plan.context_roots(DOCKERIGNORE + "!proto/\n"))
         self.assertEqual(affected("proto/events.proto", image_specs), ALL)
 
-    def test_an_extra_image_has_its_own_inputs(self):
-        web = plan.ExtraImage(name="web", dockerfile="web/Dockerfile", context="web", paths=("web", "design/tokens.css"))
-        image_specs = specs(extra=(web,))
-        self.assertEqual(affected("web/src/App.tsx", image_specs), {"web"})
-        self.assertEqual(affected("design/tokens.css", image_specs), {"web"})
+    def test_the_web_image_has_its_own_inputs(self):
+        image_specs = specs(extra=plan.EXTRA_IMAGES)
+        for path in ("web/src/App.tsx", "web/Dockerfile", "web/Dockerfile.dockerignore", "web/nginx/default.conf", "design/tokens.css"):
+            with self.subTest(path=path):
+                self.assertEqual(affected(path, image_specs), {"web"})
+        self.assertEqual(affected("design/DESIGN.md", image_specs), set())
+        self.assertEqual(affected("design/reference/03-live.dc.html", image_specs), set())
         self.assertEqual(affected("Dockerfile", image_specs), ALL)
-        self.assertEqual(affected(".github/scripts/release/build-image.sh", image_specs), ALL | {"web"})
+        self.assertEqual(affected(".github/scripts/release/build-image.sh", image_specs), IMAGES)
         web_spec = next(spec for spec in image_specs if spec.name == "web")
-        self.assertEqual((web_spec.dockerfile, web_spec.context, web_spec.cache_scope, web_spec.rust), ("web/Dockerfile", "web", "image-web", False))
+        self.assertEqual(
+            (web_spec.dockerfile, web_spec.context, web_spec.build_args, web_spec.cache_scope, web_spec.rust),
+            ("web/Dockerfile", ".", (), "image-web", False),
+        )
+
+    def test_what_an_extra_image_copies_is_in_its_context_and_its_inputs(self):
+        # A wrong context breaks the build, and a file copied from outside the
+        # declared paths would change the image without a release.
+        for spec in specs(extra=plan.EXTRA_IMAGES):
+            if spec.rust:
+                continue
+            with self.subTest(image=spec.name):
+                sources = []
+                for line in (REPOSITORY_ROOT / spec.dockerfile).read_text(encoding="utf-8").splitlines():
+                    words = line.split()
+                    if words[:1] == ["COPY"] and not any(word.startswith("--from=") for word in words):
+                        sources += [word for word in words[1:-1] if not word.startswith("--")]
+                self.assertTrue(sources, f"{spec.dockerfile} copies nothing from its context")
+                for source in sources:
+                    path = (REPOSITORY_ROOT / spec.context / source).resolve()
+                    self.assertTrue(path.exists(), f"{source} is not in the context {spec.context!r}")
+                    relative = path.relative_to(REPOSITORY_ROOT.resolve()).as_posix()
+                    self.assertTrue(spec.affects(relative), f"{relative} is copied but is not an input of {spec.name}")
 
     def test_rejects_an_extra_image_named_like_a_binary(self):
         with self.assertRaises(plan.PlanError):
@@ -237,6 +264,7 @@ class Workspace:
         self.metadata = self.root / "metadata.json"
         self.metadata.write_text(json.dumps(metadata()), encoding="utf-8")
         files = {".dockerignore": DOCKERIGNORE, "Dockerfile": "FROM scratch\n", "Cargo.toml": "[workspace]\n", "Cargo.lock": "# lock\n"}
+        files |= {"web/Dockerfile": "FROM scratch\n", "web/package.json": "{}\n", "design/tokens.css": ":root {}\n"}
         for name in CRATES:
             files[f"crates/{name}/Cargo.toml"] = f'[package]\nname = "{name}"\n'
             files[f"crates/{name}/src/lib.rs"] = "// v1\n"
@@ -270,18 +298,41 @@ class PublishTest(unittest.TestCase):
     def test_first_release_builds_every_image(self):
         outputs, decisions = self.workspace.publish(FakeRegistry({}))
         head = self.workspace.repo.head()
-        self.assertEqual(built(decisions), ALL)
+        self.assertEqual(built(decisions), IMAGES)
         self.assertEqual({decision.tag for decision in decisions.values()}, {head})
-        self.assertEqual(outputs["count"], "6")
+        self.assertEqual(outputs["count"], "7")
         self.assertEqual(outputs["shared-deps"], "true")
 
     def test_a_merge_outside_the_images_builds_nothing(self):
         release = self.workspace.repo.head()
-        self.workspace.commit("docs/release.md", "web/src/App.tsx", ".github/workflows/release.yml", "rust-toolchain.toml")
+        self.workspace.commit("docs/release.md", "design/DESIGN.md", ".github/workflows/release.yml", "rust-toolchain.toml")
         outputs, decisions = self.workspace.publish(FakeRegistry(released(release)))
         self.assertEqual(built(decisions), set())
         self.assertEqual({decision.tag for decision in decisions.values()}, {release})
         self.assertEqual((outputs["count"], outputs["matrix"]), ("0", "[]"))
+
+    def test_the_web_image_follows_the_app_and_the_design_tokens(self):
+        release = self.workspace.repo.head()
+        head = self.workspace.commit("web/src/App.tsx", "design/tokens.css")
+        outputs, decisions = self.workspace.publish(FakeRegistry(released(release)))
+        self.assertEqual(built(decisions), {"web"})
+        self.assertEqual(decisions["gateway"].tag, release)
+        self.assertEqual(
+            json.loads(outputs["matrix"]),
+            [
+                {
+                    "name": "web",
+                    "image": "ghcr.io/kowkowfr/chaos-arena-web",
+                    "tag": head,
+                    "dockerfile": "web/Dockerfile",
+                    "context": ".",
+                    "build-args": "",
+                    "cache-scope": "image-web",
+                    "warm-deps": False,
+                }
+            ],
+        )
+        self.assertEqual(outputs["shared-deps"], "false")
 
     def test_only_the_images_of_the_changed_crates(self):
         release = self.workspace.repo.head()
@@ -340,14 +391,14 @@ class PublishTest(unittest.TestCase):
         tags = released(release)
         tags["eval"] = {release, head}
         _, decisions = self.workspace.publish(FakeRegistry(tags), "--force")
-        self.assertEqual(built(decisions), ALL - {"eval"})
-        self.assertEqual({decisions[name].tag for name in ALL}, {head})
+        self.assertEqual(built(decisions), IMAGES - {"eval"})
+        self.assertEqual({decisions[name].tag for name in IMAGES}, {head})
 
     def test_the_build_command_rebuilds_everything(self):
         release = self.workspace.repo.head()
         self.workspace.commit(".github/scripts/release/build-image.sh")
         _, decisions = self.workspace.publish(FakeRegistry(released(release)))
-        self.assertEqual(built(decisions), ALL)
+        self.assertEqual(built(decisions), IMAGES)
 
     def test_a_merge_commit_counts_what_it_brings_to_main(self):
         release = self.workspace.repo.head()
@@ -366,7 +417,7 @@ class PublishTest(unittest.TestCase):
 
     def test_unknown_image(self):
         with self.assertRaisesRegex(plan.PlanError, "unknown image"):
-            self.workspace.publish(FakeRegistry({}), "--images", "gateway,web")
+            self.workspace.publish(FakeRegistry({}), "--images", "gateway,frontend")
 
     def test_matrix_entries(self):
         release = self.workspace.repo.head()
@@ -404,7 +455,7 @@ class PublishTest(unittest.TestCase):
     def test_the_tip_itself_is_released(self):
         head = self.workspace.repo.head()
         outputs, _, _ = self.workspace.run("--publish", "--head", head, "--tip", head, registry=FakeRegistry({}))
-        self.assertEqual(outputs["count"], "6")
+        self.assertEqual(outputs["count"], "7")
 
     def test_rejects_a_revision_that_is_not_a_full_sha(self):
         with self.assertRaisesRegex(plan.PlanError, "full commit SHA"):
@@ -472,7 +523,7 @@ class DryRunTest(unittest.TestCase):
         self.assertEqual(built(self.dry_run("--base", base)), {"gateway", "eval"})
 
     def test_the_first_commit_builds_everything(self):
-        self.assertEqual(built(self.dry_run()), ALL)
+        self.assertEqual(built(self.dry_run()), IMAGES)
 
     def test_force_and_filter(self):
         self.workspace.commit("docs/x.md")

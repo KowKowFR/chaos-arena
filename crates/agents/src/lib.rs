@@ -9,5 +9,6 @@ pub mod blue_loop;
 pub mod blue_prompt;
 pub mod llm;
 pub mod random_red;
+pub mod red;
 pub mod referee_client;
 pub mod usage;

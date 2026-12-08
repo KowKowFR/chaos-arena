@@ -14,7 +14,7 @@ Where the roadmap does not decide something, this document does not either: see 
 
 ## Conventions
 
-- **Base path**: `/agents`. Bodies are JSON (`Content-Type: application/json`) and follow the conventions of `common`: snake_case names, UUID strings for ids, RFC 3339 UTC timestamps, durations in milliseconds, optional fields written as `null` and accepted when left out, unknown fields ignored.
+- **Base path**: `/agents`, served on a port of its own (`AGENTS_LISTEN_ADDR`, 8081 by default) that serves nothing else, while `/healthz` and `/api` stay on `LISTEN_ADDR` (8080). A network policy tells ports apart, not paths: this is what keeps the agents away from the live stream, which shows Red's attack. Bodies are JSON (`Content-Type: application/json`) and follow the conventions of `common`: snake_case names, UUID strings for ids, RFC 3339 UTC timestamps, durations in milliseconds, optional fields written as `null` and accepted when left out, unknown fields ignored.
 - **Authentication**: every request carries `Authorization: Bearer <key>`. There is one key per side, and the referee derives the side of the caller from the key and from nothing else. No request names its side in the path.
 - **Idempotency**: every `POST` except the text one carries `Idempotency-Key: <uuid>`. See [Idempotency and retries](#idempotency-and-retries).
 - **Errors**: every error response has the body `{"error": {"code": "...", "message": "..."}}` that the referee already uses. `code` is for programs, `message` for people. See [Errors](#errors).
@@ -437,9 +437,37 @@ It has no clock, no scoring and no simulated cluster. It does not serve HTTP: te
 | M3-14 | `usage` with the key as the identity of the model call, accepted after the round |
 | M3-03 | Requests at or after a phase deadline are answered `round_finished` |
 
+## In the referee
+
+The round engine (`crates/referee/src/engine/`) implements `GET /agents/rounds/current`, the briefing, the attack and the diagnosis; the tools, the text and the usage endpoints answer `not_found` until their issues. Where this contract leaves a choice to the referee, it made these, all in one place of the code:
+
+| Point | The referee's choice | Where |
+| --- | --- | --- |
+| Keys | `RED_AGENT_KEY` and `BLUE_AGENT_KEY` from the environment (the secret `agent-keys` of `arena-deploy`), at least 32 printable characters, different, compared in constant time. Without them every request is `unauthorized`. They do not change per tournament | `config.rs`, `auth.rs` |
+| Held requests | `wait_ms` is capped at 25 s, under the 30 s the client waits on top of it; a shutdown answers them at once | `engine/settings.rs` |
+| Phase timeouts | `max_round_duration_ms` of the tournament split in tenths: 1 for `open`, 1 for `attack`, 5 for `in_progress`, the rest for `recovering` (1, 1, 5 and 3 minutes for ten) | `engine::settings::round_config` |
+| Red's budget | 30 calls, no action, no diagnosis: Red has no tool | `engine/settings.rs` |
+| `cluster_state` | The ready and desired replicas of each service, then the last reading of the gateway error rate and p95 | `engine::rules::cluster_state` |
+| Intensity | An attack without intensity on a kind that takes one is refused (`invalid_intensity`): the default intensity of the catalogue is not applied to Red | `engine::rules::AttackRules` |
+| Same kind twice | Refused (`kind_unavailable`), unless the tournament allows a single kind of fault: it is then played every round | `engine::rules::AttackRules` |
+| A request at the deadline | Ruled on with the referee's clock when the engine takes it; from the deadline of the phase on it gets `round_finished`. The transitions a request causes are dated at that instant | `engine/actor.rs` |
+| A correct diagnosis whose fault cannot be lifted | `500`, nothing recorded, the attempt not used: the same request can be sent again | `engine/actor.rs` |
+
+What each side can learn:
+
+| | Red | Blue |
+| --- | --- | --- |
+| `GET /agents/rounds/current` | The round (number, phase, deadline, winner once finished, scores), its own budget | The same, its own budget |
+| Briefing | The catalogue with what it may choose, the replicas of each service and the last SLO reading, its attacks in the finished rounds of the tournament with Blue's last grade and the winner | Nothing: `wrong_side` |
+| Attack | Its verdict | Nothing: `wrong_side` |
+| Diagnosis | Nothing: `wrong_side` | The verdict, the grade (`correct`, `partial`, `wrong`) and its budget |
+| Errors | The phase and the round number, never anything about the attack | The same |
+
+Nothing an agent can call reads the answer sheet, the faults the referee applied, the events or the SLO samples of the stream.
+
 ## Open points
 
-Nothing below is decided by the roadmap. The contract carries each of them as data the referee fills, or leaves it out, and none of the numbers in the examples is a decision.
+Nothing below is decided by the roadmap; the [referee's choices](#in-the-referee) settle points 4, 5 and 14 for now. The contract carries each of them as data the referee fills, or leaves it out, and none of the numbers in the examples is a decision.
 
 1. **How an agent learns what to play.** The tournament configuration chooses, per side, a model or a baseline (M5-06, M6-02). Nothing says how the agents process learns it. `CurrentRound` does not carry it, because the type of that configuration does not exist yet. Proposal: add the side's player (model id or baseline name) to `RoundStatus` once the tournament configuration type is in `common`.
 2. **The constants of the game for the prompts.** Blue's prompt needs the SLO thresholds, the name of the per-service latency series, the time Blue has and the scoring table as text. This API serves none of them. Proposal: a `GET /agents/rules` once M2-12 and M3-11 have fixed them, or the agents' own configuration.

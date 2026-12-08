@@ -1,0 +1,88 @@
+/* Stacked token chart (design/reference/06-usage.dc.html): title and legend,
+   a 640 x 220 drawing at the full width of the card, three axis labels. */
+
+/* Legend: 12.5 px, muted, the side chip before each name. */
+.legend {
+  display: flex;
+  gap: 14px;
+  margin: 0;
+  padding: 0;
+  color: var(--mu);
+  font-size: 12.5px;
+  list-style: none;
+}
+
+.key {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.plot {
+  position: relative;
+  margin-top: 16px;
+}
+
+.svg {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.grid {
+  stroke: var(--bd);
+}
+
+/* The series: their shape eases to the next report, as the mockup's. */
+.series {
+  transition: d 0.9s var(--ease-out);
+}
+
+.line {
+  fill: none;
+  stroke-linejoin: round;
+}
+
+.blueArea {
+  fill: var(--blS);
+}
+
+.redArea {
+  fill: var(--reS);
+}
+
+.blueLine {
+  stroke: var(--bl);
+  stroke-width: 2.4;
+}
+
+.redLine {
+  stroke: var(--re);
+  stroke-width: 2;
+}
+
+/* Left-to-right reveal: a cover of the card's color slides away. */
+.reveal {
+  fill: var(--sf);
+}
+
+/* Said over the empty drawing; the text alternative says it too. */
+.empty {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin: 0;
+  color: var(--mu);
+  font-size: 13px;
+}
+
+.axis {
+  display: flex;
+  justify-content: space-between;
+  margin-top: 8px;
+  color: var(--mu);
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+}

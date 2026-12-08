@@ -1,0 +1,113 @@
+/* Per-round table (design/reference/06-usage.dc.html): the title over a
+   table that scrolls inside the card when the screen is narrower than its
+   760 px (design/DESIGN.md §7). */
+.card {
+  min-width: 0;
+  overflow: hidden;
+}
+
+.header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 12px;
+  padding: 18px 22px 12px;
+}
+
+.note {
+  margin: 0;
+  color: var(--mu);
+  font-size: 12.5px;
+}
+
+.empty {
+  margin: 0;
+  padding: 0 22px 20px;
+  color: var(--mu);
+  font-size: 13px;
+}
+
+.scroll {
+  overflow-x: auto;
+}
+
+.table {
+  width: 100%;
+  min-width: 760px;
+  border-collapse: collapse;
+  font-size: 13.5px;
+}
+
+.table thead tr {
+  background: var(--sf2);
+  color: var(--mu);
+  font-size: 12.5px;
+  text-align: left;
+}
+
+.table th {
+  padding: 9px 10px;
+  font-weight: 500;
+}
+
+.table td {
+  padding: 11px 10px;
+  border-top: 1px solid var(--bd);
+}
+
+.table th:first-child,
+.table td:first-child {
+  padding-left: 22px;
+}
+
+.table th:last-child,
+.table td:last-child {
+  padding-right: 22px;
+}
+
+.volume {
+  width: 26%;
+}
+
+.mono {
+  font-family: var(--font-mono);
+}
+
+.muted {
+  color: var(--mu);
+}
+
+.costHead {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+/* Stacked bar: Red then Blue on an 8 px --sf2 track, every row on the
+   scale of the largest one. */
+.bar {
+  display: flex;
+  height: 8px;
+  overflow: hidden;
+  border-radius: 4px;
+  background: var(--sf2);
+}
+
+.red,
+.blue {
+  height: 100%;
+}
+
+.red {
+  background: var(--re);
+}
+
+.blue {
+  background: var(--bl);
+}
+
+/* Winner pill: the shared badge (500, padding 3 x 9) at the mockup's
+   12.5 px, qualified to win over it in any stylesheet order. */
+span.winner {
+  font-size: 12.5px;
+}

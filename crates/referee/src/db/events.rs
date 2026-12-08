@@ -87,6 +87,20 @@ pub async fn list_after(
     rows.iter().map(from_row).collect()
 }
 
+/// Returns every event of a round, in stream order: the round's timeline.
+pub async fn list_for_round(
+    db: impl PgExecutor<'_>,
+    round_id: RoundId,
+) -> Result<Vec<Event>, DbError> {
+    let rows = sqlx::query(
+        "SELECT seq, at, round_id, type, data FROM events WHERE round_id = $1 ORDER BY seq",
+    )
+    .bind(round_id.0)
+    .fetch_all(db)
+    .await?;
+    rows.iter().map(from_row).collect()
+}
+
 /// Returns the `seq` of the newest event, or `None` when there is no event.
 ///
 /// A client that asks for what follows a greater `seq` holds a position from

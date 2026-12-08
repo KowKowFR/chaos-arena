@@ -14,13 +14,15 @@
 //!
 //! | Module         | Table        | Domain type                                    |
 //! | -------------- | ------------ | ---------------------------------------------- |
-//! | [`tournaments`] | `tournaments` | [`TournamentId`](common::TournamentId) and a JSON configuration |
+//! | [`tournaments`] | `tournaments` | [`Tournament`](common::read_api::Tournament), or a JSON configuration |
 //! | [`rounds`]      | `rounds`      | [`Round`](common::Round)                       |
 //! | [`attacks`]     | `attacks`     | [`Attack`](common::Attack)                     |
+//! | [`injections`]  | `injections`  | [`Injection`](crate::faults::Injection)        |
 //! | [`tool_calls`]  | `tool_calls`  | [`ToolCall`](common::ToolCall), [`ToolResult`](common::ToolResult) |
 //! | [`diagnoses`]   | `diagnoses`   | [`GradedDiagnosis`](common::GradedDiagnosis)   |
 //! | [`llm_calls`]   | `llm_calls`   | [`LlmUsage`](common::LlmUsage)                 |
 //! | [`events`]      | `events`      | [`Event`](common::Event)                       |
+//! | [`idempotency_keys`] | `idempotency_keys` | the answers given to the agents' keyed requests |
 //!
 //! A new query goes next to the others of its table. Every function is one SQL
 //! statement and accepts any executor: the pool (`&state.db`), a connection or
@@ -60,6 +62,8 @@ use crate::config::DatabaseUrl;
 pub mod attacks;
 pub mod diagnoses;
 pub mod events;
+pub mod idempotency_keys;
+pub mod injections;
 pub mod llm_calls;
 pub mod rounds;
 pub mod tool_calls;
@@ -245,17 +249,19 @@ mod tests {
     }
 
     #[test]
-    fn migrations_create_the_seven_tables() {
+    fn migrations_create_the_nine_tables() {
         let sql = sql();
 
         for table in [
             "tournaments",
             "rounds",
             "attacks",
+            "injections",
             "tool_calls",
             "diagnoses",
             "llm_calls",
             "events",
+            "idempotency_keys",
         ] {
             assert!(sql.contains(&format!("CREATE TABLE {table} (")), "{table}");
         }
