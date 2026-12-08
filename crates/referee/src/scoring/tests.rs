@@ -15,7 +15,9 @@ use common::{
 };
 use serde_json::{json, Value};
 
-use super::{score_round, Ignored, IgnoredBecause, Reason, RoundScore, ScoringRules};
+use super::{
+    score_round, Ignored, IgnoredBecause, Reason, RoundScore, ScoringRules, SloThresholds,
+};
 use crate::round::Outcome;
 
 use DiagnosisOutcome::{Correct, Partial, Wrong};
@@ -1415,7 +1417,7 @@ fn the_scoring_follows_the_table() {
     rules.table.blue.correct_diagnosis = 100;
     rules.table.blue.recovery.min = 0;
     rules.table.red.breach.points = 3;
-    rules.thresholds.latency_p95_ms = 1_000.0;
+    rules.thresholds.max_latency_p95_ms = 1_000.0;
 
     // With a latency threshold of 1 s, the readings of the quick fix (660 ms,
     // 4.1 % of errors) are still red through their error rate.
@@ -1423,18 +1425,55 @@ fn the_scoring_follows_the_table() {
 
     assert_eq!(scored.score, score(18, 156));
     assert_eq!(rules.problems(), []);
+
+    // Above both values, the same readings are green: no breach, no effect.
+    rules.thresholds.max_error_rate = 0.05;
+    let scored = score_round(&quick_fix().events(), None, &rules);
+    assert_eq!(scored.attack_effective, Some(false));
+    assert_eq!(scored.breached_ms, 0);
 }
 
 #[test]
-fn rules_problems_gather_the_table_and_the_thresholds() {
+fn rules_problems_are_the_problems_of_the_table() {
     let mut rules = rules();
     assert_eq!(rules.problems(), []);
 
     rules.table.blue.useless_action = 10;
-    rules.thresholds.error_rate = 2.0;
 
-    assert_eq!(rules.problems().len(), 2);
+    assert_eq!(rules.problems(), rules.table.problems());
+    assert_eq!(rules.problems().len(), 1);
     assert_eq!(ScoringRules::default(), ScoringRules::standard());
+}
+
+#[test]
+fn rules_are_stored_as_json_without_the_catalogue() {
+    let mut rules = ScoringRules::with_thresholds(SloThresholds {
+        max_error_rate: 0.02,
+        max_latency_p95_ms: 250.0,
+    });
+    rules.table.blue.wrong_diagnosis = -20;
+
+    let stored = serde_json::to_value(&rules).unwrap();
+
+    assert_eq!(
+        stored.as_object().unwrap().keys().collect::<Vec<_>>(),
+        ["table", "thresholds"]
+    );
+    assert_eq!(stored["table"]["blue"]["wrong_diagnosis"], json!(-20));
+    assert_eq!(
+        stored["thresholds"],
+        json!({ "max_error_rate": 0.02, "max_latency_p95_ms": 250.0 })
+    );
+    // It reads back with the standard catalogue.
+    assert_eq!(
+        serde_json::from_value::<ScoringRules>(stored).unwrap(),
+        rules
+    );
+    assert_eq!(
+        serde_json::from_value::<ScoringRules>(json!({})).unwrap(),
+        ScoringRules::standard()
+    );
+    assert!(serde_json::from_value::<ScoringRules>(json!({ "tables": {} })).is_err());
 }
 
 // Properties: what holds whatever the round.

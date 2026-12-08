@@ -8,6 +8,7 @@ use sqlx::types::{Json, Uuid};
 use sqlx::{PgExecutor, Row};
 
 use super::DbError;
+use crate::scoring::ScoringRules;
 
 /// Stores a new tournament with its configuration.
 ///
@@ -117,6 +118,54 @@ pub async fn end(
     .execute(db)
     .await?;
     Ok(updated.rows_affected() == 1)
+}
+
+/// Records the rules a tournament is scored with, as the JSON of its
+/// [`ScoringRules`] (migration `0003`).
+///
+/// Returns `false`, and changes nothing, when the tournament does not exist.
+pub async fn set_scoring(
+    db: impl PgExecutor<'_>,
+    id: TournamentId,
+    rules: &ScoringRules,
+) -> Result<bool, DbError> {
+    let scoring = serde_json::to_value(rules).map_err(|source| DbError::Encode {
+        field: "scoring",
+        source,
+    })?;
+
+    let updated = sqlx::query("UPDATE tournaments SET scoring = $2 WHERE id = $1")
+        .bind(id.0)
+        .bind(Json(scoring))
+        .execute(db)
+        .await?;
+    Ok(updated.rows_affected() == 1)
+}
+
+/// Returns the rules a tournament is scored with, or `None` when it has none
+/// or does not exist. The fault catalogue of the rules is the standard one.
+///
+/// Fails with [`DbError::InvalidStoredValue`] when the stored rules are not
+/// a [`ScoringRules`]: written by a newer version of the referee.
+pub async fn find_scoring(
+    db: impl PgExecutor<'_>,
+    id: TournamentId,
+) -> Result<Option<ScoringRules>, DbError> {
+    let scoring: Option<Option<Json<Value>>> =
+        sqlx::query_scalar("SELECT scoring FROM tournaments WHERE id = $1")
+            .bind(id.0)
+            .fetch_optional(db)
+            .await?;
+
+    scoring
+        .flatten()
+        .map(|Json(scoring)| {
+            serde_json::from_value(scoring).map_err(|error| DbError::InvalidStoredValue {
+                column: "tournaments.scoring",
+                reason: error.to_string(),
+            })
+        })
+        .transpose()
 }
 
 /// How many tournaments belong to `series`, whatever their status.

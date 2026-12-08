@@ -101,47 +101,44 @@
 //!   attack cannot be judged effective: no penalty for Red, no win bonus,
 //!   no points for a recovery.
 //!
-//! # How the round engine is expected to use it
+//! # How the round engine uses it
 //!
-//! Not built yet: the round engine and the SLO polling come next, in the
-//! integration of M3-11.
+//! The round engine ([`crate::engine`]) scores the round it plays through
+//! its [`Scoring`](crate::engine::Scoring) seam, which [`ScoringRules`]
+//! implements; `engine::scoring` describes the sequence. In short:
 //!
-//! - Every 2 s, the engine reads the three SLO series with one instant
-//!   query, converts them to an [`SloSample`](common::SloSample) and
-//!   publishes a `slo.sample`, even when the query failed (its error rate is
-//!   then `null`, a no reading). [`SloThresholds::health`] is the one
-//!   definition of green: the engine uses it for the calm before the attack
-//!   (`CalmConfirmed`) and for the end of `recovering` (`SlosGreen`), so the
-//!   state machine, the score and Blue's prompt agree.
-//! - After each event it publishes for the round, the engine scores the
-//!   events of the round so far with `outcome: None` and publishes
-//!   `score.updated` when the score changed: the round score and the
-//!   tournament total (the final scores of the earlier rounds plus this one).
-//! - When the state machine finishes the round, the engine publishes the
-//!   `round.phase` event that enters `finished`, scores the events with the
-//!   outcome of the transition, stores the result, then publishes
-//!   `score.updated` and `round.finished` with the final score.
+//! - Every 2 s the engine reads the SLO series and publishes a `slo.sample`
+//!   (none when there is no reading). [`SloThresholds::health`] is the one
+//!   definition of green: the engine's own [`SloThresholds`], configured by
+//!   `SLO_MAX_ERROR_RATE` and `SLO_MAX_LATENCY_P95_MS`, which also decides the
+//!   calm before the attack and the end of `recovering`.
+//! - After each sample and each diagnosis, it scores the events of the round
+//!   so far with `outcome: None`, records the score in the round when it
+//!   changed and publishes `score.updated`: the round score and the
+//!   tournament total.
+//! - When the state machine finishes the round, it scores the events with
+//!   the end of the round and its outcome, records the final score with the
+//!   facts of the round (detection instant, effective attack, useless
+//!   calls), then publishes `round.phase` to `finished`, `score.updated` and
+//!   `round.finished`.
 //! - The replay scores the stored events again; [`RoundScore::score_after`]
 //!   gives the points of each step and [`RoundScore::is_useless`] its
 //!   `useless` flag. Scoring the stored events gives the points the live
 //!   scoring gave, as long as the rules are the same; for a round that ended
-//!   from `recovering`, the outcome is then read from `round.finished`, one
-//!   event later than the caller gave it live.
+//!   from `recovering`, the outcome is then read from `round.finished`.
 //!
-//! The integration needs to store the [`ScoringRules`] a tournament was
-//! scored with (the table and the thresholds), so that a round can be scored
-//! again identically; and, for the SQL views of the results (M6-03), the
-//! facts of each round: the detection instant, whether the attack was
-//! effective, and which tool calls were useless.
+//! A tournament keeps the [`ScoringRules`] it was created with
+//! (`tournaments.scoring`): it is scored with them to its end, a restart of
+//! the referee included, and its rounds can be scored again identically.
 //!
 //! [`FaultSpec::repairs`]: crate::faults::FaultSpec::repairs
 
+use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 use crate::faults::Catalogue;
 
 mod round_score;
-mod slo;
 mod table;
 #[cfg(test)]
 mod tests;
@@ -149,21 +146,34 @@ mod tests;
 pub use self::round_score::{
     score_round, Ignored, IgnoredBecause, Reason, RoundScore, ScoreLine, ScoreStep,
 };
-pub use self::slo::{SloHealth, SloThresholds};
 pub use self::table::{BluePoints, RatePoints, Readings, RedPoints, ScoringTable, SpeedPoints};
+pub use crate::engine::slo::{SloHealth, SloThresholds};
 
 /// Everything a round is scored with, besides its events.
 ///
 /// Built once per tournament and kept with it: scoring the same events with
-/// the same rules always gives the same result.
-#[derive(Debug, Clone, PartialEq)]
+/// the same rules always gives the same result. It is stored with the
+/// tournament as JSON, the table and the thresholds:
+///
+/// ```json
+/// { "table": { "blue": { "...": "..." }, "red": { "...": "..." }, "readings": { "...": "..." } },
+///   "thresholds": { "max_error_rate": 0.01, "max_latency_p95_ms": 150.0 } }
+/// ```
+///
+/// The fault catalogue is code, not data: it is not stored, and a stored
+/// rule set reads back with the standard catalogue.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ScoringRules {
     /// Every number of the game.
+    #[serde(default)]
     pub table: ScoringTable,
     /// When the SLO series are green.
+    #[serde(default)]
     pub thresholds: SloThresholds,
     /// The fault catalogue: which of Blue's actions repairs which kind of
     /// fault.
+    #[serde(skip, default = "Catalogue::standard")]
     pub catalogue: Catalogue,
 }
 
@@ -178,14 +188,23 @@ impl ScoringRules {
         }
     }
 
-    /// What is wrong with the table and the thresholds; empty when they can
-    /// be used. A configuration that overrides them should be refused at
-    /// startup when this is not empty.
+    /// The default table and the standard catalogue, with `thresholds`: the
+    /// rules of the referee, whose thresholds come from its configuration.
+    #[must_use]
+    pub fn with_thresholds(thresholds: SloThresholds) -> Self {
+        Self {
+            thresholds,
+            ..Self::standard()
+        }
+    }
+
+    /// What is wrong with the table; empty when it can be used. A
+    /// configuration that overrides it should be refused at startup when
+    /// this is not empty. The thresholds are checked where they are read,
+    /// with the rest of the configuration.
     #[must_use]
     pub fn problems(&self) -> Vec<RuleError> {
-        let mut problems = self.table.problems();
-        problems.extend(self.thresholds.problems());
-        problems
+        self.table.problems()
     }
 }
 
@@ -195,12 +214,12 @@ impl Default for ScoringRules {
     }
 }
 
-/// Why a scoring table or SLO thresholds cannot be used.
+/// Why a scoring table cannot be used.
 ///
 /// Each rule protects something the game relies on: a penalty that rewards,
 /// or a partial diagnosis worth more than a correct one, would make a worse
 /// play score better.
-#[derive(Debug, Clone, PartialEq, Error)]
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum RuleError {
     /// A bonus is negative, or a penalty is positive.
     #[error("`{field}` must be {expected}, got {value}")]
@@ -241,15 +260,5 @@ pub enum RuleError {
         wrong: i32,
         /// Points of a `correct` declaration.
         correct: i32,
-    },
-    /// An SLO threshold is outside the values the game can use.
-    #[error("`{field}` must be {expected}, got {value}")]
-    Threshold {
-        /// The field, as in the configuration (`error_rate`).
-        field: &'static str,
-        /// The accepted range, in words.
-        expected: &'static str,
-        /// The value that was given.
-        value: f64,
     },
 }
