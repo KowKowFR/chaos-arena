@@ -1,27 +1,26 @@
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
+import type { ModelCatalogue, TournamentConfig } from "../../types/index.ts";
 import { ConnectionCard } from "./ConnectionCard.tsx";
 import { useMatchForm } from "./matchFormContext.ts";
 import { MatchFormProvider } from "./MatchFormProvider.tsx";
 import { SideCard } from "./SideCard.tsx";
-import {
-  toTournamentConfig,
-  type TournamentConfig,
-} from "./tournamentConfig.ts";
+import { catalogueWith, sampleCatalogue } from "./testing.ts";
+import { toTournamentConfig } from "./tournamentConfig.ts";
 
-// What the launch button will do with the form (M5-07): read it from the
-// provider and turn it into the configuration to submit. This stand-in
-// shows that configuration, so the tests can follow a choice from the
-// controls to the object that is sent.
+// What the launch button does with the form: read it from the provider and
+// turn it into the configuration to submit. This stand-in shows that
+// configuration, so the tests can follow a choice from the controls to the
+// object that is sent.
 function SubmittedConfig() {
-  const { form } = useMatchForm();
-  return <output>{JSON.stringify(toTournamentConfig(form))}</output>;
+  const { form, catalogue } = useMatchForm();
+  return <output>{JSON.stringify(toTournamentConfig(form, catalogue))}</output>;
 }
 
-function renderForm() {
+function renderForm(catalogue: ModelCatalogue = sampleCatalogue()) {
   render(
-    <MatchFormProvider>
+    <MatchFormProvider catalogue={catalogue}>
       <SideCard side="red" />
       <SideCard side="blue" />
       <ConnectionCard />
@@ -37,33 +36,56 @@ const blue = () =>
   within(screen.getByRole("region", { name: "Blue · defence" }));
 
 describe("choices made on the screen, as the tournament configuration", () => {
-  it("starts from the defaults", () => {
+  it("starts from the default configuration of the catalogue", () => {
     renderForm();
 
-    expect(config()).toEqual({
-      red: { kind: "ai", model: "claude-sonnet-5-5" },
-      blue: { kind: "ai", model: "claude-opus-5-5" },
-      connection: "api_credits",
-    });
+    expect(config()).toEqual(sampleCatalogue().default_config);
   });
 
-  it("follows the model picked on each side and the connection mode", async () => {
+  it("follows the model picked on each side and the connection", async () => {
     renderForm();
 
     await userEvent.click(
       red().getByRole("radio", { name: "Claude Fable 5.2" }),
     );
     await userEvent.click(
-      blue().getByRole("radio", { name: "Local model (Ollama)" }),
+      blue().getByRole("radio", { name: "Claude Haiku 5.5" }),
     );
     await userEvent.click(
       screen.getByRole("radio", { name: "Claude Code session (claude -p)" }),
     );
 
-    expect(config()).toEqual({
-      red: { kind: "ai", model: "claude-fable-5-2" },
-      blue: { kind: "ai", model: "ollama" },
-      connection: "claude_code_session",
+    expect(config()).toMatchObject({
+      red: {
+        kind: "ai",
+        model: "claude-fable-5-2",
+        connection: "claude_code_session",
+      },
+      blue: {
+        kind: "ai",
+        model: "claude-haiku-5-5",
+        connection: "claude_code_session",
+      },
+    });
+  });
+
+  it("plays the local model on Ollama, then gives each side its pick back", async () => {
+    renderForm(catalogueWith({ available: { local_ollama: true } }));
+
+    await userEvent.click(screen.getByRole("radio", { name: "Local Ollama" }));
+
+    expect(config()).toMatchObject({
+      red: { kind: "ai", model: "llama3.3", connection: "local_ollama" },
+      blue: { kind: "ai", model: "llama3.3", connection: "local_ollama" },
+    });
+
+    await userEvent.click(
+      screen.getByRole("radio", { name: "Plan API credits" }),
+    );
+
+    expect(config()).toMatchObject({
+      red: { kind: "ai", model: "claude-sonnet-5-5" },
+      blue: { kind: "ai", model: "claude-opus-5-5" },
     });
   });
 
@@ -75,8 +97,12 @@ describe("choices made on the screen, as the tournament configuration", () => {
     await userEvent.click(blue().getByRole("button", { name: "Baseline" }));
 
     expect(config()).toMatchObject({
-      red: { kind: "ai", model: "claude-sonnet-5-5" },
-      blue: { kind: "baseline", baseline: "runbook" },
+      red: {
+        kind: "ai",
+        model: "claude-sonnet-5-5",
+        connection: "api_credits",
+      },
+      blue: { kind: "runbook" },
     });
   });
 
@@ -86,8 +112,8 @@ describe("choices made on the screen, as the tournament configuration", () => {
     await userEvent.click(red().getByRole("button", { name: "Baseline" }));
 
     expect(config()).toMatchObject({
-      red: { kind: "baseline", baseline: "random" },
-      blue: { kind: "ai", model: "claude-opus-5-5" },
+      red: { kind: "random", seed: null },
+      blue: { kind: "ai", model: "claude-opus-5-5", connection: "api_credits" },
     });
   });
 
@@ -97,7 +123,7 @@ describe("choices made on the screen, as the tournament configuration", () => {
       red().getByRole("radio", { name: "Claude Haiku 5.5" }),
     );
     await userEvent.click(red().getByRole("button", { name: "Baseline" }));
-    expect(config().red).toEqual({ kind: "baseline", baseline: "random" });
+    expect(config().red).toEqual({ kind: "random", seed: null });
 
     await userEvent.click(red().getByRole("button", { name: "AI" }));
 

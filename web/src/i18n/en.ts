@@ -233,6 +233,8 @@ export const en = {
     title: "New match",
     heading: "Set up the matchup",
     intro: "Pick the brain of each side, the Claude connection and the rules.",
+    // While the model catalogue (GET /api/models) loads.
+    loading: "Loading the models and connections…",
 
     // The two side cards.
     sides: {
@@ -259,34 +261,33 @@ export const en = {
       ai: "Model",
       baseline: "Baseline opponent",
     },
-    // Keyed by model id (src/screens/new-match/models.ts).
+    // Badge and description of a model row, keyed by the model id of the
+    // catalogue (GET /api/models), which gives the name. A model without an
+    // entry here is listed with its name only.
     models: {
       "claude-opus-5-5": {
-        name: "Claude Opus 5.5",
         badge: "Recommended for Blue",
         description: "The most reliable for multi-step investigations",
       },
       "claude-sonnet-5-5": {
-        name: "Claude Sonnet 5.5",
         badge: "Balanced",
         description: "Fast and solid, ideal for Red",
       },
       "claude-haiku-5-5": {
-        name: "Claude Haiku 5.5",
         badge: "Fastest",
         description: "Answers in a few seconds, shorter reasoning",
       },
       "claude-fable-5-2": {
-        name: "Claude Fable 5.2",
         badge: "Max · Ultra",
         description: "The most powerful, for the trickiest faults",
       },
-      ollama: {
-        name: "Local model (Ollama)",
+      "llama3.3": {
         badge: "Offline",
         description: "Free, but less reliable tool calls",
       },
     },
+    // Under a model row the selected connection does not offer.
+    notOffered: (connection: string) => `Not offered on ${connection}`,
     // Accessible text of the 3-bar speed indicator of a model.
     speed: {
       1: "Speed 1 of 3",
@@ -306,13 +307,18 @@ export const en = {
     },
     baselineBadge: "Baseline",
 
-    // The connection card. Modes are keyed by connection mode
-    // (src/screens/new-match/matchForm.ts); `note` is the explanation shown
-    // under the options while the mode is selected.
+    // The connection card. Modes are keyed by connection (Connection in
+    // src/types); `note` is the explanation shown under the options while
+    // the mode is selected.
     connection: {
       title: "Claude connection",
-      status: "Account connected",
-      sample: "Sample data",
+      // Whether the referee can use the selected connection now.
+      status: {
+        connected: "Account connected",
+        notConnected: "Not connected",
+      },
+      // Under a connection the referee cannot use now.
+      unavailable: "Not available on the referee",
       modes: {
         api_credits: {
           name: "Plan API credits",
