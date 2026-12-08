@@ -38,7 +38,6 @@ import "@babylonjs/core/Meshes/thinInstanceMesh";
 import "@babylonjs/core/Engines/Extensions/engine.uniformBuffer";
 // Blending of the transparent meshes: glows, soft shadows, the attack wave.
 import "@babylonjs/core/Engines/Extensions/engine.alpha";
-import "@babylonjs/core/Engines/AbstractEngine/abstractEngine.alpha";
 // Updates of the thin instance buffers (colors of the lights and keys).
 import "@babylonjs/core/Engines/Extensions/engine.dynamicBuffer";
 // Depth, stencil and render-pass state the scene sets while it renders.
