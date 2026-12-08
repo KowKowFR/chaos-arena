@@ -444,9 +444,11 @@ impl Engine {
 
     /// A `declare` tool call by `side`, with its raw arguments: the one
     /// operation behind the diagnosis endpoint, and behind a `declare` sent
-    /// to the tools endpoint (M3-07 to M3-09), which calls it with
-    /// `Fingerprint::post(&paths::tools(round), &request)` and the request's
-    /// `args`.
+    /// to the tools endpoint (M3-09). That endpoint sends a request whose
+    /// tool is `declare` here, with
+    /// [`tools_fingerprint`](Self::tools_fingerprint) and the request's
+    /// `args`, before anything else: [`tools::execute`](crate::tools::execute)
+    /// runs the ten other tools and refuses a `declare`.
     ///
     /// The guardrails of [`guardrails::rule_declare`] refuse it (an answer,
     /// recorded and published as `tool.call`), or it is graded against the

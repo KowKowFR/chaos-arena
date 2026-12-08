@@ -993,6 +993,63 @@ async fn a_declare_through_the_tools_endpoint_is_the_same_operation() {
     assert!(!malformed.call.verdict.is_allowed());
     assert_eq!(malformed.budget.diagnoses.used, 0);
     assert_eq!(malformed.budget.calls.used, 1);
+
+    // A well-formed `declare`, as the tools endpoint receives it: graded like
+    // a diagnosis, under the fingerprint of the tools endpoint.
+    let declare = common::agent_api::ToolRequest::new(
+        "declare",
+        json!({ "service": "notifier", "kind": "network_latency" })
+            .as_object()
+            .cloned()
+            .unwrap(),
+    );
+    let fingerprint = Engine::tools_fingerprint(round.id, &declare);
+    let graded = game
+        .engine
+        .declare(
+            Side::Blue,
+            round.id,
+            key(4),
+            fingerprint.clone(),
+            declare.args.clone(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        graded
+            .diagnosis()
+            .map(|graded| (graded.outcome, graded.attempt)),
+        Some((DiagnosisOutcome::Correct, 1))
+    );
+    let replay = game
+        .engine
+        .declare(
+            Side::Blue,
+            round.id,
+            key(4),
+            fingerprint,
+            declare.args.clone(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(replay, graded);
+    // The tools themselves refuse it: the endpoint must send it here first.
+    let prometheus = crate::tools::prometheus::FakePrometheus::new();
+    let context = crate::tools::ToolContext {
+        cluster: game.cluster.as_ref(),
+        prometheus: &prometheus,
+        round: round.id,
+        side: Side::Blue,
+        now: game.now(),
+    };
+    let executed = crate::tools::execute(&context, &declare.parse_args().unwrap()).await;
+    assert_eq!(
+        executed.verdict(),
+        ToolVerdict::Refused {
+            reason: RefusalReason::ToolNotAllowed,
+            message: "declare is graded by the referee, it is not run as a tool".to_owned(),
+        }
+    );
 }
 
 #[tokio::test(start_paused = true)]

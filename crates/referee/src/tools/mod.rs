@@ -563,8 +563,10 @@ pub fn check(context: &ToolContext<'_>, args: &ToolArgs) -> Result<(), Refusal> 
 /// `is_error` set when they failed. A call that breaks a rule, or whose pod
 /// does not exist, gives [`ToolOutcome::Refused`] and changes nothing.
 /// `declare` is refused with `tool_not_allowed`: diagnoses are graded by the
-/// referee, not executed here. See the [module documentation](self) for the
-/// rule and the outputs.
+/// referee, not executed here; the tools endpoint sends a `declare` to
+/// [`Engine::declare`](crate::engine::Engine::declare) instead, the operation
+/// behind the diagnosis endpoint. See the [module documentation](self) for
+/// the rule and the outputs.
 ///
 /// Never panics and never returns an error: every failure is an outcome.
 /// Refusals and failures are logged with the round, the side, the tool and
