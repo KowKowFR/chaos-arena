@@ -20,6 +20,10 @@
 //! | [`SloSample`] | One reading of the SLO series |
 //! | [`Event`], [`EventPayload`] | The envelope and the ten events of the live stream |
 //!
+//! The [`read_api`] module holds the contract of the endpoints the web UI
+//! and the tournament runner call: their requests, their responses and their
+//! errors.
+//!
 //! # JSON conventions
 //!
 //! - Field names and enum values are `snake_case`.
@@ -62,6 +66,7 @@ mod diagnosis;
 mod event;
 mod fault;
 mod id;
+pub mod read_api;
 mod round;
 mod score;
 mod service;

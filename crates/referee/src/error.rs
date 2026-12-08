@@ -28,6 +28,15 @@ pub enum ApiError {
     /// The route exists but does not accept the request method.
     #[error("method not allowed")]
     MethodNotAllowed,
+    /// The request is malformed. The message says what is wrong with it and
+    /// is sent to the client.
+    #[error("{0}")]
+    BadRequest(String),
+    /// Something the request needs (the database, the event bus) cannot be
+    /// used right now; the same request can succeed later. The cause is
+    /// logged and never sent to the client.
+    #[error("service unavailable")]
+    Unavailable(#[source] Box<dyn StdError + Send + Sync>),
     /// Something failed on the referee's side. The cause is logged and never
     /// sent to the client.
     #[error("internal server error")]
@@ -40,11 +49,19 @@ impl ApiError {
         Self::Internal(source.into())
     }
 
+    /// Wraps the failure of something that is expected to come back. The
+    /// client only sees a generic message.
+    pub fn unavailable(source: impl Into<Box<dyn StdError + Send + Sync>>) -> Self {
+        Self::Unavailable(source.into())
+    }
+
     /// HTTP status of the response.
     pub fn status(&self) -> StatusCode {
         match self {
             Self::NotFound => StatusCode::NOT_FOUND,
             Self::MethodNotAllowed => StatusCode::METHOD_NOT_ALLOWED,
+            Self::BadRequest(_) => StatusCode::BAD_REQUEST,
+            Self::Unavailable(_) => StatusCode::SERVICE_UNAVAILABLE,
             Self::Internal(_) => StatusCode::INTERNAL_SERVER_ERROR,
         }
     }
@@ -54,6 +71,8 @@ impl ApiError {
         match self {
             Self::NotFound => "not_found",
             Self::MethodNotAllowed => "method_not_allowed",
+            Self::BadRequest(_) => "bad_request",
+            Self::Unavailable(_) => "unavailable",
             Self::Internal(_) => "internal",
         }
     }
@@ -72,8 +91,22 @@ struct ErrorDetail {
 
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
-        if let Self::Internal(source) = &self {
-            tracing::error!(error = %source, "request failed with an internal error");
+        match &self {
+            Self::Internal(source) => {
+                tracing::error!(error = %source, "request failed with an internal error");
+            }
+            Self::Unavailable(source) => {
+                // The whole chain: the first message alone rarely names the
+                // dependency that failed.
+                let mut causes = Vec::new();
+                let mut next = source.source();
+                while let Some(cause) = next {
+                    causes.push(cause.to_string());
+                    next = cause.source();
+                }
+                tracing::warn!(error = %source, ?causes, "request refused: a dependency is unavailable");
+            }
+            Self::NotFound | Self::MethodNotAllowed | Self::BadRequest(_) => {}
         }
 
         let body = ErrorBody {
@@ -127,6 +160,41 @@ mod tests {
         assert_eq!(
             body,
             json!({ "error": { "code": "internal", "message": "internal server error" } })
+        );
+    }
+
+    #[tokio::test]
+    async fn bad_request_maps_to_400_and_says_what_is_wrong() {
+        let error = ApiError::BadRequest("`after` must be a sequence number".to_owned());
+
+        let (status, body) = read_json(error.into_response()).await;
+
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert_eq!(
+            body,
+            json!({
+                "error": {
+                    "code": "bad_request",
+                    "message": "`after` must be a sequence number"
+                }
+            })
+        );
+    }
+
+    #[tokio::test]
+    async fn unavailable_maps_to_503_and_hides_the_cause() {
+        let error = ApiError::unavailable("connection to 10.0.0.5 refused");
+        assert_eq!(
+            error.source().map(ToString::to_string).as_deref(),
+            Some("connection to 10.0.0.5 refused")
+        );
+
+        let (status, body) = read_json(error.into_response()).await;
+
+        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(
+            body,
+            json!({ "error": { "code": "unavailable", "message": "service unavailable" } })
         );
     }
 

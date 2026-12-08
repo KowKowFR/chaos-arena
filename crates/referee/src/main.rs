@@ -1,6 +1,9 @@
 //! Runs rounds, applies faults, executes agent tools, scores and streams events.
 
+use std::sync::Arc;
+
 use anyhow::Context;
+use referee::bus::{EventBus, PgEventStore, Settings};
 use referee::{db, server, telemetry, AppState, Config};
 use tokio::net::TcpListener;
 
@@ -27,12 +30,26 @@ async fn main() -> anyhow::Result<()> {
         .context("cannot apply the database migrations")?;
     tracing::info!("database migrations applied");
 
-    let app = referee::app(AppState::new(config, pool.clone()));
+    let events = EventBus::start(
+        Arc::new(PgEventStore::new(pool.clone())),
+        Settings {
+            text_window: config.text_batch_window,
+            ..Settings::default()
+        },
+    );
+    let app = referee::app(AppState::new(config, pool.clone(), events.clone()));
 
     tracing::info!(%addr, "listening");
-    server::serve(listener, app, shutdown)
-        .await
-        .context("server failed")?;
+    server::serve(
+        listener,
+        app,
+        server::closing_streams(shutdown, events.clone()),
+    )
+    .await
+    .context("server failed")?;
+    // Every request is answered: what the agents said last is stored before
+    // the database is let go.
+    events.shutdown().await;
     pool.close().await;
     tracing::info!("stopped");
 
