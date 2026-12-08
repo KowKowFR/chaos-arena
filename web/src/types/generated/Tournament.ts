@@ -46,7 +46,9 @@ created_at: string,
  */
 ended_at: string | null, 
 /**
- * Why the referee stopped the tournament before its last round, for
- * people. `null` unless the status is `stopped`.
+ * Why the tournament was stopped before its last round, for people:
+ * [`Tournament::OPERATOR_STOP_REASON`] when the operator stopped it,
+ * the referee's own reason otherwise. `null` unless the status is
+ * `stopped`.
  */
 stop_reason: string | null, };

@@ -49,6 +49,7 @@
 import { useSearchParams } from "react-router";
 import { AgentCard } from "./agents/AgentCard.tsx";
 import { useSampleMatch } from "./demo/useSampleMatch.ts";
+import { useLatestTournament } from "./header/latestTournament.ts";
 import { LiveHeader } from "./header/LiveHeader.tsx";
 import { LatencyChart } from "./latency/LatencyChart.tsx";
 import styles from "./LivePage.module.css";
@@ -65,10 +66,11 @@ export function LivePage() {
   const [searchParams] = useSearchParams();
   const sample = searchParams.get(DEMO_PARAM) === "1";
   useSampleMatch(sample);
+  const tournament = useLatestTournament();
 
   return (
     <div className={styles.page}>
-      <LiveHeader sample={sample} />
+      <LiveHeader sample={sample} tournament={tournament} />
 
       <div className={`ca-up ${styles.delay1} ${styles.pair}`}>
         <AgentCard side="red" />

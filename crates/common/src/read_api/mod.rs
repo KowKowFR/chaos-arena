@@ -15,6 +15,7 @@
 //! | --- | --- | --- |
 //! | `GET /api/models` | | [`ModelCatalogue`] |
 //! | `POST /api/tournaments` | [`TournamentConfig`] | [`Tournament`] |
+//! | `POST /api/tournaments/{id}/stop` | | [`Tournament`] |
 //! | `GET /api/tournaments/{id}/results` | | [`TournamentResults`] |
 //! | `GET /api/rounds/{id}/log` | | [`RoundLog`] |
 //! | `GET /api/usage` | query [`UsageQuery`] | [`UsageReport`] |

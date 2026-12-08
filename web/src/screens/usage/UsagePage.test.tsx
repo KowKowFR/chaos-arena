@@ -1027,6 +1027,26 @@ describe("UsagePage, the per-round table", () => {
     expect(within(row).getByText("no winner")).toBeVisible();
   });
 
+  it("says when a round was stopped, rather than that it had no winner", async () => {
+    const report = sample("round");
+    const [summary] = report.rounds;
+    const stopped: RoundSummary = {
+      ...summary,
+      round: {
+        ...summary.round,
+        phase: "finished",
+        finished_at: summary.round.opened_at,
+      },
+      outcome: "stopped",
+    };
+    report.rounds = [stopped];
+    await openReport(referee(report));
+
+    const row = region(/^Per-round detail/).getAllByRole("row")[1];
+    expect(within(row).getByText("stopped")).toBeVisible();
+    expect(within(row).queryByText("no winner")).not.toBeInTheDocument();
+  });
+
   it("says when there is no round", async () => {
     await openReport(referee(sample("month")));
 

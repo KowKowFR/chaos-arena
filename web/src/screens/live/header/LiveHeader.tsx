@@ -5,13 +5,14 @@ import {
   selectRoundNumber,
   useLive,
 } from "../../../live/index.ts";
-import type { RoundId } from "../../../types/index.ts";
+import type { RoundId, Tournament } from "../../../types/index.ts";
 import { Badge } from "../../../ui/Badge.tsx";
 import { VisuallyHidden } from "../../../ui/VisuallyHidden.tsx";
 import styles from "./LiveHeader.module.css";
 import { liveStatus } from "./liveStatus.ts";
 import { PhaseTimeline } from "./PhaseTimeline.tsx";
 import { RoundClock } from "./RoundClock.tsx";
+import { StopTournament } from "./StopTournament.tsx";
 
 const t = messages.live;
 
@@ -21,7 +22,11 @@ interface RoundProps {
 }
 
 /** The status badge and, when there is something to explain, a sentence. */
-function StatusLine({ roundId, sample }: RoundProps & { sample: boolean }) {
+function StatusLine({
+  roundId,
+  sample,
+  tournament,
+}: RoundProps & { sample: boolean; tournament: Tournament | null }) {
   const connection = useLive();
   const phase = useLive(selectPhase(roundId));
   // The sample round is played in the browser: the state of the connection
@@ -30,12 +35,15 @@ function StatusLine({ roundId, sample }: RoundProps & { sample: boolean }) {
     sample ? "open" : connection,
     roundId !== null,
     phase,
+    !sample && tournament?.status === "stopped",
   );
   let hint = t.status[status].hint;
   if (sample) {
     hint = t.sample.hint;
   } else if (status === "reconnecting" && roundId !== null) {
     hint = t.status.reconnecting.stale;
+  } else if (status === "stopped" && tournament?.stop_reason) {
+    hint = t.status.stopped.because(tournament.stop_reason);
   }
 
   return (
@@ -71,6 +79,12 @@ function RoundTitle({ roundId }: RoundProps) {
 interface LiveHeaderProps {
   /** Whether the screen plays its sample round (`?demo=1`). */
   sample?: boolean;
+  /**
+   * The latest tournament, as the API says (`useLatestTournament`): the
+   * control that stops it while it runs, and its stop in the status line.
+   * `null` or left out while it is not known, and with the sample round.
+   */
+  tournament?: Tournament | null;
 }
 
 /**
@@ -84,8 +98,16 @@ interface LiveHeaderProps {
  * Not shown, because neither the stream nor the API provides them yet: the
  * tournament and its matchup ("Tournament #04 · Red AI vs Blue AI"), the
  * number of rounds ("/ 20") and the round time limit ("of 10:00").
+ *
+ * Not in the design: the control that stops the running tournament, on a
+ * row of its own under the header (`StopTournament.tsx`), and the status
+ * line saying when the latest tournament was stopped, and why.
  */
-export function LiveHeader({ sample = false }: LiveHeaderProps) {
+export function LiveHeader({
+  sample = false,
+  tournament = null,
+}: LiveHeaderProps) {
+  const latest = sample ? null : tournament;
   const roundId = useLive(selectCurrentRoundId);
 
   return (
@@ -94,13 +116,14 @@ export function LiveHeader({ sample = false }: LiveHeaderProps) {
         {/* The screen name is the <h1>, as on every screen. The mockup has
             no room for it: the badge next to it already says "Live". */}
         <VisuallyHidden as="h1">{t.title}</VisuallyHidden>
-        <StatusLine roundId={roundId} sample={sample} />
+        <StatusLine roundId={roundId} sample={sample} tournament={latest} />
         <RoundTitle roundId={roundId} />
       </div>
       <div className={styles.timeline}>
         <PhaseTimeline roundId={roundId} />
       </div>
       <RoundClock roundId={roundId} />
+      {latest !== null && <StopTournament tournament={latest} />}
     </header>
   );
 }

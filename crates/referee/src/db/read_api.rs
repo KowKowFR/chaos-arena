@@ -110,10 +110,10 @@ pub async fn count_tournaments_created(
 }
 
 /// The rounds of `scope` in the order they were opened. A finished round
-/// comes with Red's attack, the instant it was applied and the facts the
-/// scoring stored with its end (migration `0003`); a round being played
-/// with none of them. The diagnoses ([`diagnoses`]) and the usage are left
-/// empty.
+/// comes with Red's attack, the instant it was applied, the facts the
+/// scoring stored with its end (migration `0003`) and whether it was
+/// stopped (migration `0005`); a round being played with none of them. The
+/// diagnoses ([`diagnoses`]) and the usage are left empty.
 ///
 /// The attack was applied when the round entered `in_progress`: the instant
 /// of its `red.attack` or `round.phase` event, the first of the two, which
@@ -130,7 +130,7 @@ pub async fn rounds(
         ($where:literal) => {
             concat!(
                 "SELECT r.id, r.tournament_id, r.number, r.phase, r.red_score, r.blue_score, \
-                        r.winner, r.opened_at, r.finished_at, \
+                        r.winner, r.opened_at, r.finished_at, r.stopped, \
                         a.kind, a.target, a.intensity, a.justification, \
                         CASE WHEN a.round_id IS NOT NULL THEN COALESCE( \
                             (SELECT min(e.at) FROM events e \
@@ -447,6 +447,7 @@ fn record_from_row(row: &PgRow) -> Result<RoundRecord, DbError> {
 
     Ok(RoundRecord {
         attack,
+        stopped: row.try_get("stopped")?,
         attacked_at,
         scoring: ScoringFacts {
             detection_ms,

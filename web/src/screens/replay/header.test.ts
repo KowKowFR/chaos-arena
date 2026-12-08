@@ -61,6 +61,13 @@ describe("replayHeader", () => {
       "Won by Red",
       "Packet loss · notifier",
     ],
+    [
+      "stopped",
+      null,
+      "This round was stopped",
+      "No winner",
+      "Packet loss · notifier",
+    ],
   ])(
     "titles a round that ended %s",
     (outcome, winner, heading, pill, fault) => {
@@ -75,6 +82,16 @@ describe("replayHeader", () => {
       expect(header.winner.label).toBe(pill);
     },
   );
+
+  it("titles a round stopped before any attack without a fault", () => {
+    const header = replayHeader(endedLog("stopped", null, null).summary);
+
+    expect(header).toMatchObject({
+      heading: "This round was stopped",
+      winner: { label: "No winner", tone: "neutral" },
+      fault: "No attack applied",
+    });
+  });
 
   it("follows the winner, the referee's rule, when the outcome disagrees", () => {
     const summary = logOf({

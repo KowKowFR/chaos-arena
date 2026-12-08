@@ -10,6 +10,7 @@ What the referee serves, in `crates/referee/src/routes/api/`, with the logic in 
 | --- | --- |
 | `GET /api/models` | served: the static catalogue of `crates/referee/src/models.rs` |
 | `POST /api/tournaments` | served by the round engine |
+| `POST /api/tournaments/{id}/stop` | served by the round engine |
 | `GET /api/tournaments/{id}/results` | served |
 | `GET /api/rounds/{id}/log` | served |
 | `GET /api/usage` | served |
@@ -20,6 +21,7 @@ What the referee serves, in `crates/referee/src/routes/api/`, with the logic in 
 | --- | --- | --- | --- | --- |
 | `GET /api/models` | none | none | `ModelCatalogue` | 200 |
 | `POST /api/tournaments` | none | `TournamentConfig` | `Tournament` | 201 |
+| `POST /api/tournaments/{id}/stop` | `id`: tournament id | none | `Tournament` | 200 |
 | `GET /api/tournaments/{id}/results` | `id`: tournament id | none | `TournamentResults` | 200 |
 | `GET /api/rounds/{id}/log` | `id`: round id | none | `RoundLog` | 200 |
 | `GET /api/usage` | query `UsageQuery`: `period`, `round_id`, `tournament_id` | none | `UsageReport` | 200 |
@@ -72,10 +74,11 @@ Every error is an `ErrorBody`:
 | --- | --- | --- | --- |
 | `invalid_request` | 400 | Malformed JSON, a body that is not a configuration (a missing player, an unknown fault kind, a baseline on the wrong side), a malformed id in the path, a missing, unknown or inconsistent query parameter | all |
 | `not_found` | 404 | No route matches the path | all |
-| `tournament_not_found` | 404 | Unknown tournament id | results, usage |
+| `tournament_not_found` | 404 | Unknown tournament id | stop, results, usage |
 | `round_not_found` | 404 | Unknown round id | log, usage |
 | `method_not_allowed` | 405 | The route does not accept the method | all |
-| `tournament_running` | 409 | A tournament cannot be created while another one is running | create |
+| `tournament_running` | 409 | A tournament cannot be created while another one is running, or while the last round of a stopped one is being cleaned up | create |
+| `tournament_not_running` | 409 | The tournament to stop has played its last round: it is finished, or ends once that round is cleaned up | stop |
 | `series_full` | 409 | The series already holds 8 tournaments | create |
 | `invalid_config` | 422 | The body is a configuration but breaks a rule; the message names it | create |
 | `internal` | 500 | The referee failed; the cause is logged, never sent | all |
@@ -178,7 +181,39 @@ Response (201):
 }
 ```
 
-`status` is `running`, `finished` (every round was played) or `stopped` (the referee gave up before the last round; it does not resume, and `stop_reason` says why). It always agrees with `ended_at` and `stop_reason`, which are what the database stores: no end is `running`, an end with a reason is `stopped`, an end without one is `finished` (`Tournament::new`). The runner waits for a status that is not `running` by polling the results.
+`status` is `running`, `finished` (every round was played) or `stopped` (the operator stopped it, or the referee gave up, before the last round; it does not resume, and `stop_reason` says why). It always agrees with `ended_at` and `stop_reason`, which are what the database stores: no end is `running`, an end with a reason is `stopped`, an end without one is `finished` (`Tournament::new`). The runner waits for a status that is not `running` by polling the results.
+
+## `POST /api/tournaments/{id}/stop`
+
+Stops the running tournament: the Stop button of the Live screen. No body; the response is the `Tournament`, `200`:
+
+```json
+{
+  "id": "0193a0c2-7d1e-7b3a-9c4f-5e6a7b8c9d00",
+  "config": { "...": "..." },
+  "status": "stopped",
+  "created_at": "2026-12-08T09:12:00Z",
+  "ended_at": "2026-12-08T10:41:27.418Z",
+  "stop_reason": "stopped by the operator"
+}
+```
+
+The tournament is recorded `stopped`, with the reason `stopped by the operator` (`Tournament::OPERATOR_STOP_REASON`) and `ended_at` the instant of the stop, before the answer is sent, and no other round opens. What else happens depends on where it stands:
+
+| The tournament | The stop |
+| --- | --- |
+| plays a round, in any phase | The round ends at once with the outcome `stopped`, no winner, `finished_at` the instant of the stop. Its end, its mark of a stopped round (`rounds.stopped`) and the end of the tournament are one transaction. The stream gets the events of any end, in the same order: `round.phase` to `finished`, `score.updated` with the final score, `round.finished`. The round is then cleaned up like any other: its running tool calls end, its fault is removed (retried for 3 minutes, then left to the sweep), and that is the last thing the tournament does |
+| waits for green before its next round | The wait ends; nothing is published |
+| removes the fault of a round that ended | The cleanup goes on to its end; no other round follows |
+| played its last round (it is cleaned up, or the end is being recorded) | Nothing: `409 tournament_not_running` |
+
+- **Repeated calls are harmless.** A tournament that is already `stopped`, by the operator or by the referee, is answered as it is, `200`, and nothing changes: a stop sent again after a lost answer gets the same body. A `finished` tournament is `409 tournament_not_running`.
+- **A restart of the referee** never resumes a stopped tournament: the end is recorded first. A fault whose cleanup did not finish is removed by the sweep at startup.
+- **The scoring** of a stopped round keeps the points earned until the stop and adds none for its end (`docs/scoring.md`). The round counts in no statistic, and in `rounds_won.none`.
+- **The agents** get `round_finished` from the stop on and make no other model call for the round (`docs/agent-api.md`, "When the operator stops the tournament").
+- While the last round of a stopped tournament is cleaned up, which takes a moment, a creation gets `409 tournament_running`.
+
+Errors: `invalid_request` (malformed id), `tournament_not_found`, `tournament_not_running`, `internal` (nothing changed: the stop can be sent again).
 
 ## `GET /api/tournaments/{id}/results`
 
@@ -228,7 +263,7 @@ The tabs of the Results screen, the rounds strip of the Live screen and the expo
 }
 ```
 
-`outcome` is how the round ended, one value per way the round state machine reaches `finished`: `recovered`, `open_timed_out`, `attack_timed_out`, `in_progress_timed_out`, `recovering_timed_out`.
+`outcome` is how the round ended, one value per way the round state machine reaches `finished`: `recovered`, `open_timed_out`, `attack_timed_out`, `in_progress_timed_out`, `recovering_timed_out`, and `stopped` for a round the operator stopped (no winner, whatever phase it was in; its attack is served like any finished round's, when it had one).
 
 How the referee computes the results (`crates/referee/src/read_api/results.rs`), in one snapshot of the database:
 
@@ -426,7 +461,7 @@ Red's reasoning is held back from both. It names the attack in Red's own words, 
 
 ## Derived numbers
 
-Who computes what, and from what. "Counted rounds" always means: finished rounds in which an attack was applied (outcome `recovered`, `in_progress_timed_out` or `recovering_timed_out`).
+Who computes what, and from what. "Counted rounds" always means: finished rounds in which an attack was applied and that were played to their end (outcome `recovered`, `in_progress_timed_out` or `recovering_timed_out`). A `stopped` round is not counted, whatever it had reached.
 
 | Number | Field | Definition | Empty case |
 | --- | --- | --- | --- |
@@ -498,7 +533,7 @@ Each of these needs a decision. The contract models them so that the decision ch
 7. **Tournament or series.** In this contract a tournament is one matchup, as `TournamentId` already says, and `series` groups the matchups compared on the Results screen. The mockup calls the group a tournament ("Tournament #04 · 3 matchups · 60 rounds"). The alternative is a tournament that holds several matchups, which changes `POST /api/tournaments` and the database schema.
 8. **No list of tournaments.** M3-15 has no endpoint that lists tournaments or names the current one. The UI learns an id from the response of the creation, from the live stream (`Round.tournament_id`) or from `GET /api/usage` (`tournament`). A history page, a link to an older tournament and a runner that lost its id after a crash all need a `GET /api/tournaments`.
 9. **Human numbering.** The mockups show "Tournament #04". The contract has `name` (free text) and `created_at`, no sequence number.
-10. **One tournament at a time.** A creation while a tournament runs is refused (`tournament_running`); the runner plays the three matchups one after the other. Queueing is the alternative. There is no endpoint to stop a tournament.
+10. **One tournament at a time.** A creation while a tournament runs is refused (`tournament_running`); the runner plays the three matchups one after the other. Queueing is the alternative. Stopping is settled: `POST /api/tournaments/{id}/stop` stops the running tournament, with the reason `stopped by the operator`, and a repeated stop is harmless (see above). The reason is fixed; an operator's own reason would be a body for that request.
 11. **Creation is not idempotent.** A retried `POST` creates a second tournament or gets `tournament_running`. The agent API uses an idempotency key; the read API does not.
 12. **Series size.** 8 tournaments per series is a choice of this contract, made to bound the results.
 13. **Seed.** A 32-bit seed, drawn by the referee when left out. Who draws it (referee or Red's agent) is not decided; the contract only requires that the stored configuration carries it.
@@ -532,7 +567,7 @@ Each of these needs a decision. The contract models them so that the decision ch
 
 ### Storage
 
-32. **What the database holds of the scoring.** Migration `0003` (`docs/referee-database.md`, `docs/scoring.md`) stores the facts the scoring engine decides, written with the end of each round: `rounds.detected_at` (the detection instant: `detection_ms` is `detected_at` minus the instant the attack was applied, the `at` of the round's `red.attack` event), `rounds.attack_effective`, `tool_calls.useless`, and the rules a tournament is scored with in `tournaments.scoring`. A round being played has none of them yet: its live values come from scoring its events (`scoring::score_round`), as its replay does, which also gives the score after each step. The analysis of a replay has no column. The outcome of a round is not stored either, but it follows from what is (`crates/referee/src/read_api/rounds.rs`): no attack and no winner is `open_timed_out`, no attack and a winner `attack_timed_out`, an attack won by Blue `recovered`, an attack won by Red `recovering_timed_out` after a correct diagnosis and `in_progress_timed_out` without one.
+32. **What the database holds of the scoring.** Migration `0003` (`docs/referee-database.md`, `docs/scoring.md`) stores the facts the scoring engine decides, written with the end of each round: `rounds.detected_at` (the detection instant: `detection_ms` is `detected_at` minus the instant the attack was applied, the `at` of the round's `red.attack` event), `rounds.attack_effective`, `tool_calls.useless`, and the rules a tournament is scored with in `tournaments.scoring`. A round being played has none of them yet: its live values come from scoring its events (`scoring::score_round`), as its replay does, which also gives the score after each step. The analysis of a replay has no column. The outcome of a round is not stored either, but it follows from what is (`crates/referee/src/read_api/rounds.rs`): a round marked stopped (`rounds.stopped`, migration `0005`) is `stopped`; otherwise no attack and no winner is `open_timed_out`, no attack and a winner `attack_timed_out`, an attack won by Blue `recovered`, an attack won by Red `recovering_timed_out` after a correct diagnosis and `in_progress_timed_out` without one.
 33. **Configuration as stored.** The database keeps the configuration "as submitted". The contract expects the stored one to be complete (every default, the seed that is used), so that results can be reproduced: the referee stores what it parsed, not the bytes it received.
 
 ### Engineering

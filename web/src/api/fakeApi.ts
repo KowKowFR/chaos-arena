@@ -25,9 +25,14 @@ import type { ErrorCode } from "../types/index.ts";
 import type { Fetch } from "./http.ts";
 import { API_BASE } from "./paths.ts";
 
-/** The five endpoints of the read API. */
+/** The six endpoints of the read API. */
 export type Endpoint =
-  "models" | "createTournament" | "results" | "log" | "usage";
+  | "models"
+  | "createTournament"
+  | "stopTournament"
+  | "results"
+  | "log"
+  | "usage";
 
 /** A request the fake received. */
 export type FakeRequest = {
@@ -36,7 +41,10 @@ export type FakeRequest = {
   method: string;
   /** Path and query string, as sent. */
   url: string;
-  /** The id in the path: the tournament of `results`, the round of `log`. */
+  /**
+   * The id in the path: the tournament of `stopTournament` and `results`, the
+   * round of `log`.
+   */
   id: string | null;
   /** The query string. */
   search: URLSearchParams;
@@ -78,6 +86,7 @@ const STATUS_OF_CODE: Readonly<Record<string, number>> = {
   round_not_found: 404,
   method_not_allowed: 405,
   tournament_running: 409,
+  tournament_not_running: 409,
   series_full: 409,
   invalid_config: 422,
   internal: 500,
@@ -195,6 +204,17 @@ function sampleOfPeriod(period: string | null) {
 }
 
 /**
+ * The running tournament of the samples once the operator stopped it: what
+ * `POST /api/tournaments/{id}/stop` answers.
+ */
+export const stoppedByTheOperator = {
+  ...samples.Tournament[0],
+  status: "stopped",
+  ended_at: "2026-12-07T15:07:30Z",
+  stop_reason: "stopped by the operator",
+} as const;
+
+/**
  * A success for every endpoint, from the samples the Rust serializer wrote
  * (`src/types/generated/samples.ts`). `usage` answers with the sample of the
  * period asked for; the sample of `month` is the empty report.
@@ -203,6 +223,7 @@ export function sampleAnswers(): Record<Endpoint, AnswerSpec> {
   return {
     models: answer.json(samples.ModelCatalogue[0]),
     createTournament: answer.json(samples.Tournament[0], 201),
+    stopTournament: answer.json(stoppedByTheOperator),
     results: answer.json(samples.TournamentResults[0]),
     log: answer.json(samples.RoundLog[0]),
     usage: (request) =>
@@ -213,6 +234,11 @@ export function sampleAnswers(): Record<Endpoint, AnswerSpec> {
 const ROUTES: readonly [Endpoint, string, RegExp][] = [
   ["models", "GET", new RegExp(`^${API_BASE}/models$`)],
   ["createTournament", "POST", new RegExp(`^${API_BASE}/tournaments$`)],
+  [
+    "stopTournament",
+    "POST",
+    new RegExp(`^${API_BASE}/tournaments/([^/]+)/stop$`),
+  ],
   ["results", "GET", new RegExp(`^${API_BASE}/tournaments/([^/]+)/results$`)],
   ["log", "GET", new RegExp(`^${API_BASE}/rounds/([^/]+)/log$`)],
   ["usage", "GET", new RegExp(`^${API_BASE}/usage$`)],
