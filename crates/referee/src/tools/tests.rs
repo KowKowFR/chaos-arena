@@ -7,11 +7,17 @@ use common::agent_api::{
     DescribeArgs, EventsArgs, LogsArgs, ObjectKind, PodsArgs, PromqlArgs, RolloutHistoryArgs,
     ToolArgs,
 };
-use common::{Diagnosis, FaultKind, RefusalReason, Service, ToolCallId, ToolResult, ToolVerdict};
+use common::{
+    Diagnosis, FaultKind, RefusalReason, Service, ToolCallId, ToolName, ToolResult, ToolVerdict,
+};
+use serde_json::{json, Value};
 
 use super::prometheus::{FakePrometheus, PrometheusError};
 use super::testing::{call, class, context, error_text, healthy, refusal, Class, LogCapture};
-use super::{check, execute, summary, Refusal, ToolOutcome, ToolOutput, MAX_OUTPUT_CHARS};
+use super::{
+    check, execute, storable_args, storable_tool, summary, text, Refusal, ToolOutcome, ToolOutput,
+    MAX_OUTPUT_CHARS,
+};
 use crate::cluster::{ClusterError, FakeCluster, Operation};
 
 fn call_id() -> ToolCallId {
@@ -103,6 +109,64 @@ async fn the_cause_of_a_failure_stays_on_one_line() {
     assert_eq!(
         error_text(&outcome),
         "events failed: rejected by the API server: line one\\nline two\\u{1b}[0m"
+    );
+}
+
+#[test]
+fn a_failure_names_the_tool_and_keeps_its_cause_on_one_line() {
+    let output = ToolOutput::failure(&ToolName::Scale, "no answer\nwithin 25 s\0");
+
+    assert!(output.is_error());
+    assert_eq!(output.text(), "scale failed: no answer\\nwithin 25 s\\u{0}");
+}
+
+#[test]
+fn stored_arguments_have_their_nul_escaped_and_nothing_else_changed() {
+    let sent = json!({
+        "query": "up\u{0}",
+        "service": "tasks",
+        "lines": 50,
+        "previous": false,
+        "pod": null,
+        "nested": { "a\u{0}b": ["x\u{0}", 1, { "deep": "\u{0}\u{0}" }] },
+        "escape": "\u{1b}[2J and \\ stay as sent"
+    });
+
+    let stored = storable_args(sent.as_object().unwrap());
+
+    assert_eq!(
+        Value::Object(stored.clone()),
+        json!({
+            "query": "up\\u{0}",
+            "service": "tasks",
+            "lines": 50,
+            "previous": false,
+            "pod": null,
+            "nested": { "a\\u{0}b": ["x\\u{0}", 1, { "deep": "\\u{0}\\u{0}" }] },
+            "escape": "\u{1b}[2J and \\ stay as sent"
+        })
+    );
+    assert!(!serde_json::to_string(&stored).unwrap().contains("\\u0000"));
+    // The escape of the outputs, exactly.
+    assert_eq!(stored["query"], json!(format!("up{}", text::escape("\0"))));
+    // Arguments without NUL are kept as they are.
+    let clean = json!({ "service": "tasks", "replicas": 3 });
+    assert_eq!(
+        Value::Object(storable_args(clean.as_object().unwrap())),
+        clean
+    );
+}
+
+#[test]
+fn a_stored_tool_name_has_its_nul_escaped() {
+    assert_eq!(
+        storable_tool(&ToolName::from("ex\u{0}ec")),
+        ToolName::Other("ex\\u{0}ec".to_owned())
+    );
+    assert_eq!(storable_tool(&ToolName::Logs), ToolName::Logs);
+    assert_eq!(
+        storable_tool(&ToolName::from("exec")),
+        ToolName::Other("exec".to_owned())
     );
 }
 
