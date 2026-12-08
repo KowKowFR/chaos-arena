@@ -274,7 +274,22 @@ async fn rows_stored_before_migration_0004_get_a_key_of_their_own() {
     };
     let pool = test_db.pool().await;
     db::MIGRATOR.run_to(3, &pool).await.unwrap();
-    seed_rounds(&pool, 1).await;
+    // The columns of version 2, whatever later migrations add.
+    sqlx::query("INSERT INTO tournaments (id, config) VALUES ($1, '{}')")
+        .bind(TOURNAMENT.0)
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO rounds \
+             (id, tournament_id, number, phase, red_score, blue_score, opened_at, phase_since) \
+         VALUES ($1, $2, 1, 'open', 0, 0, now(), now())",
+    )
+    .bind(round_id(1).0)
+    .bind(TOURNAMENT.0)
+    .execute(&pool)
+    .await
+    .unwrap();
     for _ in 0..2 {
         sqlx::query(
             "INSERT INTO llm_calls \
