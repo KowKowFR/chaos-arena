@@ -113,7 +113,7 @@ The build arguments are `REVISION` and `SOURCE`, as for the Rust images; there i
 | User | `101:101` (`nginx`), numeric so that `runAsNonRoot: true` can be verified |
 | Port | `8080`, plain HTTP |
 | File system | nginx writes only under `/tmp` (pid, temporary files, `/tmp/referee.conf`), which must be writable: an `emptyDir` in the cluster, `--tmpfs /tmp` with docker run. Everything else works read-only |
-| `REFEREE_URL` | Where `/api/` goes: `http://<host>:<port>`, without a path (a trailing `/` is dropped). Default: `http://referee.arena-system.svc.cluster.local:8080`, the Service of the referee. Any other form stops the container at start, with a message |
+| `REFEREE_URL` | Where `/api/` goes: `http://<host>:<port>`, without a path (a trailing `/` is dropped). Default: `http://referee.arena-system.svc.cluster.local:8080`, the Service of the referee. A path, another scheme or a character outside a host name and port stops the container at start, with a message |
 | DNS | The host of `REFEREE_URL` is looked up when a request needs it, through the DNS servers of `/etc/resolv.conf`, as written (no search domain: give a full name), and kept 10 s. The container starts and serves the UI while the name does not resolve yet, and follows a new address of the referee without a restart |
 | Content | nginx 1.31 on Alpine, with BusyBox (the entry point is a shell script), and the build output in `/srv/web`. Nothing of `design/`: `design/reference/` holds mockups that never ship |
 | Labels | `org.opencontainers.image.title` (`web`), `.source`, `.revision`, as for the Rust images; `.description`, `.url`, `.version` (the revision) and `.licenses` replace the values the nginx image sets about itself |
@@ -156,7 +156,7 @@ JavaScript, CSS, HTML, JSON and SVG are compressed with gzip for the browsers th
 
 ### Checks in the CI
 
-The `web-image` job of [`ci.yml`](../.github/workflows/ci.yml) runs when `web/Dockerfile`, its ignore file, `web/nginx/`, `web/package.json`, `web/package-lock.json`, `web/.nvmrc`, `web/index.html`, `web/vite.config.ts` or the workflow changes. A pull request that changes only the sources of the app does not run it: the `web` job builds the app on every pull request, and the release workflow builds the image of every merge. The job pushes nothing, logs in to no registry and keeps no cache. It:
+The `web-image` job of [`ci.yml`](../.github/workflows/ci.yml) runs when `web/Dockerfile`, its ignore file, `web/nginx/`, `web/package.json`, `web/package-lock.json`, `web/.nvmrc`, `web/index.html`, `web/vite.config.ts` or the workflow changes. A pull request that changes only the sources of the app does not run it: the `web` job builds the app on every pull request, and the release workflow is to build the image of every merge that changes `web/`, once it declares the image ([below](#what-the-release-workflow-needs)). The job pushes nothing, logs in to no registry and keeps no cache. It:
 
 1. builds the image;
 2. fails if the image is over 20 MB, lacks the build output or the configuration, holds a file of `design/`, runs as root or as a user that is not numeric, has the wrong title or revision label, or builds with another Node major version than `web/.nvmrc`;
