@@ -51,7 +51,7 @@
 //!
 //! | Kind | Intensity (default) | Becomes | Removed by |
 //! | --- | --- | --- | --- |
-//! | `pod_kill` | none | `PodChaos`, `pod-kill`, every pod of the service, no grace period | deleting the object; the kill itself happens once |
+//! | `pod_kill` | none | `PodChaos`, `pod-failure`: the image of every pod of the service swapped for a pause image | deleting the object; Chaos Mesh puts the image back |
 //! | `network_latency` | 200 to 1,000 ms (600) | `NetworkChaos`, `delay` on everything the pods send | deleting the object |
 //! | `packet_loss` | 10 to 60 % (30) | `NetworkChaos`, `loss` on everything the pods send | deleting the object |
 //! | `http_error` | none | `HTTPChaos`, `abort` of the requests on port 8080 and path `/api/*` (`/events` on notifier) | deleting the object |
@@ -105,14 +105,15 @@
 //!
 //! # How a fault ends
 //!
-//! - **During a round, only by removal or by a repair.** The four Chaos Mesh
-//!   faults that last carry a `duration` of the longest possible round plus
-//!   five minutes ([`safety_duration`]), counted by Chaos Mesh from the
-//!   creation of the object. None can stop while the round is played.
+//! - **During a round, only by removal or by a repair.** The six Chaos Mesh
+//!   faults carry a `duration` of the longest possible round plus five
+//!   minutes ([`safety_duration`]), counted by Chaos Mesh from the creation
+//!   of the object. None can stop while the round is played.
 //! - **After a crash of the referee, by itself.** That `duration` is also
 //!   the safety net: a forgotten object stops injecting at its deadline, and
-//!   [`remove_chaos`] finds it by label at the next cleanup. `pod_kill` has
-//!   no duration because it has nothing to stop.
+//!   [`remove_chaos`] finds it by label at the next cleanup. The referee runs
+//!   that cleanup when it starts, so a redeployment of the referee lifts
+//!   whatever fault was in place (seen on the staging cluster).
 //! - **The two deployment faults have no deadline.** A forgotten one stays
 //!   until its [`Injection`] is removed or the deployments are restored from
 //!   Git, which is what the cleanup of a round does.

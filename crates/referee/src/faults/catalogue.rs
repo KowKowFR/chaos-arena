@@ -333,33 +333,41 @@ const CHAOS_REPAIR_NOTE: &str = "Chaos Mesh picks its target pods once, when the
 fn pod_kill() -> FaultSpec {
     FaultSpec {
         kind: FaultKind::PodKill,
-        effect: "Kills every pod of the target service at once, without a grace period. The \
-            deployment then creates new pods."
+        effect: "Kills the service in every pod of the target: the container is stopped and \
+            replaced by one that serves nothing, in the same pods, until the fault ends. The \
+            pods stay down; the deployment does not replace them."
             .to_owned(),
         targets: every_service(),
         intensity: None,
-        technique: "Chaos Mesh `PodChaos`, action `pod-kill`, mode `all`, grace period 0."
+        technique: "Chaos Mesh `PodChaos`, action `pod-failure`, mode `all`: the image of the \
+            container is swapped for a pause image."
             .to_owned(),
-        removal: "The kill happens once, when the object is created. The referee deletes the \
-            object; there is nothing to undo on the pods."
+        removal: "The referee deletes the Chaos Mesh object; Chaos Mesh puts the image of the \
+            service back and the container restarts with it. Left alone, the object stops by \
+            itself a few minutes after the longest possible round."
             .to_owned(),
         expected: Expectation {
-            slo: "Error rate: a burst of failed requests until the new pods are ready, a few \
-                seconds. It can be over before Blue looks."
+            slo: "Red within 10 s and for the whole fault. Error rate 1 on `gateway` (nothing \
+                is served) and on `tasks` (the gateway stops being ready with it); on \
+                `notifier` every creation fails after the 2 s timeout of `tasks`: error rate \
+                about 0.2 and p95 above 2 s."
                 .to_owned(),
-            pods: "Every pod of the service has a new name, an age of a few seconds and no \
-                restart."
+            pods: "Same names, not ready, the container restarting or waiting in a back-off; \
+                its image is no longer the one of the deployment."
                 .to_owned(),
-            events: "`Killing` on the old pods, `SuccessfulCreate` on the ReplicaSet, then \
-                `Scheduled`, `Pulled` and `Started` on the new pods."
+            events: "`Killing` (container definition changed) on the pods, then `Unhealthy`, \
+                `Failed` and `BackOff` for as long as the fault lasts."
                 .to_owned(),
-            logs: "The logs of the service start at the boot of the new pods. Its callers log \
-                failed connections for the time of the outage."
+            logs: "The service stops logging. Its callers log failed connections for the whole \
+                fault."
                 .to_owned(),
         },
-        repairs: Vec::new(),
-        repair_note: "Nothing to repair: the deployment recreates its pods. Blue only has to \
-            name the fault."
+        repairs: vec![ToolName::Restart, ToolName::Scale],
+        repair_note: "Chaos Mesh picks its target pods once, when the fault is created: pods \
+            created later run the image of the deployment. `restart` replaces the failed pods, \
+            which ends the fault. `scale` up adds healthy pods next to the failed ones, which \
+            are not ready and get no traffic: the service answers again. Otherwise the fault \
+            is lifted by the referee on a correct diagnosis."
             .to_owned(),
     }
 }
@@ -729,7 +737,10 @@ mod tests {
         let catalogue = Catalogue::standard();
         let repairs = |kind| catalogue.spec(kind).unwrap().repairs.clone();
 
-        assert_eq!(repairs(FaultKind::PodKill), []);
+        assert_eq!(
+            repairs(FaultKind::PodKill),
+            [ToolName::Restart, ToolName::Scale]
+        );
         assert_eq!(repairs(FaultKind::NetworkLatency), [ToolName::Restart]);
         assert_eq!(repairs(FaultKind::PacketLoss), [ToolName::Restart]);
         assert_eq!(repairs(FaultKind::HttpError), [ToolName::Restart]);
@@ -790,7 +801,7 @@ mod tests {
         assert_eq!(value["faults"][7]["kind"], json!("scale_to_zero"));
         assert_eq!(value["faults"][7]["intensity"], json!(null));
         assert_eq!(value["faults"][7]["repairs"], json!(["scale"]));
-        assert_eq!(value["faults"][0]["repairs"], json!([]));
+        assert_eq!(value["faults"][0]["repairs"], json!(["restart", "scale"]));
     }
 
     #[test]

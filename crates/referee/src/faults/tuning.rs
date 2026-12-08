@@ -106,10 +106,6 @@ pub const MEMORY_STRESS_MIB: Bounds = Bounds {
     default: 512,
 };
 
-/// Grace period of `pod_kill`, in seconds. Zero kills at once, so the
-/// requests in flight fail instead of being drained.
-pub const POD_KILL_GRACE_PERIOD_S: u32 = 0;
-
 /// The TCP port the three services listen on (their default `LISTEN_ADDR`).
 /// `http_error` intercepts that port.
 pub const SERVICE_PORT: u16 = 8080;

@@ -247,7 +247,7 @@ pub async fn plan(
     let expires_after_s = safety_duration(max_round_duration).as_secs();
 
     let change = match attack.kind() {
-        FaultKind::PodKill => Change::Chaos(ChaosFault::PodKill),
+        FaultKind::PodKill => Change::Chaos(ChaosFault::PodKill { expires_after_s }),
         FaultKind::NetworkLatency => Change::Chaos(ChaosFault::NetworkLatency {
             latency_ms: intensity(tuning::NETWORK_LATENCY_MS.default),
             expires_after_s,
@@ -777,13 +777,8 @@ mod tests {
                 "{kind}"
             );
             // The fault outlives the ten minutes of the longest round by the
-            // safety margin; a kill happens once and has no lifetime.
-            let duration = object.spec.get("duration");
-            if kind == FaultKind::PodKill {
-                assert_eq!(duration, None);
-            } else {
-                assert_eq!(duration, Some(&json!("900s")), "{kind}");
-            }
+            // safety margin.
+            assert_eq!(object.spec.get("duration"), Some(&json!("900s")), "{kind}");
         }
     }
 
@@ -1545,7 +1540,7 @@ mod tests {
         );
         assert_eq!(
             record(&killed),
-            json!({ "round": ROUND, "target": "tasks", "kind": "pod_kill" })
+            json!({ "round": ROUND, "target": "tasks", "kind": "pod_kill", "expires_after_s": 900 })
         );
         assert_eq!(
             record(&bad_config),
@@ -1604,8 +1599,9 @@ mod tests {
         let records = [
             // A deployment fault with the parameters of a chaos fault.
             json!({ "round": ROUND, "target": "tasks", "kind": "scale_to_zero", "expires_after_s": 900 }),
-            // A chaos fault without its parameter.
+            // A chaos fault without its parameter, or without its lifetime.
             json!({ "round": ROUND, "target": "tasks", "kind": "network_latency", "expires_after_s": 900 }),
+            json!({ "round": ROUND, "target": "tasks", "kind": "pod_kill" }),
             json!({ "round": ROUND, "target": "tasks", "kind": "disk_full" }),
             json!({ "round": ROUND, "target": "postgres", "kind": "pod_kill" }),
             json!({ "round": ROUND, "target": "tasks" }),
