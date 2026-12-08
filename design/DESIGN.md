@@ -41,10 +41,12 @@ See `tokens.css`. Summary:
 | `--bd` | `#E6E7EA` | `#25272E` | Borders, grid lines |
 | `--tx` | `#0B0C0F` | `#EDEEF0` | Text, primary button |
 | `--mu` | `#5B616E` | `#9BA1AD` | Secondary text |
-| `--re` | `#E5484D` | `#FF6369` | Red side, errors |
-| `--bl` | `#3E63DD` | `#7C9CFF` | Blue side, main series |
-| `--gr` | `#2F9E68` | `#4CC38A` | Healthy, allowed |
-| `--am` | `#C9761F` | `#F0A04B` | Thresholds, sample data |
+| `--re` | `#BA162A` | `#FF6369` | Red side, errors |
+| `--bl` | `#3456CF` | `#7C9CFF` | Blue side, main series |
+| `--gr` | `#036F44` | `#4CC38A` | Healthy, allowed |
+| `--am` | `#925001` | `#F0A04B` | Thresholds, sample data |
+
+**Light accents, changed on 2026-12-08.** The light values of `--re`, `--bl`, `--gr` and `--am` were `#E5484D`, `#3E63DD`, `#2F9E68` and `#C9761F`. As text they missed the 4.5:1 of §1: red, green and amber measured 3.0–3.9:1 on the surfaces, and all four 2.6–4.3:1 on their 14 % tints (badges, terminal tags). Each keeps its hue (OKLCH 23°, 267°, 158°, 60°) and is darker (OKLCH lightness 63, 54, 62, 64 → 51, 50, 48, 50), just enough to pass 4.5:1 as text on `--bg`, `--sf` and `--sf2` and on its own tints over them, with a small margin for 8-bit rounding. `--reS` and `--blS` follow the new values at the same alpha. The dark theme is unchanged. `web/src/styles/contrast.test.ts` checks every pairing in both themes: text 4.5:1, large text and graphics (lines, dots, chips) 3:1. The logo files in `logo/` keep the original red and blue; the mark drawn in the app follows the tokens.
 
 **Typography**: Geist for UI, Geist Mono for numbers in tables, logs, commands, clocks and model ids. Use `font-variant-numeric: tabular-nums` for counters.
 
