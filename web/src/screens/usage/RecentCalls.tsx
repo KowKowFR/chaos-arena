@@ -2,9 +2,10 @@ import { useId } from "react";
 import { messages } from "../../i18n/index.ts";
 import { useCycle } from "../../motion/useTicker.ts";
 import type { UsageCall } from "../../types/index.ts";
+import { Badge } from "../../ui/Badge.tsx";
 import { Card } from "../../ui/Card.tsx";
 import { classNames } from "../../ui/classNames.ts";
-import { formatCount } from "../../ui/format.ts";
+import { formatCount, formatUsd } from "../../ui/format.ts";
 import blocks from "./blocks.module.css";
 import { formatTime, tokensOf } from "./format.ts";
 import type { ModelNames } from "./models.ts";
@@ -50,6 +51,9 @@ function RotatingCalls({ calls, nameOf, rotate }: RotatingCallsProps) {
           <span className={`tabular-nums ${styles.tokens}`}>
             {t.calls.tokens(formatCount(tokensOf(call.usage)))}
           </span>
+          <span className={`tabular-nums ${styles.cost}`}>
+            {formatUsd(call.usage.cost_micro_usd)}
+          </span>
         </li>
       ))}
     </ol>
@@ -70,7 +74,8 @@ interface RecentCallsProps {
  * Recent calls (design/DESIGN.md §6.7): the latest model calls of the
  * period, rotating as in the mockup. A usage record has no label (what the
  * agent was doing), so a row names the side, the model and the tokens
- * (docs/read-api.md, open point 24).
+ * (docs/read-api.md, open point 24), then what the call cost: the agent's
+ * estimate, under the amber badge of the title.
  *
  * The rotation is not announced: the moving rows are hidden from assistive
  * technology, which gets every call, newest first, in a list that only
@@ -91,11 +96,18 @@ export function RecentCalls({ calls, names, live, rotate }: RecentCallsProps) {
         <h2 id={titleId} className={blocks.title}>
           {t.calls.title}
         </h2>
-        {live && (
-          <span className={`ca-live ${styles.liveDot}`}>
-            <span className={blocks.visuallyHidden}>{t.calls.live}</span>
-          </span>
-        )}
+        <span className={styles.status}>
+          {newest !== undefined && (
+            <Badge tone="amber" className={blocks.estimate}>
+              {t.estimate}
+            </Badge>
+          )}
+          {live && (
+            <span className={`ca-live ${styles.liveDot}`}>
+              <span className={blocks.visuallyHidden}>{t.calls.live}</span>
+            </span>
+          )}
+        </span>
       </div>
       {newest === undefined ? (
         <p className={blocks.empty}>{t.calls.empty}</p>
@@ -114,6 +126,7 @@ export function RecentCalls({ calls, names, live, rotate }: RecentCallsProps) {
                   t.sides[call.usage.side],
                   nameOf(call.usage.model),
                   formatCount(tokensOf(call.usage)),
+                  formatUsd(call.usage.cost_micro_usd),
                   formatTime(call.at),
                 )}
               </li>

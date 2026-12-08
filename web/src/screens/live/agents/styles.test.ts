@@ -150,4 +150,19 @@ describe("agent numbers against the mockup", () => {
     expect(rule(stats, ".value")).toContain("font-size: 14px");
     expect(rule(stats, ".value")).toContain("margin: 3px 0 0");
   });
+
+  it("cost of the round: a row across the columns under a 1 px rule", () => {
+    const cost = rule(stats, ".cost");
+
+    expect(cost).toContain("grid-column: 1 / -1");
+    expect(cost).toContain("justify-content: space-between");
+    expect(cost).toContain("border-top: 1px solid var(--bd)");
+    // The metrics of the numbers above: a muted 11.5 px label, and the
+    // amount on one line beside it rather than under it.
+    expect(rule(stats, ".costLabel")).toContain("font-size: 11.5px");
+    expect(rule(stats, ".costLabel")).toContain("color: var(--mu)");
+    expect(rule(stats, ".costValue")).toContain("margin: 0");
+    expect(rule(stats, ".costValue")).toContain("white-space: nowrap");
+    expect(rule(stats, "span.estimate")).toContain("font-size: 11px");
+  });
 });

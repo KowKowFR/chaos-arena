@@ -48,7 +48,7 @@ const pairings: Record<Use, Record<string, string>> = {
     "--am on --bg + --am 14%":
       "Live header, home hero: sample badge; Blue's searches: promql tag",
     "--am on --sf + --am 14%":
-      "sample and estimate badges in cards (sidebar, home, new match, live)",
+      "sample and estimate badges in cards (sidebar, home, new match, live, usage)",
     "--tx on --bg": "text on the page",
     "--tx on --sf": "text in cards",
     "--tx on --sf2": "text on insets, terminals, selected sidebar link",

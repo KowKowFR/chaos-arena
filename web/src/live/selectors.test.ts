@@ -8,6 +8,7 @@ import {
   event,
   finished,
   opened,
+  pricedUsage,
   score,
   slo,
   text,
@@ -16,6 +17,7 @@ import {
 } from "./fixtures.ts";
 import {
   selectAgent,
+  selectAgentCost,
   selectAgentModel,
   selectAgentText,
   selectAgentUsage,
@@ -160,6 +162,7 @@ describe("selectors of a round", () => {
     expect(selectAgentText(ROUND_7, "red")(state)).toBe("");
     expect(selectAgentModel(ROUND_7, "blue")(state)).toBe("claude-blue");
     expect(selectAgentUsage(ROUND_7, "blue")(state)?.inputTokens).toBe(1000);
+    expect(selectAgentCost(ROUND_7, "blue")(state)).toBe(5000);
     expect(selectToolCalls(ROUND_7, "blue")(state)).toHaveLength(2);
     expect(selectAllowedToolCalls(ROUND_7, "blue")(state)).toBe(1);
     expect(selectRefusedToolCalls(ROUND_7, "blue")(state)).toBe(1);
@@ -198,6 +201,7 @@ describe("selectors of a round", () => {
       expect(selectAgentText(id, "blue")(state)).toBe("");
       expect(selectAgentModel(id, "blue")(state)).toBeNull();
       expect(selectAgentUsage(id, "blue")(state)).toBeNull();
+      expect(selectAgentCost(id, "blue")(state)).toBeNull();
       expect(selectAllowedToolCalls(id, "blue")(state)).toBe(0);
       expect(selectRefusedToolCalls(id, "blue")(state)).toBe(0);
       expect(selectLatestSlo(id)(state)).toBeNull();
@@ -212,6 +216,65 @@ describe("selectors of a round", () => {
       expect(selectPhases(id)(state)).toBe(selectPhases(id)(state));
       expect(selectDiagnoses(id)(state)).toBe(selectDiagnoses(id)(state));
     }
+  });
+});
+
+describe("selectAgentCost: what a side's calls cost in a round", () => {
+  it("adds up the estimates of the side's calls, and nothing else", () => {
+    const state = stateAfter([
+      opened(1),
+      pricedUsage(2, "red", 120_000),
+      pricedUsage(3, "blue", 250_000),
+      text(4, "blue", "Which service is slow?"),
+      toolCall(5, "call-5"),
+      pricedUsage(6, "blue", 170_000),
+    ]);
+
+    expect(selectAgentCost(ROUND_7, "red")(state)).toBe(120_000);
+    expect(selectAgentCost(ROUND_7, "blue")(state)).toBe(420_000);
+  });
+
+  it("is zero for a side that made no call yet", () => {
+    const state = stateAfter([opened(1), pricedUsage(2, "blue", 9000)]);
+
+    expect(selectAgentCost(ROUND_7, "red")(state)).toBe(0);
+  });
+
+  it("starts from zero in the next round", () => {
+    const state = stateAfter([
+      opened(1),
+      pricedUsage(2, "red", 120_000),
+      pricedUsage(3, "blue", 420_000),
+      finished(4),
+      opened(5, ROUND_8, 8),
+    ]);
+
+    expect(selectCurrentRoundId(state)).toBe(ROUND_8);
+    expect(selectAgentCost(ROUND_8, "red")(state)).toBe(0);
+    expect(selectAgentCost(ROUND_8, "blue")(state)).toBe(0);
+    // The round over keeps what it cost.
+    expect(selectAgentCost(ROUND_7, "blue")(state)).toBe(420_000);
+  });
+
+  it("counts a late report in the round the call was made for", () => {
+    const state = stateAfter([
+      opened(1),
+      finished(2),
+      opened(3, ROUND_8, 8),
+      pricedUsage(4, "blue", 30_000, ROUND_7, { roundId: ROUND_8 }),
+      pricedUsage(5, "blue", 7000, ROUND_8),
+    ]);
+
+    expect(selectAgentCost(ROUND_8, "blue")(state)).toBe(7000);
+    expect(selectAgentCost(ROUND_7, "blue")(state)).toBe(30_000);
+  });
+
+  it("counts a call once when the stream sends it again", () => {
+    const call = pricedUsage(2, "blue", 30_000);
+
+    const state = stateAfter([opened(1), call, call]);
+
+    expect(selectAgentCost(ROUND_7, "blue")(state)).toBe(30_000);
   });
 });
 
