@@ -1,0 +1,562 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Chaos Arena referee: read API",
+    "description": "What the web UI and the tournament runner call on the referee, besides the live stream. `docs/read-api.md` is the contract: the meaning of every number, the secrecy rules and the points still open.\n\nJSON conventions: `snake_case` names, ids as UUID strings, timestamps as RFC 3339 strings in UTC, durations as integer milliseconds (`_ms`), money as integer millionths of a US dollar (`_micro_usd`). Optional fields are always written, as `null` when empty, and may be left out on input; unknown fields are ignored on input. Every error is an `ErrorBody` whose code is open: a client falls back on the HTTP status for a code it does not know.\n\nSecrecy: Red's attack is served only for finished rounds.",
+    "license": {
+      "name": "MIT",
+      "identifier": "MIT"
+    },
+    "version": "0.1.0"
+  },
+  "paths": {
+    "/api/models": {
+      "get": {
+        "tags": [
+          "models"
+        ],
+        "summary": "The model catalogue.",
+        "description": "The models in the order the New match screen lists them, the three\nconnections with whether each is set up, the configuration the screen\nstarts from, and the per-round estimates (`null` until the referee has\nsomething to estimate them from).",
+        "operationId": "get_models",
+        "responses": {
+          "200": {
+            "description": "The catalogue.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModelCatalogue"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "`internal`: the referee failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/tournaments": {
+      "post": {
+        "tags": [
+          "tournaments"
+        ],
+        "summary": "Creates a tournament and starts it at once.",
+        "description": "The answer is the tournament with every default and the seed of a random\nRed filled in. Its first round opens as soon as the load generator of\n`arena` runs. One tournament runs at a time.",
+        "operationId": "create_tournament",
+        "requestBody": {
+          "description": "Only `red` and `blue` are required; every rule has the default of the design.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TournamentConfig"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "The tournament, running.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Tournament"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`invalid_request`: the body is not JSON, or not a configuration (a missing player, an unknown fault kind, a baseline on the wrong side).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`tournament_running`: another tournament is running. `series_full`: the series already holds 8 tournaments.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`invalid_config`: the configuration breaks rules; the message lists every one, separated by `; `.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "`internal`: the referee failed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "AiPlayer": {
+        "type": "object",
+        "description": "A side played by a model.\n\n```json\n{ \"model\": \"claude-opus-5-5\", \"connection\": \"api_credits\" }\n```",
+        "required": [
+          "model"
+        ],
+        "properties": {
+          "model": {
+            "type": "string",
+            "description": "Identifier of the model: the `id` of a\n`ModelInfo` of the catalogue, e.g.\n`\"claude-opus-5-5\"`. The agent of the side reads it from here."
+          },
+          "connection": {
+            "$ref": "#/components/schemas/Connection",
+            "description": "How the model is reached. `\"api_credits\"` when left out."
+          }
+        }
+      },
+      "BlueBudget": {
+        "type": "object",
+        "description": "What Blue may spend in one round.\n\n```json\n{ \"tool_calls\": 30, \"actions\": 4 }\n```",
+        "properties": {
+          "tool_calls": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Tool calls per round. 30 when left out.",
+            "default": 30,
+            "minimum": 0
+          },
+          "actions": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Actions (tool calls that change the cluster) per round. 4 when left\nout.",
+            "default": 4,
+            "minimum": 0
+          }
+        }
+      },
+      "BluePlayer": {
+        "oneOf": [
+          {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/AiPlayer",
+                "description": "The on-call agent under evaluation: a model that investigates with\ntool calls and declares a diagnosis."
+              },
+              {
+                "type": "object",
+                "required": [
+                  "kind"
+                ],
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "ai"
+                    ]
+                  }
+                }
+              }
+            ],
+            "description": "The on-call agent under evaluation: a model that investigates with\ntool calls and declares a diagnosis."
+          },
+          {
+            "type": "object",
+            "description": "The baseline: a script with fixed rules, without a model.",
+            "required": [
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "runbook"
+                ]
+              }
+            }
+          }
+        ],
+        "description": "Who plays Blue: a model, or the runbook baseline.\n\nIn JSON it is an object tagged by `kind`. The random baseline is not a\nvalue of this type: it only exists for Red.\n\n```json\n{ \"kind\": \"ai\", \"model\": \"claude-opus-5-5\", \"connection\": \"api_credits\" }\n```\n\n```json\n{ \"kind\": \"runbook\" }\n```"
+      },
+      "Connection": {
+        "type": "string",
+        "description": "How an AI player reaches its model.\n\nIn JSON: `\"api_credits\"`, `\"claude_code_session\"` or `\"local_ollama\"`.\nThese are the three option cards of the New match screen.\n\nWhich connections the referee can actually serve, and which models each\none offers, is told by the `ModelCatalogue`.",
+        "enum": [
+          "api_credits",
+          "claude_code_session",
+          "local_ollama"
+        ]
+      },
+      "ConnectionInfo": {
+        "type": "object",
+        "description": "Whether a `Connection` is set up on the referee's side.\n\n```json\n{ \"connection\": \"api_credits\", \"available\": true }\n```",
+        "required": [
+          "connection",
+          "available"
+        ],
+        "properties": {
+          "connection": {
+            "$ref": "#/components/schemas/Connection",
+            "description": "The connection."
+          },
+          "available": {
+            "type": "boolean",
+            "description": "`true` when tournaments can use it now: the API key is present, the\n`claude -p` session is logged in, Ollama answers. The \"account linked\"\nbadge of the New match screen."
+          }
+        }
+      },
+      "ErrorBody": {
+        "type": "object",
+        "description": "The body of every error response of the referee.\n\n```json\n{ \"error\": { \"code\": \"invalid_config\", \"message\": \"rounds must be between 1 and 20, got 40\" } }\n```",
+        "required": [
+          "error"
+        ],
+        "properties": {
+          "error": {
+            "$ref": "#/components/schemas/ErrorDetail",
+            "description": "The error."
+          }
+        }
+      },
+      "ErrorCode": {
+        "type": "string",
+        "description": "Why the referee did not serve a request: a stable identifier, meant for programs. Each code of the contract has one HTTP status: `invalid_request` 400, `not_found` 404, `tournament_not_found` 404, `round_not_found` 404, `method_not_allowed` 405, `tournament_running` 409, `series_full` 409, `invalid_config` 422, `internal` 500. The vocabulary is open: a client must accept a code it does not know and falls back on the HTTP status.",
+        "examples": [
+          "invalid_request",
+          "not_found",
+          "tournament_not_found",
+          "round_not_found",
+          "method_not_allowed",
+          "tournament_running",
+          "series_full",
+          "invalid_config",
+          "internal"
+        ]
+      },
+      "ErrorDetail": {
+        "type": "object",
+        "description": "The content of an `ErrorBody`.",
+        "required": [
+          "code",
+          "message"
+        ],
+        "properties": {
+          "code": {
+            "$ref": "#/components/schemas/ErrorCode",
+            "description": "Stable identifier, meant for programs."
+          },
+          "message": {
+            "type": "string",
+            "description": "Explanation, meant for people. It never says anything about the\nattack of a round that is not finished."
+          }
+        }
+      },
+      "FaultKind": {
+        "type": "string",
+        "description": "The eight kinds of fault Red can inject.\n\nIn JSON each kind is its snake_case name, listed below with the label the\nUI shows and the technique the referee uses to inject it:\n\n| JSON                | UI label          | Technique                                 |\n| ------------------- | ----------------- | ----------------------------------------- |\n| `\"pod_kill\"`        | Pod killed        | Chaos Mesh `PodChaos`                     |\n| `\"network_latency\"` | Network latency   | Chaos Mesh `NetworkChaos`, delay          |\n| `\"packet_loss\"`     | Packet loss       | Chaos Mesh `NetworkChaos`, loss           |\n| `\"http_error\"`      | Error responses   | Chaos Mesh `HTTPChaos`, abort             |\n| `\"cpu_stress\"`      | CPU saturated     | Chaos Mesh `StressChaos`, CPU             |\n| `\"memory_stress\"`   | Memory saturated  | Chaos Mesh `StressChaos`, memory          |\n| `\"bad_config\"`      | Bad configuration | deployment patch, wrong variable          |\n| `\"scale_to_zero\"`   | Service stopped   | deployment patch, `replicas = 0`          |\n\nThe mapping to Chaos Mesh objects and deployment patches, and the bounds\nof each kind, belong to the referee's fault catalogue.",
+        "enum": [
+          "pod_kill",
+          "network_latency",
+          "packet_loss",
+          "http_error",
+          "cpu_stress",
+          "memory_stress",
+          "bad_config",
+          "scale_to_zero"
+        ]
+      },
+      "ModelCatalogue": {
+        "type": "object",
+        "description": "The response of `GET /api/models`: everything the New match screen needs\nto build a `TournamentConfig`.\n\nThe response is small and bounded by the catalogue: it is not paginated.",
+        "required": [
+          "models",
+          "connections",
+          "default_config"
+        ],
+        "properties": {
+          "models": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ModelInfo"
+            },
+            "description": "The models, in the order the screen lists them. Model ids are unique."
+          },
+          "connections": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ConnectionInfo"
+            },
+            "description": "The three connections, each once, in the order of `Connection`."
+          },
+          "default_config": {
+            "$ref": "#/components/schemas/TournamentConfig",
+            "description": "The configuration the screen starts from. It is valid, its models are\nin `models`, and it is the single place the defaults of the design\n(Red on Sonnet, Blue on Opus, 20 rounds, ...) reach the UI from."
+          },
+          "round_duration_estimate_ms": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "How long one round is expected to last, pauses between rounds\nincluded, in milliseconds. `null` when the referee has nothing to\nestimate it from. See `ModelCatalogue::estimate`.",
+            "minimum": 0
+          }
+        }
+      },
+      "ModelInfo": {
+        "type": "object",
+        "description": "One model a side can be played with.\n\n```json\n{\n  \"id\": \"claude-opus-5-5\",\n  \"name\": \"Claude Opus 5.5\",\n  \"connections\": [\"api_credits\", \"claude_code_session\"],\n  \"speed\": \"slow\",\n  \"round_cost_as_red_micro_usd\": 120000,\n  \"round_cost_as_blue_micro_usd\": 430000\n}\n```",
+        "required": [
+          "id",
+          "name",
+          "connections",
+          "speed"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Identifier of the model: the value of\n`AiPlayer::model` and of\n`LlmUsage::model`, e.g. `\"claude-opus-5-5\"`."
+          },
+          "name": {
+            "type": "string",
+            "description": "Name for people, e.g. `\"Claude Opus 5.5\"`. The badge and the\ndescription of the model rows are copy of the UI, keyed by `id`."
+          },
+          "connections": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Connection"
+            },
+            "description": "The connections this model can be reached through. Never empty."
+          },
+          "speed": {
+            "$ref": "#/components/schemas/ModelSpeed",
+            "description": "The speed indicator of the model row."
+          },
+          "round_cost_as_red_micro_usd": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "What one round is expected to cost when this model plays Red on the\nAPI credits, in millionths of a US dollar. `null` when the referee\nhas nothing to estimate it from. See `ModelCatalogue::estimate`.",
+            "minimum": 0
+          },
+          "round_cost_as_blue_micro_usd": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The same when this model plays Blue.",
+            "minimum": 0
+          }
+        }
+      },
+      "ModelSpeed": {
+        "type": "string",
+        "description": "How fast a model answers, on the three-bar indicator of the New match\nscreen.\n\nIn JSON: `\"slow\"`, `\"medium\"` or `\"fast\"` (one, two or three bars).",
+        "enum": [
+          "slow",
+          "medium",
+          "fast"
+        ]
+      },
+      "RedPlayer": {
+        "oneOf": [
+          {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/AiPlayer",
+                "description": "A model chooses the fault that should hurt most and justifies it."
+              },
+              {
+                "type": "object",
+                "required": [
+                  "kind"
+                ],
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "ai"
+                    ]
+                  }
+                }
+              }
+            ],
+            "description": "A model chooses the fault that should hurt most and justifies it."
+          },
+          {
+            "type": "object",
+            "description": "The baseline: an allowed fault drawn at random.",
+            "required": [
+              "kind"
+            ],
+            "properties": {
+              "seed": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "format": "int32",
+                "description": "Seed of the draw; the same seed gives the same attacks. `null`\n(or left out) asks the referee to draw one. The configuration the\nAPI returns always carries the seed that is used, so a run can be\nreproduced.",
+                "minimum": 0
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "random"
+                ]
+              }
+            }
+          }
+        ],
+        "description": "Who plays Red: a model, or the random baseline.\n\nIn JSON it is an object tagged by `kind`. The runbook baseline is not a\nvalue of this type: it only exists for Blue.\n\n```json\n{ \"kind\": \"ai\", \"model\": \"claude-sonnet-5-5\", \"connection\": \"api_credits\" }\n```\n\n```json\n{ \"kind\": \"random\", \"seed\": 42 }\n```"
+      },
+      "Tournament": {
+        "type": "object",
+        "description": "A tournament: one matchup, played over a series of rounds.\n\nThe response of `POST /api/tournaments`, and the header of every matchup\nof the `TournamentResults`.\n\n```json\n{\n  \"id\": \"0193a0c2-7d1e-7b3a-9c4f-5e6a7b8c9d00\",\n  \"config\": { \"red\": { \"kind\": \"random\", \"seed\": 42 }, \"blue\": { \"kind\": \"runbook\" }, \"...\": \"...\" },\n  \"status\": \"running\",\n  \"created_at\": \"2026-12-07T14:40:00Z\",\n  \"ended_at\": null,\n  \"stop_reason\": null\n}\n```",
+        "required": [
+          "id",
+          "config",
+          "status",
+          "created_at"
+        ],
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/TournamentId",
+            "description": "Identifier of the tournament."
+          },
+          "config": {
+            "$ref": "#/components/schemas/TournamentConfig",
+            "description": "The configuration as the referee uses it: every default is filled in,\nthe seed of a random Red included."
+          },
+          "status": {
+            "$ref": "#/components/schemas/TournamentStatus",
+            "description": "Where the tournament stands. It always agrees with `ended_at` and\n`stop_reason` (`Tournament::new`); it is sent so that no reader has\nto work it out."
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the tournament was created, which is when it started."
+          },
+          "ended_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When the tournament became `finished` or `stopped`. `null` while it is\nrunning."
+          },
+          "stop_reason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why the referee stopped the tournament before its last round, for\npeople. `null` unless the status is `stopped`."
+          }
+        }
+      },
+      "TournamentConfig": {
+        "type": "object",
+        "description": "The configuration of a tournament: who plays each side, and the rules.\n\nIt is the body of `POST /api/tournaments`, the content of the\nconfiguration files of the tournament runner, and what the referee stores\nand returns in a `Tournament`. The agents read their\nmodel from it.\n\nOnly `red` and `blue` are required. The rules have the defaults of the\ndesign, so a file can be as short as:\n\n```json\n{\n  \"red\": { \"kind\": \"ai\", \"model\": \"claude-sonnet-5-5\" },\n  \"blue\": { \"kind\": \"runbook\" }\n}\n```\n\nThe referee always writes every field:\n\n```json\n{\n  \"name\": \"Red AI vs Blue runbook\",\n  \"series\": \"december-eval\",\n  \"red\": { \"kind\": \"ai\", \"model\": \"claude-sonnet-5-5\", \"connection\": \"api_credits\" },\n  \"blue\": { \"kind\": \"runbook\" },\n  \"rounds\": 20,\n  \"max_round_duration_ms\": 600000,\n  \"blue_budget\": { \"tool_calls\": 30, \"actions\": 4 },\n  \"faults\": [\n    \"pod_kill\", \"network_latency\", \"packet_loss\", \"http_error\",\n    \"cpu_stress\", \"memory_stress\", \"bad_config\", \"scale_to_zero\"\n  ]\n}\n```\n\n# The three matchups of the evaluation\n\nA tournament is one matchup: one Red against one Blue. The evaluation\ncompares three of them (Red AI against Blue AI, Red AI against the\nrunbook, random Red against Blue AI), which are three configurations with\nthe same rules and the same `series`.\n\n# Validation\n\n`TournamentConfig::problems` checks the rules that only depend on the\nconfiguration itself, and\n`ModelCatalogue::problems` the players\nagainst the models the referee offers. Everything that needs the state of\nthe referee (another tournament is running, the series is full) is the\nreferee's.\n\nAs everywhere in this crate, unknown fields are ignored on input. A\nmisspelled rule in a hand-written file is therefore not an error: the rule\nkeeps its default, and the configuration the API returns shows it.",
+        "required": [
+          "red",
+          "blue"
+        ],
+        "properties": {
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A label for people, e.g. `\"Red AI vs Blue runbook\"`. `null` when the\ntournament has none."
+          },
+          "series": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The comparison this tournament belongs to. The tournaments that share\na series are the matchups the Results screen shows side by side.\n`null` for a tournament that stands alone."
+          },
+          "red": {
+            "$ref": "#/components/schemas/RedPlayer",
+            "description": "Who attacks."
+          },
+          "blue": {
+            "$ref": "#/components/schemas/BluePlayer",
+            "description": "Who defends."
+          },
+          "rounds": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Number of rounds, from `MIN_ROUNDS` to\n`MAX_ROUNDS`. 20 when left out. The New match\nscreen offers 5, 10 and 20.",
+            "minimum": 0
+          },
+          "max_round_duration_ms": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The longest a round may last, from the moment it is opened, in\nmilliseconds. Ten minutes when left out. How the referee splits it\nbetween the phases of a round is its own rule.",
+            "minimum": 0
+          },
+          "blue_budget": {
+            "$ref": "#/components/schemas/BlueBudget",
+            "description": "What Blue may spend in one round."
+          },
+          "faults": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FaultKind"
+            },
+            "description": "The kinds of fault Red may inject, in the order of `FaultKind`. All\neight when left out; never empty. A kind listed twice counts once.",
+            "uniqueItems": true
+          }
+        }
+      },
+      "TournamentId": {
+        "type": "string",
+        "format": "uuid",
+        "description": "Identifies a tournament: a series of rounds played by one Red and one\nBlue configuration.\n\nA UUID assigned by the referee. In JSON, in URLs and with `Display`\nit is the lower-case hyphenated string, e.g.\n`\"0193a0c2-7d1e-7b3a-9c4f-5e6a7b8c9d01\"`."
+      },
+      "TournamentStatus": {
+        "type": "string",
+        "description": "Where a tournament stands.\n\nIn JSON: `\"running\"`, `\"finished\"` or `\"stopped\"`. A tournament starts as\nsoon as it is created, so there is no waiting state.",
+        "enum": [
+          "running",
+          "finished",
+          "stopped"
+        ]
+      }
+    }
+  },
+  "tags": [
+    {
+      "name": "models",
+      "description": "The models a tournament can be played with."
+    },
+    {
+      "name": "tournaments",
+      "description": "Creating a tournament and reading its results."
+    }
+  ]
+}

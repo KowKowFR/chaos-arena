@@ -11,7 +11,8 @@ anyhow.workspace = true
 async-trait.workspace = true
 axum.workspace = true
 chrono.workspace = true
-common.workspace = true
+# `openapi`: the schemas of the read API types, for its OpenAPI description.
+common = { workspace = true, features = ["openapi"] }
 futures.workspace = true
 # The Kubernetes version is the oldest one this release of `k8s-openapi`
 # supports: the client only uses long-stable APIs (`apps/v1`, core `v1`).
@@ -32,6 +33,7 @@ tower-http = { workspace = true, features = ["trace"] }
 tracing.workspace = true
 tracing-subscriber = { workspace = true, features = ["json"] }
 url.workspace = true
+utoipa.workspace = true
 # `v4`: the ids the referee assigns (tournaments, rounds, tool calls).
 uuid = { workspace = true, features = ["v4"] }
 
