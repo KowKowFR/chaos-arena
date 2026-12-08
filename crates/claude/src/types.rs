@@ -43,6 +43,10 @@ pub struct MessagesRequest {
     /// [`ToolChoice::auto`] when the request has tools.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tool_choice: Option<ToolChoice>,
+    /// Settings of the output, the effort among them. Left out of the
+    /// request when `None`: the model then works at its default effort.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub output_config: Option<OutputConfig>,
 }
 
 impl MessagesRequest {
@@ -57,6 +61,7 @@ impl MessagesRequest {
             thinking: None,
             tools: Vec::new(),
             tool_choice: None,
+            output_config: None,
         }
     }
 
@@ -102,6 +107,15 @@ impl MessagesRequest {
         self
     }
 
+    /// Sets how much the model works on the response; see [`Effort`].
+    #[must_use]
+    pub fn effort(mut self, effort: Effort) -> Self {
+        self.output_config = Some(OutputConfig {
+            effort: Some(effort),
+        });
+        self
+    }
+
     /// Values of the `anthropic-beta` header that the request needs.
     pub(crate) fn beta_features(&self) -> Vec<&'static str> {
         let mut features = Vec::new();
@@ -111,6 +125,51 @@ impl MessagesRequest {
         }
         features
     }
+}
+
+/// The `output_config` field of a request.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize)]
+#[non_exhaustive]
+pub struct OutputConfig {
+    /// How much the model works on the response. Left out when `None`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub effort: Option<Effort>,
+}
+
+/// How much the model works on a response (`output_config.effort`): how
+/// deeply it thinks and how many tokens it spends overall.
+///
+/// It is the setting that replaces the sampling parameters, which the API no
+/// longer accepts. The default depends on the model (`medium` on
+/// `claude-opus-5-5` and `claude-haiku-5-5`, `high` on `claude-sonnet-5-5`
+/// and `claude-fable-5-2`), so a caller that compares models sets it. Keep
+/// the same value on every request of a conversation: changing it
+/// invalidates the prompt cache of the messages.
+///
+/// ```
+/// use claude::{Effort, Message, MessagesRequest};
+///
+/// let request = MessagesRequest::new("claude-opus-5-5", 1024, vec![Message::user("Hi")])
+///     .effort(Effort::Low);
+/// assert_eq!(
+///     serde_json::to_value(&request).unwrap()["output_config"],
+///     serde_json::json!({"effort": "low"})
+/// );
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum Effort {
+    /// The least work: short answers, few and grouped tool calls.
+    Low,
+    /// Between `low` and `high`.
+    Medium,
+    /// Thorough work.
+    High,
+    /// Between `high` and `max`.
+    Xhigh,
+    /// The most work, whatever it costs in tokens and time.
+    Max,
 }
 
 /// Beta that [`ThinkingDisplay::Updates`] needs; the client sends it in the
@@ -661,6 +720,44 @@ mod tests {
                 r#""thinking":{"type":"adaptive","display":"updates"},"#,
                 r#""tools":[{"name":"pods","description":"Lists the pods.","input_schema":{"type":"object"}}]}"#
             )
+        );
+    }
+
+    #[test]
+    fn effort_is_sent_last_in_output_config_and_only_when_set() {
+        let request = MessagesRequest::new("claude-opus-5-5", 16, vec![Message::user("Hi")])
+            .tool_choice(ToolChoice::none())
+            .effort(Effort::Medium);
+
+        assert_eq!(
+            request.output_config,
+            Some(OutputConfig {
+                effort: Some(Effort::Medium)
+            })
+        );
+        assert_eq!(
+            serde_json::to_string(&request).unwrap(),
+            concat!(
+                r#"{"model":"claude-opus-5-5","max_tokens":16,"#,
+                r#""messages":[{"role":"user","content":[{"type":"text","text":"Hi"}]}],"#,
+                r#""tool_choice":{"type":"none"},"#,
+                r#""output_config":{"effort":"medium"}}"#
+            )
+        );
+        assert!(request.beta_features().is_empty());
+
+        for (effort, spelling) in [
+            (Effort::Low, "low"),
+            (Effort::Medium, "medium"),
+            (Effort::High, "high"),
+            (Effort::Xhigh, "xhigh"),
+            (Effort::Max, "max"),
+        ] {
+            assert_eq!(serde_json::to_value(effort).unwrap(), json!(spelling));
+        }
+        assert_eq!(
+            serde_json::to_value(OutputConfig::default()).unwrap(),
+            json!({})
         );
     }
 
