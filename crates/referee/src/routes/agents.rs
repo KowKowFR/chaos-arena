@@ -15,10 +15,11 @@
 //! | `POST /agents/rounds/{id}/attack` | `attack` |
 //! | `POST /agents/rounds/{id}/diagnosis` | `diagnosis` |
 //! | `POST /agents/rounds/{id}/text` | `text` |
+//! | `POST /agents/usage` | `usage` |
 //!
 //! Not here yet: `POST /agents/rounds/{id}/tools` (M3-07 to M3-09, which
-//! route a `declare` to [`Engine::declare`](crate::engine::Engine::declare))
-//! and `POST /agents/usage` (M3-14). They answer `not_found` until then.
+//! route a `declare` to [`Engine::declare`](crate::engine::Engine::declare)).
+//! It answers `not_found` until then.
 //!
 //! To add an endpoint: create `routes/agents/<name>.rs` with a
 //! `pub(super) fn router() -> Router<AppState>` whose paths are relative to
@@ -49,6 +50,7 @@ mod briefing;
 mod current;
 mod diagnosis;
 mod text;
+mod usage;
 
 pub(super) fn router() -> Router<AppState> {
     Router::new()
@@ -57,6 +59,7 @@ pub(super) fn router() -> Router<AppState> {
         .merge(attack::router())
         .merge(diagnosis::router())
         .merge(text::router())
+        .merge(usage::router())
 }
 
 /// An error of the agent API: a code of the contract and a message for

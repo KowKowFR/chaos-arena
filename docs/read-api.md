@@ -472,7 +472,7 @@ Each of these needs a decision. The contract models them so that the decision ch
 23. **What counts as credits.** `used_micro_usd` adds the estimates of the agents' price table (M4-05) for players on `api_credits`. A usage record does not say which connection it used: the referee has to take it from the tournament configuration. What a `claude_code_session` call costs is not defined.
 24. **Recent calls.** A usage record has no label, so the list shows side, model and tokens, not "promql p95 by service" as the mockup does. A helper model ("Haiku · log summaries") is attributed to the side that called it; the contract has no other role.
 25. **Current rate.** Derived by the UI; its time window is not decided.
-26. **Duplicate usage records.** The database does not deduplicate a usage report an agent sends twice, so the totals would count it twice. The contract assumes one record per call (M4-05).
+26. **Duplicate usage records.** Settled by M3-14: the referee stores one row per model call, identified by the `Idempotency-Key` the agent reports it with (`llm_calls_side_idempotency_key_key`), so a report sent again is not counted twice. A report can also come after the end of its round: it counts in the round it names, so the totals of a finished round can still grow for a while (`docs/agent-api.md`, "Usage reported after its round").
 27. **Month table.** With `period=month` the per-round table shows the latest tournament only. Older tournaments are reachable with `period=tournament&tournament_id=`, which needs point 8.
 28. **Usage bounds.** 60 points and 20 recent calls are choices of this contract.
 

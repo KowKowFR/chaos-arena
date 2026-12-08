@@ -118,7 +118,7 @@ use common::agent_api::{
     ToolArgs, ToolRequest, ToolResponse,
 };
 use common::read_api::{ConfigError, Tournament, TournamentConfig};
-use common::{Attack, Diagnosis, Round, RoundId, Side, Timestamp, TournamentId};
+use common::{Attack, Diagnosis, LlmUsage, Round, RoundId, Side, Timestamp, TournamentId};
 use serde_json::{Map, Value};
 use thiserror::Error;
 use tokio::sync::{mpsc, oneshot, watch};
@@ -509,6 +509,36 @@ impl Engine {
     #[must_use]
     pub fn tools_fingerprint(round: RoundId, request: &ToolRequest) -> Fingerprint {
         Fingerprint::post(&paths::tools(round), request)
+    }
+
+    /// `POST /agents/usage`: the usage of one model call, reported by `side`
+    /// with `key`, the identity of the call. The caller has checked that the
+    /// record names `side`.
+    ///
+    /// Served in every phase, `finished` included, and for any round the
+    /// record holds, played or not: a call that ended after its round still
+    /// cost its tokens. The usage is recorded with the answer to the key,
+    /// then published as `llm.usage`; a key sent again with the same record
+    /// is answered from the record, and nothing is stored or published
+    /// again.
+    ///
+    /// # Errors
+    ///
+    /// `round_not_found`, `idempotency_key_reused`, `internal`.
+    pub async fn report_usage(
+        &self,
+        side: Side,
+        key: IdempotencyKey,
+        usage: LlmUsage,
+    ) -> Result<(), RequestError> {
+        self.ask(|reply| Command::Usage {
+            side,
+            key,
+            usage,
+            reply,
+        })
+        .await
+        .unwrap_or_else(|| Err(RequestError::Internal(stopped())))
     }
 
     /// Stops the task, leaving the game as it is: the running tournament is

@@ -19,8 +19,9 @@ use common::agent_api::{
 };
 use common::read_api::{RedPlayer, Tournament, TournamentConfig};
 use common::{
-    Attack, EventPayload, FaultKind, PhaseChange, Round, RoundId, Score, ScoreUpdate, Side,
-    SloSample, Timestamp, ToolCall, ToolCallId, ToolName, ToolResult, ToolVerdict, TournamentId,
+    Attack, EventPayload, FaultKind, LlmUsage, PhaseChange, Round, RoundId, Score, ScoreUpdate,
+    Side, SloSample, Timestamp, ToolCall, ToolCallId, ToolName, ToolResult, ToolVerdict,
+    TournamentId,
 };
 use common::{DiagnosisOutcome, Phase, Service};
 use serde::de::DeserializeOwned;
@@ -37,7 +38,8 @@ use super::scoring::Scoring;
 use super::settings::round_config;
 use super::slo::{GreenStreak, SloError, SloThresholds};
 use super::store::{
-    AcceptedAttack, KeyedAnswer, RecordedCall, StoreError, StoredAnswer, StoredRound, Used,
+    AcceptedAttack, KeyedAnswer, RecordedCall, RecordedUsage, StoreError, StoredAnswer,
+    StoredRound, Used,
 };
 use super::{CreateError, Deps, RequestError, Snapshot};
 use crate::cluster::{Cluster, Description, ObjectRef};
@@ -80,6 +82,12 @@ pub(super) enum Command {
         request: Fingerprint,
         args: Map<String, Value>,
         reply: oneshot::Sender<Result<ToolResponse, RequestError>>,
+    },
+    Usage {
+        side: Side,
+        key: IdempotencyKey,
+        usage: LlmUsage,
+        reply: oneshot::Sender<Result<(), RequestError>>,
     },
     Shutdown {
         reply: oneshot::Sender<()>,
@@ -1145,6 +1153,14 @@ impl Actor {
             } => {
                 let _ = reply.send(self.declare(side, round, key, request, args, now).await);
             }
+            Command::Usage {
+                side,
+                key,
+                usage,
+                reply,
+            } => {
+                let _ = reply.send(self.usage(side, key, usage, now).await);
+            }
             Command::Shutdown { reply } => {
                 let _ = reply.send(());
             }
@@ -1607,6 +1623,73 @@ impl Actor {
                 Ok(response)
             }
         }
+    }
+
+    /// The usage of one model call. Not a move of the game: no phase is
+    /// checked, so a call that ended after its round is counted in it, and
+    /// nothing the engine shows changes. The key is the identity of the
+    /// call: the usage is recorded with its answer, once, then published.
+    async fn usage(
+        &self,
+        side: Side,
+        key: IdempotencyKey,
+        usage: LlmUsage,
+        now: Timestamp,
+    ) -> Result<(), RequestError> {
+        let round = usage.round_id;
+        let request = Fingerprint::post(paths::USAGE, &usage);
+        self.locate(round).await?;
+        if self.answered(side, key, &request).await?.is_some() {
+            return Ok(());
+        }
+
+        let recorded = RecordedUsage {
+            usage: usage.clone(),
+            received_at: now,
+            answer: KeyedAnswer {
+                side,
+                key,
+                round,
+                answer: StoredAnswer {
+                    request: request.as_str().to_owned(),
+                    status: 204,
+                    body: None,
+                },
+            },
+        };
+        self.deps
+            .store
+            .record_usage(&recorded)
+            .await
+            .map_err(internal)?;
+        tracing::debug!(
+            round_id = %round,
+            side = %side,
+            model = %usage.model,
+            total_tokens = usage.total_tokens(),
+            cost_micro_usd = usage.cost_micro_usd,
+            "model call recorded"
+        );
+        self.publish(round, now, EventPayload::LlmUsage(usage))
+            .await;
+        Ok(())
+    }
+
+    /// The answer `side` got for `key`, when it already sent this request:
+    /// `idempotency_key_reused` when it sent another one with it.
+    async fn answered(
+        &self,
+        side: Side,
+        key: IdempotencyKey,
+        request: &Fingerprint,
+    ) -> Result<Option<StoredAnswer>, RequestError> {
+        let Some(stored) = self.deps.store.answer(side, key).await.map_err(internal)? else {
+            return Ok(None);
+        };
+        if stored.request != request.as_str() {
+            return Err(RequestError::KeyReused(key));
+        }
+        Ok(Some(stored))
     }
 
     // --- What is shown ------------------------------------------------------

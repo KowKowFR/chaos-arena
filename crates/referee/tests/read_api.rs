@@ -14,6 +14,7 @@ use std::env::VarError;
 
 use axum::body::{to_bytes, Body};
 use axum::http::{Request, StatusCode};
+use common::agent_api::IdempotencyKey;
 use common::read_api::{
     Actor, AiPlayer, BluePlayer, Connection, RedPlayer, RoundLog, RoundOutcome, RoundsWon,
     StepDetail, Tournament, TournamentConfig, TournamentResults, UsageBucket, UsageBySide,
@@ -161,6 +162,8 @@ struct Seed<'a> {
     calls: u128,
     /// The diagnoses of the current round.
     attempts: u8,
+    /// The model calls stored so far, which numbers their keys.
+    usages: u128,
 }
 
 impl<'a> Seed<'a> {
@@ -169,6 +172,7 @@ impl<'a> Seed<'a> {
             pool,
             calls: 0,
             attempts: 0,
+            usages: 0,
         }
     }
 
@@ -325,16 +329,14 @@ impl<'a> Seed<'a> {
             .await;
     }
 
-    /// One model call, received at `at`: its row and its `llm.usage` event.
-    async fn call(&self, usage: &LlmUsage, at: Timestamp) {
-        llm_calls::insert(self.pool, usage).await.unwrap();
-        sqlx::query(
-            "UPDATE llm_calls SET created_at = $1 WHERE id = (SELECT max(id) FROM llm_calls)",
-        )
-        .bind(at)
-        .execute(self.pool)
-        .await
-        .unwrap();
+    /// One model call, received at `at`: its row, under the key the agent
+    /// reported it with, and its `llm.usage` event.
+    async fn call(&mut self, usage: &LlmUsage, at: Timestamp) {
+        self.usages += 1;
+        let key = IdempotencyKey(Uuid::from_u128(
+            0x0193_a0c2_0000_0000_0003_0000_0000_0000 + self.usages,
+        ));
+        llm_calls::insert(self.pool, key, usage, at).await.unwrap();
         self.event(usage.round_id, at, EventPayload::LlmUsage(usage.clone()))
             .await;
     }
