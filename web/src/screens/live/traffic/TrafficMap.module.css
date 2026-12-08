@@ -1,0 +1,205 @@
+/* Service traffic map (design/reference/03-live.dc.html): the card of the
+   mockup (padding 18 x 20), its title row, the diagram, three small cards
+   and one line of notes. No breakpoint: the block fills the cell the page
+   gives it, 380 px wide from 1280 px and the full width below. */
+.block {
+  padding: 18px 20px;
+}
+
+.header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 12px;
+}
+
+/* Card title of the mockup: 15 px / 500. */
+.title {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 500;
+}
+
+/* Readout at the right of the title: Geist Mono 12 px, muted. */
+.readout {
+  color: var(--mu);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.readoutHigh {
+  color: var(--re);
+}
+
+/* The diagram scales with the card, as in the mockup, up to the size it is
+   drawn at: on a full-width card it stays 420 px wide, centered. */
+.map {
+  display: block;
+  width: 100%;
+  max-width: 420px;
+  height: auto;
+  margin: 16px auto 0;
+}
+
+/* Calls. Normal: a `--bd` line and blue dots, 1.1 s per trip. Slow
+   (DESIGN.md §5): red dashed line, red dots slowed to 3.4 s. Silent: a
+   dotted muted line and no dot. */
+.line {
+  stroke: var(--bd);
+  stroke-width: 2;
+}
+
+.dot {
+  fill: var(--bl);
+}
+
+.chevron {
+  fill: none;
+  stroke: var(--mu);
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.edge.silent .line {
+  stroke: var(--mu);
+  stroke-dasharray: 1 6;
+  stroke-linecap: round;
+}
+
+.edge.slow {
+  --flow-duration: 3.4s;
+}
+
+.edge.slow .line {
+  stroke: var(--re);
+  stroke-dasharray: 4 4;
+}
+
+.edge.slow .dot {
+  fill: var(--re);
+}
+
+.edge.slow .chevron {
+  stroke: var(--re);
+}
+
+/* Services. Silent: muted and dashed. Slow, or answering errors: red. */
+.box {
+  fill: var(--sf2);
+  stroke: var(--bd);
+}
+
+.name {
+  fill: var(--tx);
+  font-family: var(--font-mono);
+  font-size: 13px;
+  text-anchor: middle;
+}
+
+.database {
+  fill: var(--mu);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  text-anchor: middle;
+}
+
+.node.silent .box {
+  stroke: var(--mu);
+  stroke-dasharray: 4 4;
+}
+
+.node.silent .name {
+  fill: var(--mu);
+}
+
+.node.slow .box {
+  stroke: var(--re);
+}
+
+/* Label above a call: 11 px, red on a slow call as the "+600 ms" of the
+   mockup. */
+.edgeLabel {
+  fill: var(--mu);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  text-anchor: middle;
+}
+
+.edgeLabel.slow {
+  fill: var(--re);
+}
+
+/* The service Red attacked, once revealed: the red side chip (DESIGN.md
+   §4, 8 x 8 px, radius 3) and a word. */
+.chip {
+  fill: var(--re);
+}
+
+.mark {
+  fill: var(--tx);
+  font-family: var(--font-mono);
+  font-size: 11px;
+}
+
+/* The three small cards: `--sf2`, radius 10, padding 10 x 12, 8 px apart. */
+.cards {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  margin: 10px 0 0;
+}
+
+.stat {
+  min-width: 0;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--sf2);
+}
+
+.statName {
+  color: var(--mu);
+  font-size: 11.5px;
+}
+
+.statValue {
+  margin: 3px 0 0;
+  font-family: var(--font-mono);
+  font-size: 15px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* One line, whatever it says: a longer text is cut, not wrapped. */
+.statStatus {
+  overflow: hidden;
+  margin: 2px 0 0;
+  color: var(--mu);
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.statSlow .statValue,
+.statSlow .statStatus {
+  color: var(--re);
+}
+
+/* The line of notes keeps room for two lines, so that a longer sentence
+   does not move what is under the card. */
+.note {
+  min-height: 2.6em;
+  margin: 10px 0 0;
+  color: var(--mu);
+  font-size: 12px;
+  line-height: 1.3;
+}
+
+.estimate {
+  margin-right: 6px;
+}

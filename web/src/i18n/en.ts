@@ -478,6 +478,80 @@ export const en = {
     // Service traffic map (src/screens/live/traffic).
     traffic: {
       title: "Service traffic map",
+      ms: (value: string) => `${value} ms`,
+      noValue: "–",
+      noValueSpoken: "no value",
+      // State of a service, from its own p95. Keyed as ServiceStatus in
+      // src/screens/live/traffic/trafficState.ts.
+      status: {
+        unknown: "no reading",
+        silent: "silent",
+        unrated: "not rated",
+        ok: "normal",
+        slow: "slow",
+      },
+      // Third line of a service card, when it says more than the status.
+      slowBy: (delta: string) => `slow ${delta}`,
+      slowBySpoken: "above its calm median",
+      p95: "p95",
+      // The error rate of the gateway, at the right of the title.
+      errors: {
+        readout: (percent: string) => `errors ${percent}`,
+        high: (percent: string) => `errors ${percent} · high`,
+        // Keyed as ErrorStatus in trafficState.ts.
+        status: {
+          unknown: "no reading",
+          silent: "no value",
+          unrated: "not rated",
+          ok: "normal",
+          high: "high",
+        },
+      },
+      // Label of a call whose service reports nothing.
+      edgeSilent: "no data",
+      // Mark on the service Red attacked, once the round is over.
+      attacked: "attacked",
+      estimate: "Estimate",
+      // The line under the map. Keyed as TrafficNote in trafficText.ts.
+      note: {
+        noRound: "No round in progress.",
+        noSample: "Waiting for the first reading of the round.",
+        stale: (seconds: number) =>
+          `No new reading for ${seconds} s. This is the last one.`,
+        noBaseline: "No calm baseline yet: values are shown, not rated.",
+        legend: "Slow, in red: a p95 well above its median of the calm phase.",
+      },
+      // Text alternative of the diagram.
+      summary: {
+        topology: "gateway calls tasks; tasks calls notifier and PostgreSQL.",
+        noRound: "No round in progress.",
+        noSample: "No reading yet.",
+        stale: (seconds: number) =>
+          `No new reading for ${seconds} seconds; this is the last one.`,
+        service: {
+          silent: (name: string) => `${name}: silent, it reports no latency.`,
+          unrated: (name: string, p95: string) =>
+            `${name}: p95 ${p95}, not rated.`,
+          ok: (name: string, p95: string) => `${name}: p95 ${p95}, normal.`,
+          slow: (name: string, p95: string, delta: string) =>
+            `${name}: p95 ${p95}, slow, ${delta} above its calm median.`,
+        },
+        errors: {
+          silent: "Gateway error rate: no value.",
+          unrated: (rate: string) => `Gateway error rate: ${rate}, not rated.`,
+          ok: (rate: string) => `Gateway error rate: ${rate}, normal.`,
+          high: (rate: string, baseline: string) =>
+            `Gateway error rate: ${rate}, high, its calm median was ${baseline}.`,
+        },
+        postgres: "PostgreSQL has no metrics in this stream.",
+        attacked: (target: string, fault: string) =>
+          `Red attacked ${target}: ${fault}.`,
+      },
+      // Announced when a state changes.
+      announce: {
+        service: (name: string, status: string) => `${name}: ${status}.`,
+        errors: (status: string) => `Gateway errors: ${status}.`,
+      },
     },
 
     // Latency chart (src/screens/live/latency).
