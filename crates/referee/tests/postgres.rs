@@ -1324,6 +1324,72 @@ async fn events_after_a_seq_come_in_order_and_in_pages() {
 }
 
 #[tokio::test]
+async fn the_newest_event_and_the_newest_round_opening_are_found() {
+    let Some((test_db, pool)) = TestDb::migrated().await else {
+        return;
+    };
+    seed_rounds(&pool, 2).await;
+    let instant = at("2026-12-07T14:45:08Z");
+
+    // An empty stream has neither.
+    assert_eq!(events::newest_seq(&pool).await.unwrap(), None);
+    assert_eq!(events::newest_round_opened_seq(&pool).await.unwrap(), None);
+
+    // Events before any round was opened.
+    events::append(&pool, round_id(1), instant, text("stray"))
+        .await
+        .unwrap();
+    assert_eq!(events::newest_seq(&pool).await.unwrap(), Some(1));
+    assert_eq!(events::newest_round_opened_seq(&pool).await.unwrap(), None);
+
+    // Rounds 1 and 2 are opened at 2 and 5.
+    for number in [1, 2] {
+        let opened = EventPayload::RoundOpened(round(number, Phase::Open));
+        events::append(&pool, round_id(number), instant, opened)
+            .await
+            .unwrap();
+        assert_eq!(
+            events::newest_round_opened_seq(&pool).await.unwrap(),
+            Some(u64::from(number) * 3 - 1)
+        );
+        for payload in [
+            text("thinking"),
+            EventPayload::RoundFinished(round(number, Phase::Finished)),
+        ] {
+            events::append(&pool, round_id(number), instant, payload)
+                .await
+                .unwrap();
+        }
+    }
+    assert_eq!(events::newest_seq(&pool).await.unwrap(), Some(7));
+    assert_eq!(
+        events::newest_round_opened_seq(&pool).await.unwrap(),
+        Some(5)
+    );
+
+    // An event that is not committed is not the newest one yet.
+    let mut transaction = pool.begin().await.unwrap();
+    let opened = EventPayload::RoundOpened(round(2, Phase::Open));
+    events::append(&mut *transaction, round_id(2), instant, opened)
+        .await
+        .unwrap();
+    assert_eq!(events::newest_seq(&pool).await.unwrap(), Some(7));
+    assert_eq!(
+        events::newest_round_opened_seq(&pool).await.unwrap(),
+        Some(5)
+    );
+    transaction.commit().await.unwrap();
+    assert_eq!(events::newest_seq(&pool).await.unwrap(), Some(8));
+    assert_eq!(
+        events::newest_round_opened_seq(&pool).await.unwrap(),
+        Some(8)
+    );
+
+    pool.close().await;
+    test_db.drop().await;
+}
+
+#[tokio::test]
 async fn an_event_keeps_microseconds_and_append_returns_the_stored_instant() {
     let Some((test_db, pool)) = TestDb::migrated().await else {
         return;
