@@ -1,19 +1,20 @@
 # Agent prompts
 
-The system prompts of the agents, one file per version. They are product code: the Blue prompt is the main lever on how well Blue plays, and every result of a round has to be traceable to the exact text that produced it.
+The system prompts of the agents, one file per version. They are product code: a prompt is the main lever on how well its side plays, and every result of a round has to be traceable to the exact text that produced it.
 
 | File | Identifier | What it is |
 | --- | --- | --- |
 | `blue-v1.md` | `blue-v1` | Blue's system prompt, on-call method: confirm the symptom, find the faulty service, find the cause, take the smallest action, declare |
+| `red-v1.md` | `red-v1` | Red's system prompt: an attack that hurts and that Blue is slow to diagnose, what Blue can do, the eight faults, how to read the briefing, the `submit_attack` answer |
 
-The files are embedded at compile time and rendered by `agents::blue_prompt` (`src/blue_prompt.rs`).
+The files are embedded at compile time: Blue's are rendered by `agents::blue_prompt` (`src/blue_prompt.rs`), Red's are sent as they are by `agents::red::prompt` (`src/red/prompt.rs`).
 
 ## Versioning rule
 
 - A file is named `<side>-v<N>.md`. Its name without the extension is the version identifier (`blue-v1`), and that identifier is what gets recorded with a result.
 - **A version is frozen once it is merged into `main`.** Any change to its text, even a typo, is a new file with the next number. Older versions stay in the folder for as long as a stored result or a comparison refers to them, so several versions coexist.
-- The unit test `merged_versions_are_frozen` pins a fingerprint of every version and fails when a frozen text is edited. `BluePromptVersion::fingerprint()` returns the same value at runtime.
-- A rendered prompt depends on the version and on the placeholder values. To reproduce a run, record both: the identifier and the `BluePromptInput` that was used.
+- The unit test `merged_versions_are_frozen` of each side pins a fingerprint of every version and fails when a frozen text is edited. `BluePromptVersion::fingerprint()` and `RedPromptVersion::fingerprint()` return the same value at runtime.
+- A rendered Blue prompt depends on the version and on the placeholder values. To reproduce a run, record both: the identifier and the `BluePromptInput` that was used. A Red prompt is the version alone.
 
 ## Placeholders
 
@@ -31,21 +32,23 @@ The values in the "Written as" column are examples of the format, not the values
 
 Rendering fails with a typed `BluePromptError` when a value cannot be written (empty text, zero duration, a ratio outside `0.0001..1`, text carrying `{{` or `}}`), when a prompt file uses a placeholder the loader does not know, when it does not use one that its version declares, or when its braces are unbalanced. Each version declares the placeholders it uses (`BluePromptVersion::placeholders`), so a placeholder added for a later version leaves the earlier ones untouched.
 
+Red's prompt has no placeholder: it explains the game, and the only numbers it states are values of the roadmap (Blue's 30 calls, 4 actions and 3 declarations, the 30-second health windows). The catalogue with its bounds, the state of the cluster and the history change from one round to the next, so they come in the message that opens Red's turn, built from the briefing (`agents::red::opening_message`).
+
 Placeholder values are constants of a tournament. Keep them so: the rendered system prompt then stays byte-identical from one round to the next, which is what makes it cacheable (M4-15). Anything that changes per round (round number, remaining budget, history) belongs in the messages of the round, not in the system prompt.
 
 ## What the prompt does not contain
 
-- **Tool schemas.** The tool definitions are sent through the API's tool-use mechanism (M4-03, M4-08). The prompt explains what each tool is for and what a call costs, never the shape of its arguments.
-- **The answer.** It describes all eight fault kinds by their symptoms and never anything about the fault of the current round.
+- **Tool schemas.** The tool definitions are sent through the API's tool-use mechanism (M4-03, M4-08). The prompt explains what each tool is for and what a call costs, never the shape of its arguments. Red's names the four fields of `submit_attack`, whose schema comes from the briefing of the round.
+- **The answer.** Blue's describes all eight fault kinds by their symptoms and never anything about the fault of the current round.
 
-The names of services, fault kinds, tools, refusal reasons and diagnosis outcomes are written between backticks exactly as `common` defines them. Two unit tests check it in both directions: every wire name appears in the prompt, and the prompt uses no code term that `common` does not define (apart from a short allow-list in the test). Renaming something in `common` therefore fails the tests of this crate until a prompt version with the new name exists.
+The names of services, fault kinds, tools, refusal reasons and diagnosis outcomes are written between backticks exactly as `common` defines them (for Red, the refusal reasons of an attack and Blue's tools). Two unit tests of each side check it in both directions: every wire name appears in the prompt, and the prompt uses no code term that `common` does not define (apart from a short allow-list in the test). Renaming something in `common` therefore fails the tests of this crate until a prompt version with the new name exists.
 
 ## How to change a prompt
 
 1. Copy the latest version to the next number (`blue-v1.md` to `blue-v2.md`) and edit the copy.
-2. In `src/blue_prompt.rs`, add the variant to `BluePromptVersion` (`ALL`, `id`, `template`) and move `DEFAULT` only when the new version has been shown to play better.
+2. In `src/blue_prompt.rs` (or `src/red/prompt.rs`), add the variant to `BluePromptVersion` (`ALL`, `id`, `template`) or `RedPromptVersion` (`ALL`, `id`, `text`), and move `DEFAULT` only when the new version has been shown to play better.
 3. Run the tests, then add the fingerprint of the new version to `merged_versions_are_frozen`. The fingerprint of a version that has never been merged may still change during review; after the merge it may not.
-4. If the text needs a new fact of the game, add a variant to `Placeholder`, a field to `BluePromptInput` with its validation, and list the placeholder in `placeholders()` for the new version only.
+4. If a Blue text needs a new fact of the game, add a variant to `Placeholder`, a field to `BluePromptInput` with its validation, and list the placeholder in `placeholders()` for the new version only.
 5. Compare the versions against a model before changing the default (M4-14), and say in the pull request what was measured.
 
 When writing: describe the situation and give the reason behind each constraint, so that the model can make the judgment calls; keep the wording plain; avoid worked example dialogues, which a model tends to copy.
