@@ -728,6 +728,41 @@ async fn text_is_batched_and_comes_before_the_event_it_announced(h: &Harness) {
     assert_eq!(batched.payload, text(Side::Blue, "Which service is slow?"));
 }
 
+/// The chunks of the agents' text route: numbered, the repeats dropped, and
+/// batched like any text.
+async fn numbered_chunks_are_streamed_once_each_in_batches(h: &Harness) {
+    let mut client = h.connect("?after=0", None).await;
+
+    for (seq, chunk) in [(1, "I will "), (2, "list "), (2, "list "), (3, "the pods.")] {
+        let last = h
+            .bus
+            .text_chunk(round_id(1), Side::Blue, seq, chunk)
+            .await
+            .unwrap();
+        assert_eq!(last, seq);
+    }
+    let call = h.publish(1, tool_call(7)).await;
+
+    let received = client.events(2).await;
+    assert_eq!(
+        received[0].payload,
+        text(Side::Blue, "I will list the pods.")
+    );
+    assert_eq!(received[1], call);
+    assert_eq!(seqs(&received), [1, 2]);
+
+    // A late chunk changes nothing; a new one comes out when its window ends.
+    let late = h.bus.text_chunk(round_id(1), Side::Blue, 2, "late").await;
+    assert_eq!(late.unwrap(), 3);
+    let next = h.bus.text_chunk(round_id(1), Side::Blue, 5, "Done.").await;
+    assert_eq!(next.unwrap(), 5);
+    let batched = client.next_event().await;
+    assert_eq!(batched.payload, text(Side::Blue, "Done."));
+    assert_eq!(batched.seq, 3);
+    let mut replay = h.connect("?after=0", None).await;
+    assert_eq!(replay.events(3).await, h.stored().await);
+}
+
 fn is_red_text(event: &Event) -> bool {
     matches!(&event.payload, EventPayload::AgentText(text) if text.side == Side::Red)
 }
@@ -906,6 +941,7 @@ on_both_stores! {
     a_client_too_slow_for_the_channel_is_served_from_the_table: small();
     an_idle_stream_carries_heartbeats: fast_heartbeat();
     text_is_batched_and_comes_before_the_event_it_announced: small();
+    numbered_chunks_are_streamed_once_each_in_batches: small();
     red_reasoning_comes_out_only_at_the_end_of_its_round: small();
     a_client_that_reconnects_with_its_position_gets_the_complete_sequence: small();
     open_streams_end_when_the_referee_shuts_down: small();
