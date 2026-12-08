@@ -143,6 +143,26 @@ fn floor_char_boundary(text: &str, max: usize) -> usize {
     index
 }
 
+/// Batches for the tests of the other modules of the bus.
+#[cfg(test)]
+pub(super) mod testing {
+    use common::{RoundId, Side};
+    use tokio::time::Instant;
+
+    use super::Batch;
+
+    /// A batch of `side` in `round_id` holding `text`.
+    pub(in crate::bus) fn batch(round_id: RoundId, side: Side, text: &str) -> Batch {
+        Batch {
+            round_id,
+            side,
+            at: crate::bus::testing::at("2026-12-07T14:45:08Z"),
+            text: text.to_owned(),
+            due: Instant::now(),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use sqlx::types::Uuid;
