@@ -69,5 +69,7 @@ export default defineConfig(({ mode }) => ({
     css: true,
     setupFiles: ["./src/test/setup.ts"],
     include: ["src/**/*.test.{ts,tsx}"],
+    // Leaves room for the 5 s wait of src/test/setup.ts inside a test.
+    testTimeout: 15000,
   },
 }));
