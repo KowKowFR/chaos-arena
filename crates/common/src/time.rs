@@ -10,7 +10,10 @@
 /// In the TypeScript bindings it is a `string`. `ts-rs` cannot learn that from
 /// an alias of a foreign type, so every field of this type says it:
 /// `#[cfg_attr(test, ts(as = "String"))]`, or `"Option<String>"` for an
-/// optional field.
+/// optional field. The OpenAPI schemas (feature `openapi`) need the same
+/// hint on the fields of the read API types:
+/// `#[cfg_attr(feature = "openapi", schema(value_type = String, format = DateTime))]`,
+/// or `Option<String>`.
 pub type Timestamp = chrono::DateTime<chrono::Utc>;
 
 #[cfg(test)]

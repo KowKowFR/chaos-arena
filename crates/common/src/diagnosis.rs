@@ -17,6 +17,7 @@ use crate::{FaultKind, Service};
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct Diagnosis {
     /// The service Blue believes is under attack.
     pub service: Service,
@@ -29,6 +30,7 @@ pub struct Diagnosis {
 /// In JSON: `"correct"`, `"partial"` or `"wrong"`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum DiagnosisOutcome {
     /// Right service and right kind of fault. The referee lifts the fault.
@@ -60,6 +62,7 @@ wire_names!(DiagnosisOutcome as "diagnosis outcome" {
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct GradedDiagnosis {
     /// What Blue declared.
     pub diagnosis: Diagnosis,

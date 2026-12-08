@@ -11,6 +11,7 @@ use crate::{Attack, Score, Side, Timestamp, ToolCall, ToolResult};
 /// In JSON: `"red"`, `"blue"` or `"referee"`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum Actor {
     /// Red's agent.
@@ -53,6 +54,7 @@ impl From<Side> for Actor {
 /// does not know.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum StepDetail {
     /// Red's attack was accepted and the fault applied. The round has
@@ -119,10 +121,12 @@ impl StepDetail {
 /// ```
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct RoundStep {
     /// When the step happened: when the referee accepted the attack, ruled
     /// on the call, or ended the round.
     #[cfg_attr(test, ts(as = "String"))]
+    #[cfg_attr(feature = "openapi", schema(value_type = String, format = DateTime))]
     pub at: Timestamp,
     /// The same instant on the round clock: milliseconds since the round
     /// was opened ("06:40 of 10:00").
@@ -185,6 +189,7 @@ impl RoundStep {
 /// before it is recorded.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct RoundLog {
     /// The round, how it ended and Red's answer sheet: the header of the
     /// replay.
