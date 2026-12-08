@@ -26,6 +26,7 @@ use referee::engine::{
     SloThresholds,
 };
 use referee::faults::Catalogue;
+use referee::tools::prometheus::FakePrometheus;
 use sqlx::{AssertSqlSafe, Connection, PgConnection, PgPool};
 use url::Url;
 
@@ -34,6 +35,7 @@ pub fn engine_deps(store: Arc<dyn GameStore>, events: EventBus) -> Deps {
     Deps {
         store,
         cluster: Arc::new(FakeCluster::healthy()),
+        prometheus: Arc::new(FakePrometheus::new()),
         slo: Arc::new(FakeSlo::green()),
         sync: Arc::new(LogOnlySync),
         scoring: Arc::new(NoScoring),

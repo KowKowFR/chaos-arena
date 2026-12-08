@@ -12,13 +12,14 @@ use common::agent_api::{
 };
 use common::read_api::TournamentConfig;
 use common::{Attack, Diagnosis, DiagnosisOutcome, FaultKind, GradedDiagnosis, Round, Side};
-use common::{Service, SloSample};
+use common::{Service, SloSample, ToolCall, ToolResult};
 use serde::Serialize;
 
 use super::settings::{Settings, DIAGNOSIS_ATTEMPTS};
 use crate::cluster::{Pod, PodPhase};
 use crate::db::tool_calls::Used;
 use crate::faults::{AttackError, Catalogue, Unit, ValidAttack};
+use crate::tools::ToolOutput;
 
 /// The name of the deployment of the load generator in `arena`. Its pods are
 /// named `k6-<hash>-<hash>`.
@@ -226,6 +227,20 @@ pub fn declare_output(graded: &GradedDiagnosis) -> String {
     )
 }
 
+/// The result a replay of an allowed call gets when the call never
+/// returned: the referee stopped while the tool ran. It is stored with the
+/// key when the call is allowed, and replaced by the real result when the
+/// call returns; the tool is never run a second time (`docs/agent-api.md`,
+/// "Idempotency and retries").
+#[must_use]
+pub fn lost_result(call: &ToolCall) -> ToolResult {
+    ToolOutput::failure(
+        &call.tool,
+        "its result was lost when the referee stopped, and the call is not run again",
+    )
+    .result(call.id)
+}
+
 /// What a side may spend in a round of a tournament: Blue's calls and
 /// actions from the configuration and its three diagnoses, Red's calls from
 /// the settings and nothing else.
@@ -320,13 +335,13 @@ mod tests {
     use common::read_api::{BlueBudget, TournamentConfig};
     use common::{
         Attack, Diagnosis, DiagnosisOutcome, FaultKind, Phase, Round, RoundId, Score, Service,
-        Side, SloSample, TournamentId,
+        Side, SloSample, ToolCall, ToolCallId, ToolName, ToolResult, ToolVerdict, TournamentId,
     };
     use sqlx::types::Uuid;
 
     use super::{
         budget, cluster_state, cursor, declare_output, grade, graded, limits,
-        load_generator_running, AttackRules, Fingerprint,
+        load_generator_running, lost_result, AttackRules, Fingerprint,
     };
     use crate::cluster::{FakeCluster, PodPhase};
     use crate::db::tool_calls::Used;
@@ -659,6 +674,29 @@ mod tests {
         assert_eq!((last.attempt, last.attempts_left), (3, 0));
         assert_eq!(declare_output(&first), "partial: 2 attempt(s) left");
         assert_eq!(declare_output(&last), "wrong: 0 attempt(s) left");
+    }
+
+    #[test]
+    fn a_lost_result_is_a_failure_that_says_the_call_is_not_run_again() {
+        let call = ToolCall {
+            id: ToolCallId(Uuid::from_u128(7)),
+            side: Side::Blue,
+            tool: ToolName::Scale,
+            args: serde_json::Map::new(),
+            verdict: ToolVerdict::Allowed,
+        };
+
+        assert_eq!(
+            lost_result(&call),
+            ToolResult {
+                call_id: call.id,
+                output: "scale failed: its result was lost when the referee stopped, and the \
+                         call is not run again"
+                    .to_owned(),
+                is_error: true,
+                diagnosis: None,
+            }
+        );
     }
 
     // --- Budgets ------------------------------------------------------------
