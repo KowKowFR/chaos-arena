@@ -22,7 +22,7 @@ use common::{
     ToolResult, ToolVerdict, TournamentId,
 };
 use referee::db::idempotency_keys::StoredAnswer;
-use referee::db::rounds::StoredRound;
+use referee::db::rounds::{ScoringFacts, StoredRound};
 use referee::db::tool_calls::Used;
 use referee::db::{
     self, attacks, diagnoses, events, idempotency_keys, injections, llm_calls, rounds, tool_calls,
@@ -30,6 +30,7 @@ use referee::db::{
 };
 use referee::engine::store::{CompletedCall, KeyedAnswer, RecordedCall};
 use referee::engine::{GameStore, PgGameStore, StoreError};
+use referee::scoring::{ScoringRules, SloThresholds};
 use serde_json::{json, Value};
 use sqlx::types::Uuid;
 use sqlx::PgPool;
@@ -2629,6 +2630,241 @@ async fn the_engine_s_records_go_with_their_tournament() {
     assert_eq!(
         count(&pool, "SELECT count(*) FROM idempotency_keys").await,
         0
+    );
+
+    pool.close().await;
+    test_db.drop().await;
+}
+
+// --- What the scoring decides (migration 0003) ----------------------------
+
+#[tokio::test]
+async fn the_scoring_rules_of_a_tournament_round_trip() {
+    let Some((test_db, pool)) = TestDb::migrated().await else {
+        return;
+    };
+    seed_tournament(&pool).await;
+    assert_eq!(
+        tournaments::find_scoring(&pool, TOURNAMENT).await.unwrap(),
+        None
+    );
+
+    let mut rules = ScoringRules::with_thresholds(SloThresholds {
+        max_error_rate: 0.02,
+        max_latency_p95_ms: 250.0,
+    });
+    rules.table.blue.wrong_diagnosis = -20;
+    assert!(tournaments::set_scoring(&pool, TOURNAMENT, &rules)
+        .await
+        .unwrap());
+
+    assert_eq!(
+        tournaments::find_scoring(&pool, TOURNAMENT).await.unwrap(),
+        Some(rules)
+    );
+    let unknown = TournamentId(Uuid::from_u128(9));
+    assert!(
+        !tournaments::set_scoring(&pool, unknown, &ScoringRules::standard())
+            .await
+            .unwrap()
+    );
+    assert_eq!(
+        tournaments::find_scoring(&pool, unknown).await.unwrap(),
+        None
+    );
+
+    // Rules this version cannot read, and a value that is not an object.
+    sqlx::query(r#"UPDATE tournaments SET scoring = '{"tables": {}}' WHERE id = $1"#)
+        .bind(TOURNAMENT.0)
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert!(matches!(
+        tournaments::find_scoring(&pool, TOURNAMENT).await,
+        Err(DbError::InvalidStoredValue {
+            column: "tournaments.scoring",
+            ..
+        })
+    ));
+    let not_an_object = sqlx::query("UPDATE tournaments SET scoring = '[]' WHERE id = $1")
+        .bind(TOURNAMENT.0)
+        .execute(&pool)
+        .await;
+    assert_eq!(
+        violated(not_an_object.map_err(DbError::from)),
+        "tournaments_scoring_check"
+    );
+
+    pool.close().await;
+    test_db.drop().await;
+}
+
+#[tokio::test]
+async fn a_round_score_is_recorded_while_played_and_its_facts_with_its_end() {
+    let Some((test_db, pool)) = TestDb::migrated().await else {
+        return;
+    };
+    // Rounds 1 and 2, in progress, each with 15 to -10.
+    seed_rounds(&pool, 2).await;
+
+    assert!(
+        rounds::set_score(&pool, round_id(1), Score { red: 8, blue: -15 })
+            .await
+            .unwrap()
+    );
+    let live = rounds::find(&pool, round_id(1)).await.unwrap().unwrap();
+    assert_eq!(live.score, Score { red: 8, blue: -15 });
+    assert_eq!(
+        rounds::tournament_score(&pool, TOURNAMENT).await.unwrap(),
+        Score {
+            red: 8 + 15,
+            blue: -15 - 10
+        }
+    );
+    assert_eq!(
+        rounds::tournament_score(&pool, TournamentId(Uuid::from_u128(9)))
+            .await
+            .unwrap(),
+        Score::default()
+    );
+
+    // Two actions and an observation in round 1, an action in round 2.
+    for (n, round, tool) in [
+        (1, 1, ToolName::Restart),
+        (2, 1, ToolName::Scale),
+        (3, 1, ToolName::Pods),
+        (4, 2, ToolName::Restart),
+    ] {
+        tool_calls::insert(&pool, round_id(round), &allowed_call(n, tool))
+            .await
+            .unwrap();
+    }
+
+    // Nothing is decided before the end.
+    assert_eq!(
+        rounds::find_facts(&pool, round_id(1)).await.unwrap(),
+        Some(ScoringFacts::default())
+    );
+    let facts = ScoringFacts {
+        detected_at: Some(at("2026-12-07T14:46:01Z")),
+        attack_effective: Some(true),
+    };
+    assert!(!rounds::record_facts(&pool, round_id(1), facts)
+        .await
+        .unwrap());
+
+    // The end, as `PgGameStore::finish_round` writes it.
+    let finished = round(1, Phase::Finished);
+    let final_score = Score { red: 12, blue: 95 };
+    assert!(rounds::finish(
+        &pool,
+        round_id(1),
+        finished.finished_at.unwrap(),
+        finished.winner,
+        final_score
+    )
+    .await
+    .unwrap());
+    assert!(rounds::record_facts(&pool, round_id(1), facts)
+        .await
+        .unwrap());
+    // Only the calls of the round are marked; an unknown id is ignored.
+    let marked =
+        tool_calls::mark_useless(&pool, round_id(1), &[call_id(1), call_id(4), call_id(99)])
+            .await
+            .unwrap();
+
+    assert_eq!(marked, 1);
+    assert_eq!(
+        rounds::find_facts(&pool, round_id(1)).await.unwrap(),
+        Some(facts)
+    );
+    assert_eq!(
+        tool_calls::useless_of_round(&pool, round_id(1))
+            .await
+            .unwrap(),
+        [call_id(1)]
+    );
+    assert_eq!(
+        tool_calls::useless_of_round(&pool, round_id(2))
+            .await
+            .unwrap(),
+        []
+    );
+    // A final score is not changed by a late live update.
+    assert!(!rounds::set_score(&pool, round_id(1), Score::default())
+        .await
+        .unwrap());
+    assert_eq!(
+        rounds::tournament_score(&pool, TOURNAMENT).await.unwrap(),
+        Score {
+            red: 12 + 15,
+            blue: 95 - 10
+        }
+    );
+    assert_eq!(rounds::find_facts(&pool, round_id(7)).await.unwrap(), None);
+
+    pool.close().await;
+    test_db.drop().await;
+}
+
+#[tokio::test]
+async fn the_facts_of_the_scoring_reject_impossible_values() {
+    let Some((test_db, pool)) = TestDb::migrated().await else {
+        return;
+    };
+    seed_rounds(&pool, 1).await;
+    tool_calls::insert(&pool, round_id(1), &allowed_call(1, ToolName::Pods))
+        .await
+        .unwrap();
+    tool_calls::insert(
+        &pool,
+        round_id(1),
+        &refused_call(2, RefusalReason::OutOfBounds),
+    )
+    .await
+    .unwrap();
+
+    // Only an allowed action can be useless.
+    for call in [call_id(1), call_id(2)] {
+        let result = tool_calls::mark_useless(&pool, round_id(1), &[call]).await;
+        assert_eq!(violated(result), "tool_calls_useless_check");
+    }
+    // The facts of a round come with its end.
+    assert_eq!(
+        violated_by(
+            &pool,
+            "UPDATE rounds SET attack_effective = true WHERE id = $1"
+        )
+        .await,
+        "rounds_attack_effective_check"
+    );
+    assert_eq!(
+        violated_by(
+            &pool,
+            "UPDATE rounds SET detected_at = opened_at WHERE id = $1"
+        )
+        .await,
+        "rounds_detected_at_check"
+    );
+    // And a detection never comes before the opening.
+    let finished = round(1, Phase::Finished);
+    rounds::finish(
+        &pool,
+        round_id(1),
+        finished.finished_at.unwrap(),
+        finished.winner,
+        finished.score,
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        violated_by(
+            &pool,
+            "UPDATE rounds SET detected_at = opened_at - interval '1 second' WHERE id = $1"
+        )
+        .await,
+        "rounds_detected_at_check"
     );
 
     pool.close().await;

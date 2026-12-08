@@ -6,10 +6,12 @@
 //! for the engine's tests, with the same rules where they matter (one attack
 //! per round, one pending fault per round, one answer per key).
 //!
-//! The record is what survives a restart of the referee: the tournament and
-//! its configuration, each round with its phase and when it entered it, the
-//! answer sheet, the faults that may still be in the cluster, every tool call
-//! and diagnosis, and the answer given to every idempotency key.
+//! The record is what survives a restart of the referee: the tournament with
+//! its configuration and its scoring rules, each round with its phase, when
+//! it entered it and its score, the answer sheet, the faults that may still
+//! be in the cluster, every tool call and diagnosis, the answer given to
+//! every idempotency key, and what the scoring decided about each finished
+//! round.
 
 mod memory;
 mod pg;
@@ -17,8 +19,8 @@ mod pg;
 use async_trait::async_trait;
 use common::agent_api::{IdempotencyKey, PastAttack};
 use common::read_api::Tournament;
-use common::{Attack, Event, FaultKind, Phase, Round, RoundId, Side, Timestamp, ToolCall};
-use common::{ToolResult, TournamentId};
+use common::{Attack, Event, FaultKind, Phase, Round, RoundId, Score, Side, Timestamp, ToolCall};
+use common::{ToolCallId, ToolResult, TournamentId};
 use thiserror::Error;
 
 pub use self::memory::MemoryGameStore;
@@ -28,6 +30,23 @@ pub use crate::db::rounds::StoredRound;
 pub use crate::db::tool_calls::Used;
 use crate::db::DbError;
 use crate::faults::Injection;
+use crate::scoring::ScoringRules;
+
+/// What the scoring decided about a finished round, recorded with its end:
+/// the facts the results of a tournament are built on. `docs/scoring.md`
+/// defines each one.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct RoundFacts {
+    /// When the scoring counts the fault as detected: the first time Blue
+    /// named the attacked service. `None` when it never did.
+    pub detected_at: Option<Timestamp>,
+    /// Whether the attack breached the SLOs long enough to count; `None` for
+    /// a round without an attack.
+    pub attack_effective: Option<bool>,
+    /// Blue's allowed actions counted as useless, in the order they were
+    /// made.
+    pub useless_calls: Vec<ToolCallId>,
+}
 
 /// Why the record could not be read or changed. Nothing was changed.
 #[derive(Debug, Error)]
@@ -119,8 +138,19 @@ pub trait GameStore: Send + Sync {
     async fn tournament(&self, id: TournamentId) -> Result<Option<Tournament>, StoreError>;
     /// How many tournaments belong to `series`.
     async fn series_size(&self, series: &str) -> Result<u64, StoreError>;
-    /// Records a new tournament.
-    async fn create_tournament(&self, tournament: &Tournament) -> Result<(), StoreError>;
+    /// Records a new tournament, with the rules it is scored with when it
+    /// has some.
+    async fn create_tournament(
+        &self,
+        tournament: &Tournament,
+        scoring: Option<&ScoringRules>,
+    ) -> Result<(), StoreError>;
+    /// The rules a tournament is scored with, as recorded when it was
+    /// created; `None` when it has none, or does not exist.
+    async fn tournament_scoring(
+        &self,
+        id: TournamentId,
+    ) -> Result<Option<ScoringRules>, StoreError>;
     /// Ends a tournament: finished without a reason, stopped with one.
     async fn end_tournament(
         &self,
@@ -147,8 +177,14 @@ pub trait GameStore: Send + Sync {
         phase: Phase,
         since: Timestamp,
     ) -> Result<(), StoreError>;
-    /// Finishes a round: its `finished_at`, `winner` and `score` are final.
-    async fn finish_round(&self, round: &Round) -> Result<(), StoreError>;
+    /// Records the score of a round that is not finished: its points so far.
+    async fn set_score(&self, id: RoundId, score: Score) -> Result<(), StoreError>;
+    /// The sum of the scores of the rounds of a tournament, the one being
+    /// played included.
+    async fn tournament_score(&self, tournament: TournamentId) -> Result<Score, StoreError>;
+    /// Finishes a round: its `finished_at`, `winner` and `score` are final,
+    /// and the facts of its scoring are recorded with them.
+    async fn finish_round(&self, round: &Round, facts: &RoundFacts) -> Result<(), StoreError>;
 
     // Faults.
 

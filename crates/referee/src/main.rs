@@ -5,10 +5,9 @@ use std::sync::Arc;
 use anyhow::Context;
 use referee::bus::{EventBus, PgEventStore, Settings};
 use referee::cluster::{Cluster, KubeCluster, UnavailableCluster, ARENA_NAMESPACE};
-use referee::engine::{
-    self, slo, Clock, Deps, Engine, LogOnlySync, NoScoring, PgGameStore, PrometheusSlo,
-};
+use referee::engine::{self, slo, Clock, Deps, Engine, LogOnlySync, PgGameStore, PrometheusSlo};
 use referee::faults::Catalogue;
+use referee::scoring::ScoringRules;
 use referee::tools::prometheus::HttpPrometheus;
 use referee::{db, server, telemetry, AppState, Config};
 use tokio::net::TcpListener;
@@ -78,7 +77,10 @@ async fn main() -> anyhow::Result<()> {
                 .with_timeout(slo::QUERY_TIMEOUT),
         ))),
         sync: Arc::new(LogOnlySync),
-        scoring: Arc::new(NoScoring),
+        // The provisional table of `docs/scoring.md`, with the thresholds of
+        // green the configuration gives: one rule of green for the state
+        // machine and the score. Recorded with every new tournament.
+        scoring: Arc::new(ScoringRules::with_thresholds(config.slo_thresholds)),
         events: events.clone(),
         clock: Clock::system(),
         settings: engine::Settings::default(),

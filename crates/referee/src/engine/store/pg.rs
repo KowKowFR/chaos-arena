@@ -4,18 +4,22 @@ use async_trait::async_trait;
 use common::agent_api::{IdempotencyKey, PastAttack};
 use common::read_api::Tournament;
 use common::{
-    Attack, Event, FaultKind, Phase, Round, RoundId, Side, Timestamp, ToolVerdict, TournamentId,
+    Attack, Event, FaultKind, Phase, Round, RoundId, Score, Side, Timestamp, ToolVerdict,
+    TournamentId,
 };
 use sqlx::PgPool;
 
 use super::{
-    AcceptedAttack, CompletedCall, GameStore, KeyedAnswer, RecordedCall, StoreError, StoredAnswer,
-    StoredRound, Used,
+    AcceptedAttack, CompletedCall, GameStore, KeyedAnswer, RecordedCall, RoundFacts, StoreError,
+    StoredAnswer, StoredRound, Used,
 };
+use crate::db::rounds::ScoringFacts;
 use crate::db::{
     attacks, diagnoses, events, idempotency_keys, injections, rounds, tool_calls, tournaments,
+    DbError,
 };
 use crate::faults::Injection;
+use crate::scoring::ScoringRules;
 
 /// [`GameStore`] on the referee's database: one statement per read, one
 /// transaction per change of several rows.
@@ -50,8 +54,25 @@ impl GameStore for PgGameStore {
         Ok(tournaments::count_in_series(&self.pool, series).await?)
     }
 
-    async fn create_tournament(&self, tournament: &Tournament) -> Result<(), StoreError> {
-        Ok(tournaments::create(&self.pool, tournament).await?)
+    async fn create_tournament(
+        &self,
+        tournament: &Tournament,
+        scoring: Option<&ScoringRules>,
+    ) -> Result<(), StoreError> {
+        let mut tx = self.pool.begin().await.map_err(DbError::from)?;
+        tournaments::create(&mut *tx, tournament).await?;
+        if let Some(rules) = scoring {
+            tournaments::set_scoring(&mut *tx, tournament.id, rules).await?;
+        }
+        tx.commit().await.map_err(DbError::from)?;
+        Ok(())
+    }
+
+    async fn tournament_scoring(
+        &self,
+        id: TournamentId,
+    ) -> Result<Option<ScoringRules>, StoreError> {
+        Ok(tournaments::find_scoring(&self.pool, id).await?)
     }
 
     async fn end_tournament(
@@ -101,15 +122,34 @@ impl GameStore for PgGameStore {
         }
     }
 
-    async fn finish_round(&self, round: &Round) -> Result<(), StoreError> {
+    async fn set_score(&self, id: RoundId, score: Score) -> Result<(), StoreError> {
+        if rounds::set_score(&self.pool, id, score).await? {
+            Ok(())
+        } else {
+            Err(conflict("the round does not exist or is finished"))
+        }
+    }
+
+    async fn tournament_score(&self, tournament: TournamentId) -> Result<Score, StoreError> {
+        Ok(rounds::tournament_score(&self.pool, tournament).await?)
+    }
+
+    async fn finish_round(&self, round: &Round, facts: &RoundFacts) -> Result<(), StoreError> {
         let finished_at = round
             .finished_at
             .ok_or_else(|| conflict("a finished round needs its end"))?;
-        if rounds::finish(&self.pool, round.id, finished_at, round.winner, round.score).await? {
-            Ok(())
-        } else {
-            Err(conflict("the round does not exist or is already finished"))
+        let mut tx = self.pool.begin().await.map_err(DbError::from)?;
+        if !rounds::finish(&mut *tx, round.id, finished_at, round.winner, round.score).await? {
+            return Err(conflict("the round does not exist or is already finished"));
         }
+        let scoring = ScoringFacts {
+            detected_at: facts.detected_at,
+            attack_effective: facts.attack_effective,
+        };
+        rounds::record_facts(&mut *tx, round.id, scoring).await?;
+        tool_calls::mark_useless(&mut *tx, round.id, &facts.useless_calls).await?;
+        tx.commit().await.map_err(DbError::from)?;
+        Ok(())
     }
 
     async fn save_injection(&self, injection: &Injection) -> Result<(), StoreError> {

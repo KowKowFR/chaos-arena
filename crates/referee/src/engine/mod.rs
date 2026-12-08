@@ -47,7 +47,13 @@
 //!    the next round (1), or the end of the tournament after its last round:
 //!    `finished`, or `stopped` with the reason when it gave up.
 //!
-//! The scores stay at zero: [`Scoring`] is the seam of M3-11.
+//! Every round is scored ([`Scoring`], see [`scoring`]): live after each SLO
+//! sample and each diagnosis (`score.updated` when the score changes), and
+//! finally when it ends, before the end is published (`round.phase` to
+//! `finished`, `score.updated`, `round.finished`). A tournament is scored
+//! with the rules recorded with it. The agents never see the score of a
+//! round before it is finished ([`Snapshot::current`]): it follows from the
+//! answer sheet.
 //!
 //! # Time
 //!
@@ -126,10 +132,10 @@ use tokio::sync::{mpsc, oneshot, watch};
 use self::actor::{Actor, Command, Ruled};
 pub use self::clock::Clock;
 pub use self::rules::Fingerprint;
-pub use self::scoring::{NoScoring, Scoring};
+pub use self::scoring::{FinalScore, NoScoring, Scoring};
 pub use self::settings::Settings;
-pub use self::slo::{FakeSlo, PrometheusSlo, SloError, SloSource, SloThresholds};
-pub use self::store::{GameStore, MemoryGameStore, PgGameStore, StoreError};
+pub use self::slo::{FakeSlo, PrometheusSlo, SloError, SloHealth, SloSource, SloThresholds};
+pub use self::store::{GameStore, MemoryGameStore, PgGameStore, RoundFacts, StoreError};
 pub use self::sync::{ArenaSync, LogOnlySync};
 use crate::bus::EventBus;
 use crate::cluster::Cluster;
@@ -170,9 +176,13 @@ pub struct Deps {
 
 /// What the agents may see of the game, kept up to date by the engine: the
 /// most recent round, the deadline of its phase, and what each side used.
+///
+/// The agents are served it through [`current`](Self::current), which hides
+/// the score of a round that is not finished.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Snapshot {
     /// The most recent round, whatever its phase; `None` before the first.
+    /// Its score may be the score so far.
     pub round: Option<Round>,
     /// When its phase times out; `None` once it is finished.
     pub phase_deadline: Option<Timestamp>,
@@ -190,6 +200,12 @@ impl Snapshot {
     }
 
     /// The answer to `GET /agents/rounds/current` for `side` at `now`.
+    ///
+    /// The score of a round that is not finished is zero, for both sides:
+    /// the score so far follows from the answer sheet (a useless action
+    /// costs Blue at once, a `partial` declaration with the right service
+    /// brings the detection), so it would tell an agent what its grades do
+    /// not. The score is served once the round is finished.
     #[must_use]
     pub fn current(&self, side: Side, now: Timestamp) -> CurrentRound {
         CurrentRound {
@@ -197,7 +213,7 @@ impl Snapshot {
             side,
             now,
             status: self.round.as_ref().map(|round| RoundStatus {
-                round: round.clone(),
+                round: shown_to_agents(round),
                 phase_deadline: self.phase_deadline,
                 budget: match side {
                     Side::Red => self.red,
@@ -206,6 +222,15 @@ impl Snapshot {
             }),
         }
     }
+}
+
+/// `round` as an agent may see it: without its score until it is finished.
+fn shown_to_agents(round: &Round) -> Round {
+    let mut round = round.clone();
+    if round.phase != common::Phase::Finished {
+        round.score = common::Score::default();
+    }
+    round
 }
 
 /// Why an agent's request was not served. Each is one error code of the

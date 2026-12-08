@@ -25,7 +25,7 @@ use crate::cluster::{
     Call, Cluster, ClusterError, CustomKind, CustomObject, Description, Event, FakeCluster,
     LogQuery, MemoryLimit, ObjectRef, Operation, Pod, Revision, Rollback,
 };
-use crate::engine::{Clock, FakeSlo, MemoryGameStore, RequestError};
+use crate::engine::{Clock, FakeSlo, MemoryGameStore, NoScoring, RequestError};
 
 fn request(tool: &str, args: Value) -> ToolRequest {
     ToolRequest::new(tool, args.as_object().cloned().unwrap())
@@ -203,6 +203,7 @@ impl Game {
             events,
             bus,
             Clock::starting_at(start()),
+            Arc::new(NoScoring),
         )
         .await;
         (game, slow)
@@ -869,11 +870,11 @@ async fn a_call_running_at_the_deadline_keeps_its_answer_and_the_cleanup_waits_f
         .position(|call| matches!(call, Call::DeleteObject { .. }))
         .unwrap();
     assert!(restarted < removed, "{calls:?}");
-    // Its events come after the end of the round.
+    // Its events come after the end of the round, and are not scored.
     let names = game.names();
     assert_eq!(
-        &names[names.len() - 4..],
-        ["round.phase", "round.finished", "tool.call", "tool.result"]
+        &names[names.len() - 3..],
+        ["round.finished", "tool.call", "tool.result"]
     );
 }
 
