@@ -11,16 +11,20 @@ anyhow.workspace = true
 async-trait.workspace = true
 claude.workspace = true
 common.workspace = true
+# The log format of docs/observability.md, for the process.
+observability.workspace = true
 reqwest.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
-tokio = { workspace = true, features = ["macros", "rt", "sync", "time"] }
+# `signal`: the process stops on SIGTERM.
+tokio = { workspace = true, features = ["macros", "rt", "signal", "sync", "time"] }
 tracing.workspace = true
 uuid = { workspace = true, features = ["v4"] }
 
 [dev-dependencies]
-tokio = { workspace = true, features = ["macros", "rt", "test-util"] }
+# `process` and `io-util`: tests/process.rs runs the binary and reads its log.
+tokio = { workspace = true, features = ["io-util", "macros", "process", "rt", "test-util"] }
 wiremock.workspace = true
 
 [lints]
