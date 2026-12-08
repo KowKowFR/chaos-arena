@@ -1,0 +1,30 @@
+# Matchup 3 of 3 of the evaluation (roadmap M6-02): the random Red baseline
+# against Blue AI.
+#
+# The same Blue as in file 1, so that files 1 and 3 compare a model-driven
+# attacker with faults drawn at random against the same defender. See file 1
+# for how the three files are run and why the models are provisional.
+
+name = "Random Red vs Blue AI"
+series = "december-eval"
+
+# A fixed seed: the same seed draws the same faults round after round
+# (crates/agents, random_red), so the run can be reproduced. Without a seed
+# the referee would draw one.
+red = { kind = "random", seed = 42 }
+blue = { kind = "ai", model = "claude-opus-5-5", connection = "api_credits" }
+
+# The rules: the same in the three files.
+rounds = 20                     # 1 to 20; the cost dry run passes --rounds 3
+max_round_duration_ms = 600000  # 10 minutes at most per round
+blue_budget = { tool_calls = 30, actions = 4 }  # per round
+faults = [
+  "pod_kill",
+  "network_latency",
+  "packet_loss",
+  "http_error",
+  "cpu_stress",
+  "memory_stress",
+  "bad_config",
+  "scale_to_zero",
+]

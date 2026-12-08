@@ -1,0 +1,248 @@
+import { describe, expect, it } from "vitest";
+import type {
+  Connection,
+  ModelCatalogue,
+  TournamentConfig,
+} from "../../types/index.ts";
+import {
+  catalogueProblems,
+  configProblems,
+  describeProblem,
+  launchProblems,
+  MAX_LABEL_CHARS,
+  MAX_ROUNDS,
+  MIN_ROUNDS,
+  problemTexts,
+  type ConfigProblem,
+} from "./problems.ts";
+import { catalogueWith, sampleCatalogue } from "./testing.ts";
+
+const catalogue = sampleCatalogue();
+const valid = catalogue.default_config;
+const configWith = (changes: Partial<TournamentConfig>): TournamentConfig => ({
+  ...valid,
+  ...changes,
+});
+const ai = (model: string, connection: Connection = "api_credits") =>
+  ({ kind: "ai", model, connection }) as const;
+
+describe("configProblems (TournamentConfig::problems)", () => {
+  it("finds nothing in the default configuration of the catalogue", () => {
+    expect(configProblems(valid)).toEqual([]);
+  });
+
+  it("bounds the rounds from 1 to 20", () => {
+    expect([MIN_ROUNDS, MAX_ROUNDS]).toEqual([1, 20]);
+    for (const rounds of [1, 5, 10, 20]) {
+      expect(configProblems(configWith({ rounds })), String(rounds)).toEqual(
+        [],
+      );
+    }
+    for (const rounds of [0, 21, 40, 2.5]) {
+      expect(configProblems(configWith({ rounds })), String(rounds)).toEqual([
+        { rule: "rounds", rounds },
+      ]);
+    }
+  });
+
+  it("refuses a round that may not last at all", () => {
+    expect(configProblems(configWith({ max_round_duration_ms: 0 }))).toEqual([
+      { rule: "round_duration" },
+    ]);
+    expect(configProblems(configWith({ max_round_duration_ms: 1 }))).toEqual(
+      [],
+    );
+  });
+
+  it("needs at least one tool call for Blue, and accepts no action", () => {
+    expect(
+      configProblems(
+        configWith({ blue_budget: { tool_calls: 0, actions: 4 } }),
+      ),
+    ).toEqual([{ rule: "tool_calls" }]);
+    expect(
+      configProblems(
+        configWith({ blue_budget: { tool_calls: 1, actions: 0 } }),
+      ),
+    ).toEqual([]);
+  });
+
+  it("needs at least one fault", () => {
+    expect(configProblems(configWith({ faults: [] }))).toEqual([
+      { rule: "no_fault" },
+    ]);
+    expect(configProblems(configWith({ faults: ["pod_kill"] }))).toEqual([]);
+  });
+
+  it("refuses a blank model, for an AI player only", () => {
+    expect(configProblems(configWith({ red: ai(" "), blue: ai("") }))).toEqual([
+      { rule: "blank_model", side: "red" },
+      { rule: "blank_model", side: "blue" },
+    ]);
+    expect(
+      configProblems(
+        configWith({
+          red: { kind: "random", seed: null },
+          blue: { kind: "runbook" },
+        }),
+      ),
+    ).toEqual([]);
+  });
+
+  it("bounds a name or a series that is set: not blank, 64 characters at most", () => {
+    const longest = "é".repeat(MAX_LABEL_CHARS);
+
+    expect(
+      configProblems(configWith({ name: longest, series: "december-eval" })),
+    ).toEqual([]);
+    expect(
+      configProblems(configWith({ name: "  ", series: `${longest}x` })),
+    ).toEqual([
+      { rule: "label", field: "name" },
+      { rule: "label", field: "series" },
+    ]);
+    // Characters, not UTF-16 units: 64 emoji are 128 units.
+    expect(configProblems(configWith({ name: "🟥".repeat(64) }))).toEqual([]);
+  });
+
+  it("lists every broken rule, in the order of the fields", () => {
+    expect(
+      configProblems({
+        name: "",
+        series: null,
+        red: ai(""),
+        blue: { kind: "runbook" },
+        rounds: 0,
+        max_round_duration_ms: 0,
+        blue_budget: { tool_calls: 0, actions: 0 },
+        faults: [],
+      }).map((problem) => problem.rule),
+    ).toEqual([
+      "label",
+      "blank_model",
+      "rounds",
+      "round_duration",
+      "tool_calls",
+      "no_fault",
+    ]);
+  });
+});
+
+describe("catalogueProblems (ModelCatalogue::problems)", () => {
+  it("finds nothing in the default configuration of the catalogue", () => {
+    expect(catalogueProblems(catalogue, valid)).toEqual([]);
+  });
+
+  it("checks that the model is in the catalogue, then that the connection offers it", () => {
+    const config = configWith({
+      red: ai("gpt-9"),
+      blue: ai("llama3.3"),
+    });
+
+    expect(catalogueProblems(catalogue, config)).toEqual([
+      { rule: "unknown_model", side: "red", model: "gpt-9" },
+      {
+        rule: "model_not_on_connection",
+        side: "blue",
+        model: "llama3.3",
+        connection: "api_credits",
+      },
+    ]);
+  });
+
+  it("checks that the referee can use the connection", () => {
+    const config = configWith({
+      red: { kind: "random", seed: null },
+      blue: ai("llama3.3", "local_ollama"),
+    });
+
+    expect(catalogueProblems(catalogue, config)).toEqual([
+      {
+        rule: "connection_unavailable",
+        side: "blue",
+        connection: "local_ollama",
+      },
+    ]);
+  });
+
+  it("needs nothing from the catalogue for the baselines", () => {
+    const empty: ModelCatalogue = { ...catalogue, models: [], connections: [] };
+
+    expect(
+      catalogueProblems(
+        empty,
+        configWith({
+          red: { kind: "random", seed: 1 },
+          blue: { kind: "runbook" },
+        }),
+      ),
+    ).toEqual([]);
+  });
+});
+
+describe("launchProblems", () => {
+  it("is empty for a configuration the referee should accept", () => {
+    expect(launchProblems(valid, catalogue)).toEqual([]);
+  });
+
+  it("checks the configuration first, and the catalogue only when it holds, as the referee does", () => {
+    const unknown = configWith({ red: ai("gpt-9") });
+
+    expect(
+      launchProblems(configWith({ ...unknown, rounds: 0 }), catalogue),
+    ).toEqual([{ rule: "rounds", rounds: 0 }]);
+    expect(launchProblems(unknown, catalogue)).toEqual([
+      { rule: "unknown_model", side: "red", model: "gpt-9" },
+    ]);
+  });
+});
+
+describe("describeProblem", () => {
+  it.each<[ConfigProblem, string]>([
+    [
+      { rule: "label", field: "name" },
+      "The name of the match must not be blank and must hold at most 64 characters.",
+    ],
+    [{ rule: "blank_model", side: "blue" }, "Pick a model for Blue."],
+    [{ rule: "rounds", rounds: 40 }, "A match has 1 to 20 rounds, not 40."],
+    [
+      { rule: "round_duration" },
+      "The max round duration must be longer than zero.",
+    ],
+    [{ rule: "tool_calls" }, "Blue budget must allow at least one call."],
+    [{ rule: "no_fault" }, "Allow at least one fault."],
+    [
+      { rule: "unknown_model", side: "red", model: "gpt-9" },
+      "Red plays gpt-9, a model the referee does not offer.",
+    ],
+    [
+      {
+        rule: "model_not_on_connection",
+        side: "red",
+        model: "claude-opus-5-5",
+        connection: "local_ollama",
+      },
+      "Local Ollama offers no model: pick another connection.",
+    ],
+    [
+      {
+        rule: "connection_unavailable",
+        side: "blue",
+        connection: "api_credits",
+      },
+      "Plan API credits is not available on the referee: pick another connection.",
+    ],
+  ])("says what to do about %o", (problem, text) => {
+    expect(describeProblem(problem)).toBe(text);
+  });
+});
+
+describe("problemTexts", () => {
+  it("says each sentence once, though both sides break the rule", () => {
+    const offline = catalogueWith({ available: { api_credits: false } });
+
+    expect(problemTexts(offline.default_config, offline)).toEqual([
+      "Plan API credits is not available on the referee: pick another connection.",
+    ]);
+  });
+});

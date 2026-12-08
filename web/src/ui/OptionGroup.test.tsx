@@ -202,6 +202,84 @@ describe("OptionGroup", () => {
     expect(onChange).not.toHaveBeenCalled();
   });
 
+  describe("with an option that is unavailable", () => {
+    const withUnavailable: OptionItem<Pace>[] = paces.map((pace) =>
+      pace.value === "slow"
+        ? { ...pace, unavailable: "Not on this track" }
+        : pace,
+    );
+
+    function PacesWithUnavailable({
+      onChange,
+    }: {
+      onChange: (value: Pace) => void;
+    }) {
+      const [value, setValue] = useState<Pace>("steady");
+      return (
+        <OptionGroup
+          label="Pace"
+          options={withUnavailable}
+          value={value}
+          onChange={(next) => {
+            setValue(next);
+            onChange(next);
+          }}
+        />
+      );
+    }
+
+    function renderWithUnavailable() {
+      const onChange = vi.fn();
+      render(<PacesWithUnavailable onChange={onChange} />);
+      return onChange;
+    }
+
+    it("keeps it in place, disabled, its reason read after its description", () => {
+      renderWithUnavailable();
+
+      expect(
+        screen
+          .getAllByRole("radio")
+          .map((radio) => radio.getAttribute("value")),
+      ).toEqual(["slow", "steady", "fast"]);
+      expect(option("Slow")).toBeDisabled();
+      expect(option("Slow")).toHaveAccessibleDescription(
+        "Careful Checks everything twice Not on this track Speed 1 of 3",
+      );
+      expect(option("Slow").closest("label")).toHaveClass(styles.unavailable);
+      expect(option("Steady")).toBeEnabled();
+      expect(option("Steady").closest("label")).not.toHaveClass(
+        styles.unavailable,
+      );
+    });
+
+    it("ignores a click on it", async () => {
+      const onChange = renderWithUnavailable();
+
+      await userEvent.click(screen.getByText("Not on this track"));
+
+      expect(onChange).not.toHaveBeenCalled();
+      expect(checked()).toEqual(["steady"]);
+    });
+
+    it("skips it with the arrow keys, in both directions", async () => {
+      const user = userEvent.setup();
+      const onChange = renderWithUnavailable();
+      option("Steady").focus();
+
+      await user.keyboard("{ArrowUp}");
+      expect(option("Fast")).toHaveFocus();
+
+      await user.keyboard("{ArrowDown}");
+      expect(option("Steady")).toHaveFocus();
+
+      expect(onChange.mock.calls.map(([value]) => value)).toEqual([
+        "fast",
+        "steady",
+      ]);
+    });
+  });
+
   it("is neutral rows by default, and takes a side color and the card layout", () => {
     const { unmount } = render(<Paces />);
     expect(screen.getByRole("radiogroup")).toHaveClass(
