@@ -922,6 +922,13 @@ Red's points:
     }
 
     #[test]
+    fn the_scoring_document_shows_the_text_of_the_default_table() {
+        let document = include_str!("../../../../docs/scoring.md");
+
+        assert!(document.contains(&ScoringTable::default().prompt_text()));
+    }
+
+    #[test]
     fn prompt_text_is_a_valid_placeholder_value() {
         let text = ScoringTable::default().prompt_text();
 
