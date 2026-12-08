@@ -65,21 +65,32 @@ pub const PACKET_LOSS_PERCENT: Bounds = Bounds {
 /// each at [`CPU_STRESS_LOAD_PERCENT`].
 ///
 /// The threads run inside the cgroup of the container, so what they really
-/// burn is capped by the CPU limit of the container: 200m by default and one
-/// CPU at most in `arena` (its `LimitRange`). The node is protected by that
-/// limit, not by this bound.
+/// burn is capped by the CPU limit of the container: 200m (100m for
+/// `notifier`) and one CPU at most in `arena` (its `LimitRange`). The node is
+/// protected by that limit, not by this bound: with 4 to 16 threads the
+/// container used exactly its limit on the staging cluster.
 ///
-/// - **Minimum, 1.** One thread asks for a whole core, which is at least any
-///   CPU limit a container of `arena` can have: the weakest value already
-///   saturates the limit and gets the service throttled.
-/// - **Maximum, 4.** More threads take a larger share of the same limit from
-///   the service. Past a few, the service only gets a sliver of each period
-///   and the rest buys nothing but scheduler work on a small node.
-/// - **Default, 2.**
+/// Saturating the limit is not enough. The likely reason: the kernel hands
+/// the quota of a container to each CPU of the node in slices, and a thread
+/// of the service that wakes on a CPU where no stress thread runs finds
+/// runtime left. One stress thread
+/// throttled the container in every period and still moved the gateway p95
+/// by 50 ms at most (0.117 s with `tasks` as target, nothing visible with
+/// `notifier`). With one thread per CPU of the node every slice is used up
+/// and the service waits for the next period at each step of a request.
+///
+/// - **Minimum, 4.** One thread per CPU of the staging node. Measured: red
+///   within 20 s and for the whole fault, p95 0.26 to 0.40 s with `tasks` as
+///   target and 0.19 to 0.23 s with `notifier`. Not measured yet with
+///   `gateway` as target. A larger node needs a larger minimum.
+/// - **Maximum, 8.** Twice the CPUs; not measured yet. At 16 the gateway
+///   failed almost every request: error rate up to 1 and p95 up to 8.2 s
+///   within seconds, an outage rather than a slow service.
+/// - **Default, 4.**
 pub const CPU_STRESS_WORKERS: Bounds = Bounds {
-    min: 1,
-    max: 4,
-    default: 2,
+    min: 4,
+    max: 8,
+    default: 4,
 };
 
 /// Load of each `cpu_stress` thread, in percent of one core.
@@ -216,6 +227,15 @@ mod tests {
             assert!(bounds.min <= bounds.default, "{bounds:?}");
             assert!(bounds.default <= bounds.max, "{bounds:?}");
         }
+    }
+
+    /// Measured on the staging node, 4 CPUs: fewer threads than CPUs left the
+    /// SLOs green, 16 turned the fault into an outage.
+    #[test]
+    fn cpu_stress_runs_one_thread_per_cpu_of_the_staging_node_at_least() {
+        let workers = CPU_STRESS_WORKERS;
+
+        assert_eq!((workers.min, workers.default, workers.max), (4, 4, 8));
     }
 
     #[test]

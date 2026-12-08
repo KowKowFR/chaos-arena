@@ -473,8 +473,10 @@ fn http_error() -> FaultSpec {
 fn cpu_stress() -> FaultSpec {
     FaultSpec {
         kind: FaultKind::CpuStress,
-        effect: "Runs busy threads inside the container of every pod of the target service. \
-            They compete with the service for the CPU limit of the container."
+        effect: "Runs busy threads inside the container of every pod of the target service, \
+            at least one per CPU of the node. They take the CPU limit of the container from \
+            the service, which waits for the next scheduling period at each step of a \
+            request."
             .to_owned(),
         targets: every_service(),
         intensity: Some(Intensity::new(
@@ -489,9 +491,10 @@ fn cpu_stress() -> FaultSpec {
         ),
         removal: CHAOS_REMOVAL.to_owned(),
         expected: Expectation {
-            slo: "Latency p95: the container is throttled at its CPU limit and the service \
-                waits for its turn in each period. Error rate only if requests queue past the \
-                timeouts."
+            slo: "Latency p95: the container is throttled at its CPU limit in every period. \
+                4 workers: p95 0.26 to 0.40 s on `tasks`, 0.19 to 0.23 s on `notifier`, red \
+                within 20 s. Error rate when requests queue past the timeouts: 16 workers on \
+                `gateway` failed almost every request."
                 .to_owned(),
             pods: "Running, same names. Restarts are possible if the liveness probe is \
                 starved."

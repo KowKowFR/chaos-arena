@@ -582,7 +582,7 @@ mod tests {
         (FaultKind::NetworkLatency, Some(600)),
         (FaultKind::PacketLoss, Some(30)),
         (FaultKind::HttpError, None),
-        (FaultKind::CpuStress, Some(2)),
+        (FaultKind::CpuStress, Some(4)),
         (FaultKind::MemoryStress, Some(512)),
         (FaultKind::BadConfig, None),
         (FaultKind::ScaleToZero, None),
@@ -798,7 +798,7 @@ mod tests {
         )
         .await;
         let loss = planned(&cluster, FaultKind::PacketLoss, Service::Tasks, Some(60)).await;
-        let cpu = planned(&cluster, FaultKind::CpuStress, Service::Tasks, Some(4)).await;
+        let cpu = planned(&cluster, FaultKind::CpuStress, Service::Tasks, Some(8)).await;
         let memory = planned(
             &cluster,
             FaultKind::MemoryStress,
@@ -810,7 +810,7 @@ mod tests {
 
         assert_eq!(spec(latency)["delay"]["latency"], json!("200ms"));
         assert_eq!(spec(loss)["loss"]["loss"], json!("60"));
-        assert_eq!(spec(cpu)["stressors"]["cpu"]["workers"], json!(4));
+        assert_eq!(spec(cpu)["stressors"]["cpu"]["workers"], json!(8));
         assert_eq!(
             spec(memory)["stressors"]["memory"]["size"],
             json!("1024MiB")

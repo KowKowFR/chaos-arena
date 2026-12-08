@@ -55,7 +55,7 @@
 //! | `network_latency` | 200 to 1,000 ms (600) | `NetworkChaos`, `delay` on everything the pods send | deleting the object |
 //! | `packet_loss` | 10 to 60 % (30) | `NetworkChaos`, `loss` on everything the pods send | deleting the object |
 //! | `http_error` | none | `HTTPChaos`, `abort` of the requests on port 8080 and path `/api/*` (`/events` on notifier) | deleting the object |
-//! | `cpu_stress` | 1 to 4 workers (2) | `StressChaos`, CPU stressor at 100 % load | deleting the object |
+//! | `cpu_stress` | 4 to 8 workers (4) | `StressChaos`, CPU stressor at 100 % load | deleting the object |
 //! | `memory_stress` | 256 to 1,024 MiB (512) | `StressChaos`, memory stressor with one worker | deleting the object |
 //! | `bad_config` | none | strategic merge patch: one environment variable of the deployment | putting the previous value back, if the wrong one is still there |
 //! | `scale_to_zero` | none | merge patch: `spec.replicas = 0` | putting the previous count back, if it is still zero |
@@ -98,6 +98,8 @@
 //! - **One container** runs the service; it is the first of the pod, the one
 //!   the stress faults go to.
 //! - **Memory limit of at most 256 MiB**, the weakest `memory_stress`.
+//! - **A CPU limit** on the container: `cpu_stress` takes it from the
+//!   service. The minimum number of workers assumes a node of 4 CPUs.
 //! - **Probe timeouts** above 2 seconds, twice the strongest
 //!   `network_latency`, or that fault restarts the containers.
 //! - **Readiness** that does not depend on the variable `bad_config`
