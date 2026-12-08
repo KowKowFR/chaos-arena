@@ -16,6 +16,12 @@ export const playerKinds = [
 ] as const satisfies readonly PlayerKind[];
 
 /**
+ * The numbers of rounds the screen offers (design/DESIGN.md §6.3). The
+ * referee accepts 1 to 20.
+ */
+export const roundChoices = [5, 10, 20] as const;
+
+/**
  * The kinds of fault, in the order of the catalogue (`FaultKind`): the order
  * of the toggles, and of `faults` in the configuration.
  */
@@ -136,4 +142,24 @@ export function withConnection(
   connection: Connection,
 ): MatchForm {
   return { ...form, connection };
+}
+
+/** Sets the number of rounds. */
+export function withRounds(form: MatchForm, rounds: number): MatchForm {
+  return { ...form, rounds };
+}
+
+/**
+ * Allows or forbids one kind of fault. The last kind allowed stays allowed:
+ * the referee refuses a configuration without any (docs/read-api.md).
+ */
+export function withFault(
+  form: MatchForm,
+  kind: FaultKind,
+  allowed: boolean,
+): MatchForm {
+  const faults = allowed
+    ? inCatalogueOrder([...form.faults, kind])
+    : form.faults.filter((other) => other !== kind);
+  return faults.length === 0 ? form : { ...form, faults };
 }

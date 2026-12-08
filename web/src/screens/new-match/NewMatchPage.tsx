@@ -4,6 +4,7 @@ import type { ModelCatalogue } from "../../types/index.ts";
 import { ConnectionCard } from "./ConnectionCard.tsx";
 import { MatchFormProvider } from "./MatchFormProvider.tsx";
 import styles from "./NewMatchPage.module.css";
+import { RulesCard } from "./RulesCard.tsx";
 import { SideCard } from "./SideCard.tsx";
 
 const t = messages.newMatch;
@@ -22,8 +23,9 @@ function MatchSetup({ catalogue }: { catalogue: ModelCatalogue }) {
       <div className={`ca-up ${styles.delay3}`}>
         <ConnectionCard />
       </div>
-      {/* M5-07: the rules card, then the summary bar, go here. Each is
-          one more block of this column, entering with `delay3`. */}
+      <div className={`ca-up ${styles.delay3}`}>
+        <RulesCard />
+      </div>
     </MatchFormProvider>
   );
 }

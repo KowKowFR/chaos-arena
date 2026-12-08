@@ -5,6 +5,7 @@ import type { ModelCatalogue, TournamentConfig } from "../../types/index.ts";
 import { ConnectionCard } from "./ConnectionCard.tsx";
 import { useMatchForm } from "./matchFormContext.ts";
 import { MatchFormProvider } from "./MatchFormProvider.tsx";
+import { RulesCard } from "./RulesCard.tsx";
 import { SideCard } from "./SideCard.tsx";
 import { catalogueWith, sampleCatalogue } from "./testing.ts";
 import { toTournamentConfig } from "./tournamentConfig.ts";
@@ -24,6 +25,7 @@ function renderForm(catalogue: ModelCatalogue = sampleCatalogue()) {
       <SideCard side="red" />
       <SideCard side="blue" />
       <ConnectionCard />
+      <RulesCard />
       <SubmittedConfig />
     </MatchFormProvider>,
   );
@@ -130,6 +132,30 @@ describe("choices made on the screen, as the tournament configuration", () => {
     expect(config()).toMatchObject({
       red: { kind: "ai", model: "claude-haiku-5-5" },
       blue: { kind: "ai", model: "claude-opus-5-5" },
+    });
+  });
+
+  it("follows the rounds and the faults", async () => {
+    renderForm();
+
+    await userEvent.click(screen.getByRole("button", { name: "10" }));
+    await userEvent.click(screen.getByRole("button", { name: "Pod killed" }));
+    await userEvent.click(
+      screen.getByRole("button", { name: "Service stopped" }),
+    );
+
+    expect(config()).toMatchObject({
+      rounds: 10,
+      faults: [
+        "network_latency",
+        "packet_loss",
+        "http_error",
+        "cpu_stress",
+        "memory_stress",
+        "bad_config",
+      ],
+      max_round_duration_ms: 600_000,
+      blue_budget: { tool_calls: 30, actions: 4 },
     });
   });
 

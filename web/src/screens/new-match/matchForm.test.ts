@@ -6,7 +6,10 @@ import {
   faultKinds,
   matchFormFrom,
   playerKinds,
+  roundChoices,
   withConnection,
+  withFault,
+  withRounds,
   withSideKind,
   withSideModel,
 } from "./matchForm.ts";
@@ -198,5 +201,64 @@ describe("withConnection", () => {
 
     expect(next.connection).toBe("local_ollama");
     expect(next.sides).toBe(form.sides);
+  });
+});
+
+describe("withRounds", () => {
+  it("offers 5, 10 and 20 rounds, all within the bounds of the referee (1 to 20)", () => {
+    expect(roundChoices).toEqual([5, 10, 20]);
+    for (const rounds of roundChoices) {
+      expect(rounds).toBeGreaterThanOrEqual(1);
+      expect(rounds).toBeLessThanOrEqual(20);
+    }
+  });
+
+  it("sets the number of rounds and nothing else", () => {
+    const next = withRounds(form, 5);
+
+    expect(next.rounds).toBe(5);
+    expect({ ...next, rounds: form.rounds }).toEqual(form);
+  });
+});
+
+describe("withFault", () => {
+  it("forbids a kind of fault and allows it again, in catalogue order", () => {
+    const without = withFault(form, "packet_loss", false);
+
+    expect(without.faults).toEqual([
+      "pod_kill",
+      "network_latency",
+      "http_error",
+      "cpu_stress",
+      "memory_stress",
+      "bad_config",
+      "scale_to_zero",
+    ]);
+    expect(withFault(without, "packet_loss", true).faults).toEqual(faultKinds);
+  });
+
+  it("lists a kind allowed twice once", () => {
+    expect(withFault(form, "pod_kill", true).faults).toEqual(faultKinds);
+  });
+
+  it("keeps the last kind allowed", () => {
+    const one = faultKinds
+      .slice(1)
+      .reduce((current, kind) => withFault(current, kind, false), form);
+
+    expect(one.faults).toEqual(["pod_kill"]);
+    expect(withFault(one, "pod_kill", false)).toBe(one);
+    expect(withFault(one, "bad_config", true).faults).toEqual([
+      "pod_kill",
+      "bad_config",
+    ]);
+  });
+
+  it("leaves the original form untouched", () => {
+    const before = structuredClone(form);
+
+    withFault(form, "cpu_stress", false);
+
+    expect(form).toEqual(before);
   });
 });

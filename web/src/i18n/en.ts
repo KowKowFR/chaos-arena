@@ -340,6 +340,43 @@ export const en = {
         },
       },
     },
+
+    // The rules card.
+    rules: {
+      title: "Rules",
+      rounds: "Rounds",
+      maxRoundDuration: "Max round duration",
+      // The longest a round may last: whole minutes, or else seconds.
+      minutes: (minutes: string) => `${minutes} min`,
+      seconds: (seconds: string) => `${seconds} s`,
+      blueBudget: "Blue budget",
+      // What Blue may spend in one round.
+      budget: (toolCalls: number, actions: number) =>
+        `${toolCalls} ${toolCalls === 1 ? "call" : "calls"} · ${actions} ${actions === 1 ? "action" : "actions"}`,
+      faults: "Faults allowed for Red",
+      faultCount: (allowed: number, total: number) => `${allowed} / ${total}`,
+      // Under the toggles while one fault only is allowed: why it cannot be
+      // turned off.
+      lastFault: "At least one fault stays allowed.",
+      // Keyed by fault kind (FaultKind in src/types): the name of the fault
+      // and how the referee injects it (crates/common/src/fault.rs).
+      kinds: {
+        pod_kill: { label: "Pod killed", technique: "PodChaos" },
+        network_latency: {
+          label: "Network latency",
+          technique: "NetworkChaos delay",
+        },
+        packet_loss: { label: "Packet loss", technique: "NetworkChaos loss" },
+        http_error: { label: "Error responses", technique: "HTTPChaos abort" },
+        cpu_stress: { label: "CPU saturated", technique: "StressChaos CPU" },
+        memory_stress: {
+          label: "Memory saturated",
+          technique: "StressChaos memory",
+        },
+        bad_config: { label: "Bad configuration", technique: "wrong variable" },
+        scale_to_zero: { label: "Service stopped", technique: "replicas = 0" },
+      },
+    },
   },
 
   // --- Live (src/screens/live) ---
