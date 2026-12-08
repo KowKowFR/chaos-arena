@@ -2,7 +2,17 @@
 
 The read API is what the web UI and the tournament runner call on the referee, besides the live stream. This document is its contract: the endpoints, what they take and return, their errors, the exact meaning of every number, and the points that are not decided yet.
 
-The types live in `crates/common/src/read_api/` (`common::read_api`). Their TypeScript bindings are generated into `web/src/types/generated/` and imported from `web/src/types/index.ts`. `POST /api/tournaments` is implemented by the round engine of the referee (`crates/referee/src/routes/api/tournaments.rs`); the other endpoints are not yet: the referee implements them against these types (second half of M3-15).
+The types live in `crates/common/src/read_api/` (`common::read_api`). Their TypeScript bindings are generated into `web/src/types/generated/` and imported from `web/src/types/index.ts`, and their OpenAPI description into `docs/read-api.openapi.json` (see [OpenAPI](#openapi)).
+
+What the referee serves, in `crates/referee/src/routes/api/`, with the logic in `crates/referee/src/read_api/`:
+
+| Endpoint | Status |
+| --- | --- |
+| `GET /api/models` | served: the static catalogue of `crates/referee/src/models.rs` |
+| `POST /api/tournaments` | served by the round engine |
+| `GET /api/usage` | served |
+| `GET /api/tournaments/{id}/results` | not yet: waits for the scoring facts of the rounds (see [Storage](#storage)) |
+| `GET /api/rounds/{id}/log` | not yet: same |
 
 ## Endpoints
 
@@ -15,6 +25,28 @@ The types live in `crates/common/src/read_api/` (`common::read_api`). Their Type
 | `GET /api/usage` | query `UsageQuery`: `period`, `round_id`, `tournament_id` | none | `UsageReport` | 200 |
 
 Paths are available as constants and builders in `common::read_api::paths`.
+
+## OpenAPI
+
+The OpenAPI 3.1 description of these endpoints is generated with `utoipa`, from the code:
+
+- each handler describes its method, path, parameters, body and error statuses with `#[utoipa::path]`, and `ReadApi` (`crates/referee/src/routes/api/openapi.rs`) lists the handlers;
+- the schemas are derived from the types of `common::read_api` and the types they carry, next to their serde derives, behind the `openapi` feature of `common`: the referee turns it on, the other crates do not depend on `utoipa`. The doc comments of the types are the descriptions.
+
+It is published twice, as the same text:
+
+- served by the referee at `GET /api/openapi.json`;
+- committed as `docs/read-api.openapi.json`. The tests of the referee rewrite the file (`cargo test -p referee`), and CI fails when the committed file differs, like the TypeScript bindings.
+
+Choices of the description:
+
+- `ErrorCode` is an open vocabulary: a string whose known codes are listed as examples, not an enum, so that a generated client accepts a code it does not know. `ToolName`, which the round log carries, is described the same way.
+- `RedPlayer` and `BluePlayer` are `oneOf` objects tagged by `kind`. The `RoundStep` of the round log flattens its `StepDetail`, which becomes an `allOf`.
+- A field that may be `null` is not `required`: on input it may be left out. The referee still writes every field.
+- The rustdoc links of the doc comments are written as plain text.
+- The live stream (`GET /api/live`, Server-Sent Events) is not described: its contract is `web/src/live/contract.ts`.
+
+A test checks values the referee writes (the catalogue, tournaments, usage reports, error bodies) against the schemas of the description, more strictly than JSON Schema: an object may only hold the properties its schema declares.
 
 ## Conventions
 
@@ -78,6 +110,8 @@ Everything the New match screen needs to build a configuration.
 - `connections`: the three connections with whether each is set up on the referee's side (the "account linked" badge).
 - `default_config`: the configuration the screen starts from. The defaults of the design reach the UI from here and from nowhere else.
 - The two estimates are `null` when the referee has nothing to estimate from.
+
+The referee serves the catalogue `POST /api/tournaments` checks the players against (`crates/referee/src/models.rs`), so the screen never offers a model the referee refuses. It is static and provisional: the four Claude models of the New match screen and a local Llama 3.3; only the API credits are available (not the `claude -p` session, not Ollama); no estimate yet.
 
 Errors: none of its own.
 
@@ -284,6 +318,7 @@ Everything the Usage screen shows for one period, and what the usage card of the
 | Field | `period=round` | `period=tournament` | `period=month` |
 | --- | --- | --- | --- |
 | calls counted | made for the round | made for the rounds of the tournament | received by the referee in the month |
+| rounds of the period (`round_count`, `blue_efficiency`, `blue_tokens_per_resolved_round`) | the round | the rounds of the tournament | the rounds opened in the month |
 | `tournament` | the tournament of the round | the tournament | the latest tournament created in the month |
 | `series.bucket` | `time`: slices of `bucket_ms` since the round opened | `round`: one point per round opened | `day`: one point per UTC day |
 | `rounds` | the round | the rounds of the tournament | the rounds of `tournament` |
@@ -295,7 +330,17 @@ Everything the Usage screen shows for one period, and what the usage card of the
 - `recent_calls` holds the latest calls of the period, newest first, at most 20. Older calls are not served.
 - The current rate of the screen (tokens per second) is not a field: the UI derives it from `recent_calls` and from the stream.
 
-Errors: `invalid_request` (missing or unknown `period`, malformed or misplaced id), `round_not_found`, `tournament_not_found`.
+How the referee computes the report (`crates/referee/src/read_api/usage.rs`):
+
+- The query string is read strictly: besides a missing or unknown `period` and a malformed or misplaced id, a parameter given twice and a parameter that is not one of the three are an `invalid_request`, so that a misspelled `round_id` is not silently read as "the latest round".
+- Everything is read in one snapshot of the database. The calls are the rows of `llm_calls`, added up by the database: the totals, `by_model`, the series, the usage of each round, `overview` and the credits all add the same rows. `recent_calls` and `last_seq` come from the `llm.usage` events of the stream, which carry the `seq`.
+- A call belongs to the bucket of its arrival, as the contract says. The `time` series goes from the opening of the round to the slice of `generated_at`, or of `finished_at` for a finished round, 60 slices at most; the `day` series from the 1st of the month to the day of `generated_at`.
+- `used_micro_usd` adds the costs of the calls received in the month from a side its tournament plays on `api_credits`; a baseline, a `claude -p` session and Ollama use no credits. `included_micro_usd` is `null`: the referee is not told the amount yet (open point 21).
+- `blue_efficiency` has one entry per model Blue plays in `tournament` or in a round of the period, even without a counted round; the models with calls in the order of `by_model`, then the others by id. A round counts for the model its tournament gives Blue; a round of the runbook counts for no model, but in `blue_tokens_per_resolved_round`.
+- The outcome of each round of `rounds` follows from the record (open point 32); its time to recovery runs from the instant the attack was applied (the `red.attack` event) to the end of the round. Until the scoring engine stores its facts (see [Storage](#storage)), `detection_ms` and `attack_effective` are `null` and `useless_actions` is 0.
+- The usage endpoint stores a call, then publishes its `llm.usage` event. A call stored a moment before the report is read and published a moment after is counted by the report and arrives on the stream with a `seq` greater than `last_seq`: a client that follows the stream counts it twice until its next report. The window is the time between the two writes.
+
+Errors: `invalid_request` (missing or unknown `period`, malformed or misplaced id, a parameter given twice or unknown), `round_not_found`, `tournament_not_found`.
 
 ## Secrecy
 
@@ -415,13 +460,13 @@ Each of these needs a decision. The contract models them so that the decision ch
 
 ### Storage
 
-32. **What the database does not hold yet.** The schema of M3-02 (`docs/referee-database.md`) stores what the contract needs for scores, winners, attacks, tool calls, diagnoses, usage and events. It has no column for four facts the scoring engine decides: the detection instant of a round, which actions were useless, whether an attack had an effect, and the analysis of a replay. They need a migration (or events of their own) with M3-11. The outcome of a round is not stored either, but it follows from what is: the winner, whether an attack exists and whether a diagnosis is correct.
+32. **What the database does not hold yet.** The schema of M3-02 (`docs/referee-database.md`) stores what the contract needs for scores, winners, attacks, tool calls, diagnoses, usage and events. It has no column for four facts the scoring engine decides: the detection instant of a round, which actions were useless, whether an attack had an effect, and the analysis of a replay. They need a migration (or events of their own) with M3-11: the scoring engine computes them (`crates/referee/src/scoring/`), its integration into the round engine stores them. Results and the round log are served once they are stored; until then the usage report serves `detection_ms` and `attack_effective` as `null` and `useless_actions` as 0. The outcome of a round is not stored either, but it follows from what is (`crates/referee/src/read_api/rounds.rs`): no attack and no winner is `open_timed_out`, no attack and a winner `attack_timed_out`, an attack won by Blue `recovered`, an attack won by Red `recovering_timed_out` after a correct diagnosis and `in_progress_timed_out` without one.
 33. **Configuration as stored.** The database keeps the configuration "as submitted". The contract expects the stored one to be complete (every default, the seed that is used), so that results can be reproduced: the referee stores what it parsed, not the bytes it received.
 
 ### Engineering
 
 34. **Two error bodies.** `common::agent_api` defines its own `ErrorBody` and `ErrorCode`. Both describe the one error body of the referee; they should become one type with two code sets once both modules are merged.
 35. **Status of an invalid configuration.** 422 for a readable body that breaks a rule, 400 for an unreadable one. A single 400 is the alternative.
-36. **OpenAPI.** Not generated here: `utoipa` would become a dependency of every crate that uses `common`. For the second half: `Timestamp` needs the `chrono` feature of `utoipa`, `ErrorCode` is an open enum (declare it as a string), `RoundStep` flattens its `type` (an `allOf`).
+36. **OpenAPI.** Decided: generated with `utoipa` behind the `openapi` feature of `common`, which only the referee turns on, served at `GET /api/openapi.json` and committed as `docs/read-api.openapi.json` (see [OpenAPI](#openapi)). `Timestamp` fields carry a `value_type` hint instead of the `chrono` feature, `ErrorCode` and `ToolName` are strings, `RoundStep` flattens its `type` (an `allOf`).
 37. **Export of the runner.** The JSON export can be the `TournamentResults` as they are; the CSV layout is not part of this contract.
 38. **The New match screen.** It was merged with a provisional configuration of its own (`web/src/screens/new-match/tournamentConfig.ts`), written to be replaced by the generated type: a baseline is `{"kind":"baseline","baseline":"runbook"}` there and `{"kind":"runbook"}` here, and its connection is one field of the configuration. The connection names are the same. Adapting it belongs to the screen (M5-06, M5-07).

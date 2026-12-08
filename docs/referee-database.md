@@ -324,6 +324,9 @@ FROM llm_calls WHERE round_id = $1 GROUP BY side, model
 -- period=month:      WHERE created_at >= date_trunc('month', now())
 ```
 
+`db::read_api::call_groups` is that query for the read API, grouped by round,
+side and model.
+
 The table does not deduplicate a report by itself: the `Idempotency-Key` of
 `POST /agents/usage` does, once M3-14 stores it in `idempotency_keys` in the
 transaction of the row (status 204, no body), as the attack and the tool
@@ -413,7 +416,7 @@ serve this table to Blue.
 | M3-12 Cleanup | `injections` (`removed_at`), `tournaments` (`ended_at`, `stop_reason`) | `injections` pending |
 | M3-13 Event bus | `events`, for every other issue | `events` after a `seq`, the newest `seq`, the newest `round.opened` |
 | M3-14 Usage ingestion | `llm_calls`, `idempotency_keys` | |
-| M3-15 Read API | `tournaments` (through the engine) | every table |
+| M3-15 Read API | `tournaments` (through the engine) | every table, through `db::read_api` and in one read-only `REPEATABLE READ` snapshot per response; Red's attack of finished rounds only |
 | The engine at startup | `tournaments` (ends what it cannot resume), `injections` (sweeps) | the running tournament, its last round, `injections` pending, budgets |
 | M6-01 Runner | | `tournaments`, `rounds` to resume |
 | M6-03 Aggregation | views on top of these tables, in a new migration | |
