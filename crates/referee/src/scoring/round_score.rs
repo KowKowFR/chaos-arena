@@ -33,8 +33,8 @@ pub struct RoundScore {
     /// repeated `seq` are left out.
     pub steps: Vec<ScoreStep>,
     /// How the round ended; `None` while it is played, and when it ended
-    /// from `recovering` but neither the caller nor a `round.finished` said
-    /// with which outcome.
+    /// after `open` but neither the caller nor a `round.finished` said with
+    /// which outcome.
     pub outcome: Option<Outcome>,
     /// When the attack was applied: where every duration starts.
     pub attack_applied_at: Option<Timestamp>,
@@ -216,9 +216,9 @@ pub enum IgnoredBecause {
 /// [module documentation](super)). `outcome` is how the round ended when the
 /// caller knows it, which is the outcome of the state machine's transition
 /// to `finished`. It is read at the end of the round only, and it is needed
-/// only when the events cannot tell: a round that ended from `recovering`
-/// before its `round.finished` was published. Pass `None` to score a round
-/// that is still played, or the stored events of a finished round.
+/// only when the events cannot tell: a round that ended after `open` before
+/// its `round.finished` was published. Pass `None` to score a round that is
+/// still played, or the stored events of a finished round.
 #[must_use]
 pub fn score_round(events: &[Event], outcome: Option<Outcome>, rules: &ScoringRules) -> RoundScore {
     let mut ignored = Vec::new();
@@ -298,6 +298,9 @@ struct Walk<'r> {
     repaired: bool,
     ended_at: Option<Timestamp>,
     winner: Option<Side>,
+    /// Whether a `round.finished` was walked: its winner, none included, is
+    /// then known.
+    announced: bool,
     outcome: Option<Outcome>,
     effective: Option<bool>,
 
@@ -336,6 +339,7 @@ impl<'r> Walk<'r> {
             repaired: false,
             ended_at: None,
             winner: None,
+            announced: false,
             outcome: None,
             effective: None,
             detected_at: None,
@@ -395,6 +399,7 @@ impl<'r> Walk<'r> {
             },
             EventPayload::RoundFinished(round) => {
                 self.winner = round.winner;
+                self.announced = true;
                 self.end();
             }
             EventPayload::RedAttack(attack) => self.on_attack(attack),
@@ -424,6 +429,7 @@ impl<'r> Walk<'r> {
             EventPayload::RoundFinished(Round { winner, .. }) => {
                 if self.outcome.is_none() {
                     self.winner = *winner;
+                    self.announced = true;
                     self.settle();
                 }
             }
@@ -683,6 +689,8 @@ impl<'r> Walk<'r> {
 
         let blue = self.rules.table.blue;
         let red = self.rules.table.red;
+        // A stopped round was cut short: its attack is not judged, whatever
+        // it had time to do.
         let attacked = matches!(
             outcome,
             Outcome::Recovered | Outcome::InProgressTimedOut | Outcome::RecoveringTimedOut
@@ -716,16 +724,34 @@ impl<'r> Walk<'r> {
                     self.add(Side::Red, Reason::Win, red.win);
                 }
             }
+            // Nobody won or lost: the points earned until the stop stand,
+            // and the end adds none.
+            Outcome::Stopped => {}
         }
     }
 
     /// The outcome the events tell, if they do.
+    ///
+    /// A round that ended in `open` timed out there; a round stopped there
+    /// scores the same, nothing. After `open` the winner of `round.finished`
+    /// tells: it is the winner of the timeout of the furthest phase, or none
+    /// for a round the operator stopped. Until it is walked nothing is
+    /// settled.
     fn derived_outcome(&self) -> Option<Outcome> {
+        if self.furthest == Phase::Open {
+            return Some(Outcome::OpenTimedOut);
+        }
+        if !self.announced {
+            return None;
+        }
+        let Some(winner) = self.winner else {
+            return Some(Outcome::Stopped);
+        };
         match self.furthest {
             Phase::Open => Some(Outcome::OpenTimedOut),
             Phase::Attack => Some(Outcome::AttackTimedOut),
             Phase::InProgress => Some(Outcome::InProgressTimedOut),
-            Phase::Recovering => match self.winner? {
+            Phase::Recovering => match winner {
                 Side::Blue => Some(Outcome::Recovered),
                 Side::Red => Some(Outcome::RecoveringTimedOut),
             },

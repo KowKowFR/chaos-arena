@@ -47,13 +47,17 @@ use crate::state::AppState;
     paths(
         super::models::catalogue,
         super::tournaments::create,
+        super::tournaments::stop,
         super::results::tournament_results,
         super::log::round_log,
         super::usage::report,
     ),
     tags(
         (name = "models", description = "The models a tournament can be played with."),
-        (name = "tournaments", description = "Creating a tournament and reading its results."),
+        (
+            name = "tournaments",
+            description = "Creating a tournament, stopping it and reading its results.",
+        ),
         (name = "rounds", description = "One round, step by step."),
         (name = "usage", description = "The tokens and the credits the agents spent."),
     )
@@ -256,6 +260,11 @@ mod tests {
                 "/api/tournaments",
                 "post",
                 &["201", "400", "409", "422", "500"],
+            ),
+            (
+                "/api/tournaments/{id}/stop",
+                "post",
+                &["200", "400", "404", "409", "500"],
             ),
             (
                 "/api/tournaments/{id}/results",

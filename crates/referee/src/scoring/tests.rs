@@ -504,6 +504,24 @@ fn ended_without_winner() -> Script {
     round
 }
 
+/// `script` cut at `ms`, when the operator stops its tournament: the events
+/// up to then, and the end of a round stopped there, without a winner.
+fn stopped_at(script: Script, ms: u64) -> Script {
+    let mut round = script;
+    round.timed.retain(|(time, payload)| {
+        *time <= ms
+            && !matches!(
+                payload,
+                EventPayload::RoundFinished(_)
+                    | EventPayload::RoundPhase(PhaseChange {
+                        phase: Phase::Finished
+                    })
+            )
+    });
+    round.finish(ms, None);
+    round
+}
+
 /// Every round above, by name.
 fn scenarios() -> Vec<(&'static str, Script)> {
     vec![
@@ -521,6 +539,12 @@ fn scenarios() -> Vec<(&'static str, Script)> {
         ("one red reading", short_breach(1)),
         ("two red readings", short_breach(2)),
         ("ended without winner", ended_without_winner()),
+        ("stopped in attack", stopped_at(forfeit(), s(30))),
+        ("stopped in progress", stopped_at(lost_round(), s(140))),
+        (
+            "stopped while recovering",
+            stopped_at(slow_recovery(), s(100)),
+        ),
     ]
 }
 
@@ -800,6 +824,81 @@ fn every_situation_of_a_round_scores_as_the_table_says() {
             case.name
         );
         assert_eq!(scored.ignored, [], "{}: ignored", case.name);
+    }
+}
+
+#[test]
+fn a_stopped_round_keeps_the_points_earned_until_the_stop_and_its_end_adds_none() {
+    let cases = [
+        // In Red's turn: no forfeit.
+        ("attack", forfeit(), s(30), Outcome::Stopped),
+        // While Blue investigates: no penalty for Blue, no win for Red, and
+        // the attack is not judged.
+        ("in_progress", lost_round(), s(140), Outcome::Stopped),
+        // While the SLOs come back: no recovery, no win.
+        ("recovering", slow_recovery(), s(100), Outcome::Stopped),
+        // Before the calm: nothing, which the events alone read as a
+        // timeout of `open`, for the same points.
+        ("open", calm_timed_out(), s(30), Outcome::OpenTimedOut),
+    ];
+
+    for (phase, full, ms, derived) in cases {
+        let before = score_at(&score_round(&full.events(), None, &rules()), ms);
+        let events = stopped_at(full, ms).events();
+
+        let replayed = score_round(&events, None, &rules());
+        let told = score_round(&events, Some(Outcome::Stopped), &rules());
+
+        assert_eq!(replayed.outcome, Some(derived), "{phase}");
+        assert_eq!(told.outcome, Some(Outcome::Stopped), "{phase}");
+        for scored in [&replayed, &told] {
+            assert_eq!(scored.score, before, "{phase}");
+            assert_eq!(scored.attack_effective, None, "{phase}");
+            assert_eq!(scored.recovery_ms, None, "{phase}");
+            assert_eq!(scored.ignored, [], "{phase}");
+            assert!(
+                scored.lines.iter().all(|line| !matches!(
+                    line.reason,
+                    Reason::Win
+                        | Reason::Undiagnosed
+                        | Reason::Forfeit
+                        | Reason::Recovery { .. }
+                        | Reason::IneffectiveAttack
+                )),
+                "{phase}: {:?}",
+                scored.lines
+            );
+        }
+    }
+    // The points earned before the stop stand: Blue's mistakes, Red's
+    // breach and the confusion it caused.
+    let stopped = score_round(&stopped_at(lost_round(), s(140)).events(), None, &rules());
+    assert_eq!(stopped.useless_actions(), 1);
+    assert!(
+        stopped.score.red > 0 && stopped.score.blue < 0,
+        "{stopped:?}"
+    );
+}
+
+#[test]
+fn a_timeout_after_open_is_settled_by_the_winner_of_round_finished() {
+    // Until `round.finished` says who won, a round that ended in `attack`
+    // or `in_progress` could also have been stopped: nothing is settled.
+    for script in [forfeit(), lost_round()] {
+        let mut events = script.events();
+        let finished = events
+            .iter()
+            .position(|event| matches!(event.payload, EventPayload::RoundFinished(_)))
+            .unwrap();
+        events.truncate(finished);
+
+        let scored = score_round(&events, None, &rules());
+
+        assert_eq!(scored.outcome, None);
+        assert!(scored
+            .lines
+            .iter()
+            .all(|line| !matches!(line.reason, Reason::Forfeit | Reason::Undiagnosed)));
     }
 }
 

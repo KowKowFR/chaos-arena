@@ -1,6 +1,6 @@
 //! [`GameStore`] in memory, for the tests of the engine.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use async_trait::async_trait;
@@ -45,6 +45,8 @@ struct Memory {
     rounds: Vec<StoredRound>,
     /// What the scoring decided about each finished round.
     facts: BTreeMap<RoundId, RoundFacts>,
+    /// The rounds the operator stopped.
+    stopped: BTreeSet<RoundId>,
     attacks: BTreeMap<RoundId, Attack>,
     /// Every fault saved, in order, with when it was removed.
     injections: Vec<(Injection, Option<Timestamp>)>,
@@ -141,6 +143,12 @@ impl MemoryGameStore {
         self.lock().facts.get(&round).cloned()
     }
 
+    /// Whether a round ended because the operator stopped its tournament.
+    #[must_use]
+    pub fn is_stopped(&self, round: RoundId) -> bool {
+        self.lock().stopped.contains(&round)
+    }
+
     /// Records a tournament as it is, with its scoring rules, for a test that
     /// starts from a stored state.
     pub fn put_tournament(&self, tournament: Tournament, scoring: Option<ScoringRules>) {
@@ -207,6 +215,30 @@ impl Memory {
             return Err(conflict("the key was already used by this side"));
         }
         Ok(())
+    }
+
+    /// Finishes `round` with the facts of its scoring; returns its end.
+    fn finish(&mut self, round: &Round, facts: &RoundFacts) -> Result<Timestamp, StoreError> {
+        self.can_move(round.id)?;
+        let finished_at = round
+            .finished_at
+            .ok_or_else(|| conflict("a finished round needs its end"))?;
+        let stored = self.round_mut(round.id)?;
+        stored.round.phase = Phase::Finished;
+        stored.round.finished_at = Some(finished_at);
+        stored.round.winner = round.winner;
+        stored.round.score = round.score;
+        stored.phase_since = finished_at;
+        self.facts.insert(round.id, facts.clone());
+        Ok(finished_at)
+    }
+
+    /// The tournament `id`, when it has not ended.
+    fn running_tournament(&mut self, id: TournamentId) -> Result<&mut Tournament, StoreError> {
+        self.tournaments
+            .iter_mut()
+            .find(|tournament| tournament.id == id && tournament.ended_at.is_none())
+            .ok_or_else(|| conflict("the tournament does not exist or has already ended"))
     }
 
     fn diagnoses(&self, round: RoundId) -> Vec<GradedDiagnosis> {
@@ -287,11 +319,7 @@ impl GameStore for MemoryGameStore {
         stop_reason: Option<&str>,
     ) -> Result<(), StoreError> {
         let mut memory = self.available()?;
-        let tournament = memory
-            .tournaments
-            .iter_mut()
-            .find(|tournament| tournament.id == id && tournament.ended_at.is_none())
-            .ok_or_else(|| conflict("the tournament does not exist or has already ended"))?;
+        let tournament = memory.running_tournament(id)?;
         *tournament = Tournament::new(
             tournament.id,
             tournament.config.clone(),
@@ -384,18 +412,32 @@ impl GameStore for MemoryGameStore {
     }
 
     async fn finish_round(&self, round: &Round, facts: &RoundFacts) -> Result<(), StoreError> {
+        self.available()?.finish(round, facts).map(|_| ())
+    }
+
+    async fn stop_round(
+        &self,
+        round: &Round,
+        facts: &RoundFacts,
+        reason: &str,
+    ) -> Result<(), StoreError> {
         let mut memory = self.available()?;
+        // Everything is checked before anything changes: all or nothing.
         memory.can_move(round.id)?;
-        let finished_at = round
-            .finished_at
-            .ok_or_else(|| conflict("a finished round needs its end"))?;
-        let stored = memory.round_mut(round.id)?;
-        stored.round.phase = Phase::Finished;
-        stored.round.finished_at = Some(finished_at);
-        stored.round.winner = round.winner;
-        stored.round.score = round.score;
-        stored.phase_since = finished_at;
-        memory.facts.insert(round.id, facts.clone());
+        memory.running_tournament(round.tournament_id)?;
+        if round.winner.is_some() {
+            return Err(conflict("a stopped round has no winner"));
+        }
+        let finished_at = memory.finish(round, facts)?;
+        memory.stopped.insert(round.id);
+        let tournament = memory.running_tournament(round.tournament_id)?;
+        *tournament = Tournament::new(
+            tournament.id,
+            tournament.config.clone(),
+            tournament.created_at,
+            Some(finished_at),
+            Some(reason.to_owned()),
+        );
         Ok(())
     }
 

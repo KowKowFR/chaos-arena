@@ -6,22 +6,32 @@
 //! (`invalid_config`, every broken rule in the message), and the referee
 //! must be free (`tournament_running`, `series_full`). The answer is the
 //! `Tournament`, `201`, with every default and the seed filled in.
+//!
+//! `POST /api/tournaments/{id}/stop`: the operator stops the running
+//! tournament ([`Engine::stop_tournament`](crate::engine::Engine::stop_tournament)).
+//! The answer is the `Tournament`, `stopped`, `200`; one that is already
+//! stopped is answered as it is. An id that is not a UUID is an
+//! `invalid_request`, one that names nothing a `tournament_not_found`, and a
+//! tournament that played its last round a `tournament_not_running`.
 
 use axum::body::Bytes;
 use axum::extract::rejection::BytesRejection;
-use axum::extract::State;
+use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::routing::post;
 use axum::{Json, Router};
 use common::read_api::{ErrorBody, ErrorCode, Tournament, TournamentConfig};
+use common::TournamentId;
 
 use super::error::ReadApiError;
-use crate::engine::{self, CreateError};
+use crate::engine::{self, CreateError, StopError};
 use crate::models;
 use crate::state::AppState;
 
 pub(super) fn router() -> Router<AppState> {
-    Router::new().route("/tournaments", post(create))
+    Router::new()
+        .route("/tournaments", post(create))
+        .route("/tournaments/{id}/stop", post(stop))
 }
 
 /// Creates a tournament and starts it at once.
@@ -89,7 +99,7 @@ pub(super) async fn create(
     match state.engine.create_tournament(config).await {
         Ok(tournament) => Ok((StatusCode::CREATED, Json(tournament))),
         Err(error) => Err(match error {
-            CreateError::TournamentRunning(_) => {
+            CreateError::TournamentRunning(_) | CreateError::Stopping(_) => {
                 ReadApiError::new(ErrorCode::TournamentRunning, error.to_string())
             }
             CreateError::SeriesFull { .. } => {
@@ -99,6 +109,70 @@ pub(super) async fn create(
                 ReadApiError::new(ErrorCode::InvalidConfig, error.to_string())
             }
             CreateError::Internal(cause) => ReadApiError::internal(cause),
+        }),
+    }
+}
+
+/// Stops the running tournament.
+///
+/// The round being played, if any, ends at once without a winner (outcome
+/// `stopped`) and its fault is removed like after any other round; no other
+/// round opens. The tournament is recorded `stopped` with the reason
+/// `stopped by the operator`, before the answer. Stopping a tournament that
+/// is already stopped changes nothing and answers it as it is, so the
+/// request can be sent again safely.
+#[utoipa::path(
+    post,
+    path = "/api/tournaments/{id}/stop",
+    operation_id = "stop_tournament",
+    tag = "tournaments",
+    params(("id" = TournamentId, Path, description = "The tournament.")),
+    responses(
+        (
+            status = 200,
+            description = "The tournament, `stopped`: by this request, or before it.",
+            body = Tournament,
+        ),
+        (
+            status = 400,
+            description = "`invalid_request`: the id is not a UUID.",
+            body = ErrorBody,
+        ),
+        (
+            status = 404,
+            description = "`tournament_not_found`: no tournament has this id.",
+            body = ErrorBody,
+        ),
+        (
+            status = 409,
+            description = "`tournament_not_running`: the tournament played its last round: it \
+                           is finished, or ends once that round is cleaned up.",
+            body = ErrorBody,
+        ),
+        (status = 500, description = "`internal`: the referee failed; nothing was changed.", body = ErrorBody),
+    ),
+)]
+pub(super) async fn stop(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> Result<Json<Tournament>, ReadApiError> {
+    let id: TournamentId = id.parse().map_err(|_| {
+        ReadApiError::new(
+            ErrorCode::InvalidRequest,
+            "the tournament id of the path must be a UUID",
+        )
+    })?;
+
+    match state.engine.stop_tournament(id).await {
+        Ok(tournament) => Ok(Json(tournament)),
+        Err(error) => Err(match error {
+            StopError::NotFound(_) => {
+                ReadApiError::new(ErrorCode::TournamentNotFound, error.to_string())
+            }
+            StopError::Finished(_) | StopError::Ending(_) => {
+                ReadApiError::new(ErrorCode::TournamentNotRunning, error.to_string())
+            }
+            StopError::Internal(cause) => ReadApiError::internal(cause),
         }),
     }
 }
@@ -187,6 +261,101 @@ mod tests {
                 "message": "rounds must be between 1 and 20, got 40; faults must allow at least one kind of fault"
             } })
         );
+    }
+
+    async fn stop(state: crate::AppState, id: &str) -> (StatusCode, serde_json::Value) {
+        send(
+            crate::app(state),
+            Method::POST,
+            &format!("/api/tournaments/{id}/stop"),
+            &[],
+            "",
+        )
+        .await
+    }
+
+    #[tokio::test]
+    async fn a_running_tournament_is_stopped_and_a_second_stop_answers_the_same() {
+        let (status, created, state) =
+            post(r#"{ "red": { "kind": "random" }, "blue": { "kind": "runbook" }, "rounds": 3 }"#)
+                .await;
+        assert_eq!(status, StatusCode::CREATED, "{created}");
+        let id = created["id"].as_str().unwrap();
+
+        let (status, stopped) = stop(state.clone(), id).await;
+
+        assert_eq!(status, StatusCode::OK, "{stopped}");
+        assert_eq!(stopped["id"], created["id"]);
+        assert_eq!(stopped["config"], created["config"]);
+        assert_eq!(stopped["status"], "stopped");
+        assert_eq!(stopped["stop_reason"], "stopped by the operator");
+        assert!(stopped["ended_at"].is_string(), "{stopped}");
+        let (status, again) = stop(state, id).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(again, stopped);
+    }
+
+    #[tokio::test]
+    async fn an_unknown_or_malformed_id_and_a_finished_tournament_are_refused() {
+        use std::sync::Arc;
+
+        use common::read_api::{BluePlayer, RedPlayer, Tournament, TournamentConfig};
+        use common::TournamentId;
+        use sqlx::types::Uuid;
+
+        use crate::engine::{Engine, MemoryGameStore};
+        use crate::test_support::{deps, state_with_engine};
+
+        let at = "2026-12-08T09:00:00Z".parse().unwrap();
+        let finished = Tournament::new(
+            TournamentId(Uuid::from_u128(7)),
+            TournamentConfig::new(RedPlayer::Random { seed: Some(1) }, BluePlayer::Runbook),
+            at,
+            Some(at),
+            None,
+        );
+        let store = MemoryGameStore::new();
+        store.put_tournament(finished.clone(), None);
+        let events = EventBus::in_memory().0;
+        let engine = Engine::idle(crate::engine::Deps {
+            store: Arc::new(store),
+            ..deps(events.clone())
+        });
+        let state = state_with_engine(events, engine);
+
+        let cases = [
+            (
+                finished.id.to_string(),
+                StatusCode::CONFLICT,
+                "tournament_not_running",
+            ),
+            (
+                Uuid::from_u128(8).to_string(),
+                StatusCode::NOT_FOUND,
+                "tournament_not_found",
+            ),
+            ("7".to_owned(), StatusCode::BAD_REQUEST, "invalid_request"),
+        ];
+        for (id, expected, code) in cases {
+            let (status, body) = stop(state.clone(), &id).await;
+
+            assert_eq!(status, expected, "{id}: {body}");
+            assert_eq!(body["error"]["code"], code, "{id}");
+        }
+        let (_, body) = stop(state.clone(), &finished.id.to_string()).await;
+        assert_eq!(
+            body["error"]["message"],
+            "tournament 00000000-0000-0000-0000-000000000007 is finished: every round was played, \
+             there is nothing to stop"
+        );
+        let (status, body) = crate::test_support::request(
+            crate::app(state),
+            Method::GET,
+            &format!("/api/tournaments/{}/stop", finished.id),
+        )
+        .await;
+        assert_eq!(status, StatusCode::METHOD_NOT_ALLOWED);
+        assert_eq!(body["error"]["code"], "method_not_allowed");
     }
 
     #[tokio::test]

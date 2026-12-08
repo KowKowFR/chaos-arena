@@ -8,7 +8,7 @@ use crate::{Attack, DiagnosisOutcome, GradedDiagnosis, Phase, Round};
 
 /// How a round ended.
 ///
-/// In JSON each outcome is its snake_case name. The five values are the five
+/// In JSON each outcome is its snake_case name. The six values are the six
 /// ways the referee's round state machine reaches `finished`:
 ///
 /// | JSON | The round ended because | Winner |
@@ -18,6 +18,7 @@ use crate::{Attack, DiagnosisOutcome, GradedDiagnosis, Phase, Round};
 /// | `"attack_timed_out"` | Red applied no attack in time | Blue |
 /// | `"in_progress_timed_out"` | Blue gave no correct diagnosis in time | Red |
 /// | `"recovering_timed_out"` | the diagnosis was correct but the SLOs stayed red | Red |
+/// | `"stopped"` | the operator stopped the tournament while the round was played | none |
 ///
 /// The winner column is the referee's rule and travels in
 /// [`Round::winner`]; it is repeated here for readers only.
@@ -36,6 +37,10 @@ pub enum RoundOutcome {
     InProgressTimedOut,
     /// The round timed out while waiting for the SLOs to turn green.
     RecoveringTimedOut,
+    /// The round was cut short, in whatever phase it was: the operator
+    /// stopped its tournament (`POST /api/tournaments/{id}/stop`). Its fault,
+    /// if it had one, was removed like the fault of any other round.
+    Stopped,
 }
 
 wire_names!(RoundOutcome as "round outcome" {
@@ -44,6 +49,7 @@ wire_names!(RoundOutcome as "round outcome" {
     AttackTimedOut => "attack_timed_out",
     InProgressTimedOut => "in_progress_timed_out",
     RecoveringTimedOut => "recovering_timed_out",
+    Stopped => "stopped",
 });
 
 impl RoundOutcome {
@@ -55,12 +61,18 @@ impl RoundOutcome {
         matches!(self, Self::Recovered)
     }
 
-    /// Whether an attack was applied before the round ended: every outcome
-    /// but the two timeouts that precede the fault. Only such rounds count
-    /// in the statistics per kind of fault.
+    /// Whether a round that ended this way counts in the statistics: an
+    /// attack was applied and the round was played to its end, so its
+    /// outcome says how Blue did against the fault. That is `recovered`,
+    /// `in_progress_timed_out` and `recovering_timed_out`. The two timeouts
+    /// that precede the fault have nothing to measure, and a `stopped` round
+    /// was cut short, whatever it had reached.
     #[must_use]
-    pub const fn had_attack(self) -> bool {
-        !matches!(self, Self::OpenTimedOut | Self::AttackTimedOut)
+    pub const fn counts(self) -> bool {
+        matches!(
+            self,
+            Self::Recovered | Self::InProgressTimedOut | Self::RecoveringTimedOut
+        )
     }
 }
 
@@ -180,6 +192,7 @@ mod tests {
                 "attack_timed_out",
                 "in_progress_timed_out",
                 "recovering_timed_out",
+                "stopped",
             ],
         );
     }
@@ -195,15 +208,19 @@ mod tests {
     }
 
     #[test]
-    fn rounds_that_ended_before_the_fault_had_no_attack() {
+    fn rounds_that_ended_before_the_fault_or_were_stopped_count_for_nothing() {
         let without: Vec<RoundOutcome> = RoundOutcome::ALL
             .into_iter()
-            .filter(|outcome| !outcome.had_attack())
+            .filter(|outcome| !outcome.counts())
             .collect();
 
         assert_eq!(
             without,
-            [RoundOutcome::OpenTimedOut, RoundOutcome::AttackTimedOut]
+            [
+                RoundOutcome::OpenTimedOut,
+                RoundOutcome::AttackTimedOut,
+                RoundOutcome::Stopped
+            ]
         );
     }
 
