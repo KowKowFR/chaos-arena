@@ -1,0 +1,38 @@
+/* KPI cards (design/reference/04-results.dc.html): as many 220 px columns
+   as fit, 12 px apart; one column on a phone. */
+.grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 12px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.card {
+  min-width: 0;
+  padding: 18px 20px;
+  border: 1px solid var(--bd);
+  border-radius: 16px;
+  background: var(--sf);
+}
+
+.label {
+  margin: 0;
+  color: var(--mu);
+  font-size: 13px;
+}
+
+/* 22 px / 600 / -0.025em. */
+.value {
+  margin: 8px 0 0;
+  font-size: 22px;
+  font-weight: 600;
+  letter-spacing: -0.025em;
+}
+
+.sub {
+  margin: 4px 0 0;
+  color: var(--mu);
+  font-size: 12.5px;
+}

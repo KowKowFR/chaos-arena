@@ -1,0 +1,125 @@
+/* Resolved rounds by fault type (design/reference/04-results.dc.html). */
+.card {
+  min-width: 0;
+  padding: 22px 24px;
+}
+
+.header {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.title {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 500;
+}
+
+.legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px;
+  margin: 0;
+  padding: 0;
+  color: var(--mu);
+  font-size: 12.5px;
+  list-style: none;
+}
+
+.key {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.swatch {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 3px;
+}
+
+.rows {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  margin: 20px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* The kind of fault, its bars, their numbers. Below 768 px the kind sits
+   on its own line above its bars. */
+.row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 44px;
+  align-items: center;
+  gap: 6px 14px;
+}
+
+.fault {
+  grid-column: 1 / -1;
+  font-size: 13.5px;
+}
+
+/* Two 8 px bars, 4 px apart. */
+.bars {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.track {
+  height: 8px;
+  overflow: hidden;
+  border-radius: 4px;
+  background: var(--sf2);
+}
+
+.fill {
+  height: 100%;
+  border-radius: 4px;
+  transition: width 0.9s var(--ease-out);
+}
+
+.a {
+  background: var(--bl);
+}
+
+.b {
+  background: var(--mu);
+  opacity: 0.45;
+}
+
+/* The legend's muted swatch: the mockup draws it at half opacity. */
+.swatch.b {
+  opacity: 0.5;
+}
+
+/* One number per bar, centred on it: 12.5 px lines with no gap put the
+   centre of each line on the centre of its bar (8 px bars, 4 px apart). */
+.values {
+  display: flex;
+  flex-direction: column;
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  line-height: 1;
+  text-align: right;
+}
+
+.bValue {
+  color: var(--mu);
+}
+
+@media (min-width: 768px) {
+  .row {
+    grid-template-columns: 140px minmax(0, 1fr) 44px;
+  }
+
+  .fault {
+    grid-column: auto;
+  }
+}
