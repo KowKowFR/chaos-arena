@@ -13,11 +13,13 @@
 use std::time::Duration;
 
 use agents::llm::{
-    ClaudeLlm, ClaudeModel, ClaudeOptions, Conversation, LiveText, Llm, LlmErrorKind, Message,
-    NoLiveText, Step, TextKind, ThinkingDisplay, TokenUsage, ToolDefinition, Truncation,
-    TurnRequest,
+    select, Baseline, ClaudeLlm, ClaudeModel, ClaudeOptions, Conversation, Effort, LiveText, Llm,
+    LlmConfig, LlmErrorKind, Message, NoLiveText, Selected, Step, TextKind, ThinkingDisplay,
+    TokenUsage, ToolDefinition, Truncation, TurnRequest,
 };
 use claude::{Client, RetryPolicy};
+use common::read_api::TournamentConfig;
+use common::Side;
 use serde_json::{json, Value};
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
@@ -534,4 +536,45 @@ async fn an_unreachable_api_is_unavailable() {
     assert_eq!(failure.kind(), LlmErrorKind::Unavailable, "{failure}");
     assert_eq!(failure.status(), None);
     assert!(failure.usage().is_some());
+}
+
+#[tokio::test]
+async fn the_side_selected_from_the_tournament_configuration_talks_to_the_configured_api() {
+    let server = serving(sse(STREAM_TOOL_FINAL)).await;
+    let config = LlmConfig::from_lookup(|name| match name {
+        "ANTHROPIC_API_KEY" => Some(API_KEY.to_owned()),
+        "ANTHROPIC_BASE_URL" => Some(server.uri()),
+        _ => None,
+    })
+    .claude_options(ClaudeOptions {
+        effort: Some(Effort::Low),
+        ..ClaudeOptions::default()
+    });
+    let tournament: TournamentConfig = serde_json::from_value(json!({
+        "red": {"kind": "random", "seed": 42},
+        "blue": {"kind": "ai", "model": "claude-opus-5-5"}
+    }))
+    .unwrap();
+
+    let red = select(&tournament, Side::Red, &config).unwrap();
+    assert!(
+        matches!(red, Selected::Baseline(Baseline::Random { seed: Some(42) })),
+        "{red:?}"
+    );
+    let Selected::Model(blue) = select(&tournament, Side::Blue, &config).unwrap() else {
+        panic!("expected a model for Blue");
+    };
+    let turn = conversation().turn(&blue, &mut NoLiveText).await.unwrap();
+
+    assert!(
+        matches!(turn.step, Step::Finished { .. }),
+        "{:?}",
+        turn.step
+    );
+    assert_eq!(turn.usage.model, "claude-opus-5-5");
+    let requests = server.received_requests().await.unwrap();
+    assert_eq!(requests[0].headers.get("x-api-key").unwrap(), API_KEY);
+    let body: Value = serde_json::from_slice(&requests[0].body).unwrap();
+    assert_eq!(body["model"], json!("claude-opus-5-5"));
+    assert_eq!(body["output_config"], json!({"effort": "low"}));
 }

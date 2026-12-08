@@ -11,6 +11,7 @@
 //! | [`ClaudeLlm`] | The Claude Messages API, for the four models of the roadmap |
 //! | [`OllamaLlm`] | A model served by a local Ollama |
 //! | [`fake::FakeLlm`] | A scripted model for tests, that enforces the rules of a conversation |
+//! | [`select`] | What plays a side, from the tournament configuration and the configuration of the process |
 //!
 //! # A loop
 //!
@@ -102,6 +103,7 @@ mod conversation;
 mod error;
 pub mod fake;
 mod ollama;
+mod select;
 mod turn;
 
 pub use ::claude::{
@@ -113,6 +115,10 @@ pub use claude_llm::{ClaudeLlm, ClaudeModel, ClaudeOptions};
 pub use conversation::{Conversation, ConversationError};
 pub use error::{LlmError, LlmErrorKind};
 pub use ollama::{OllamaLlm, OllamaOptions, DEFAULT_OLLAMA_BASE_URL};
+pub use select::{
+    model_for, select, select_blue, select_red, Baseline, LlmConfig, SelectError, Selected,
+    ANTHROPIC_API_KEY, ANTHROPIC_BASE_URL, OLLAMA_BASE_URL,
+};
 pub use turn::{
     CallUsage, LiveSink, LiveText, NoLiveText, Refusal, Step, TextKind, TokenUsage, Turn,
     TurnRequest,

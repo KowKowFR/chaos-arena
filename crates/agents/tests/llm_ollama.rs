@@ -26,9 +26,11 @@
 use std::time::Duration;
 
 use agents::llm::{
-    Conversation, LiveText, Llm, LlmErrorKind, NoLiveText, OllamaLlm, OllamaOptions, Step,
-    TextKind, TokenUsage, ToolDefinition, Truncation,
+    select, Baseline, Conversation, LiveText, Llm, LlmConfig, LlmErrorKind, NoLiveText, OllamaLlm,
+    OllamaOptions, Selected, Step, TextKind, TokenUsage, ToolDefinition, Truncation,
 };
+use common::read_api::TournamentConfig;
+use common::Side;
 use serde_json::{json, Value};
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
@@ -490,4 +492,42 @@ async fn a_server_that_stays_silent_is_given_up_on() {
 
     assert_eq!(error.kind(), LlmErrorKind::Unavailable, "{error}");
     assert!(error.usage().unwrap().duration < Duration::from_secs(5));
+}
+
+#[tokio::test]
+async fn the_side_selected_from_the_tournament_configuration_talks_to_the_configured_server() {
+    let server = serving(ndjson(TOOL_FINAL)).await;
+    let config = LlmConfig::from_lookup(|name| (name == "OLLAMA_BASE_URL").then(|| server.uri()))
+        .ollama_options(OllamaOptions {
+            context_tokens: Some(16_384),
+            ..OllamaOptions::default()
+        });
+    let tournament: TournamentConfig = serde_json::from_value(json!({
+        "red": {"kind": "ai", "model": "llama3.3", "connection": "local_ollama"},
+        "blue": {"kind": "runbook"}
+    }))
+    .unwrap();
+
+    let blue = select(&tournament, Side::Blue, &config).unwrap();
+    assert!(
+        matches!(blue, Selected::Baseline(Baseline::Runbook)),
+        "{blue:?}"
+    );
+    let Selected::Model(red) = select(&tournament, Side::Red, &config).unwrap() else {
+        panic!("expected a model for Red");
+    };
+    let turn = Conversation::new("", [], "Choose an attack.")
+        .turn(&red, &mut NoLiveText)
+        .await
+        .unwrap();
+
+    assert!(
+        matches!(turn.step, Step::Finished { .. }),
+        "{:?}",
+        turn.step
+    );
+    assert_eq!(turn.usage.model, "llama3.3");
+    let body = &sent_bodies(&server).await[0];
+    assert_eq!(body["model"], json!("llama3.3"));
+    assert_eq!(body["options"], json!({"num_ctx": 16_384}));
 }
