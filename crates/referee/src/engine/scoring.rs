@@ -30,6 +30,9 @@
 //! A tournament is scored with the rules it was created with, which are
 //! recorded with it ([`Scoring::rules`]): a referee that restarts scores the
 //! rest of the tournament with them, whatever its configuration says now.
+//!
+//! The agents never see a score before the end of its round: see
+//! [`Snapshot::current`](super::Snapshot::current).
 
 use common::{Event, EventPayload, PhaseChange, Round, Score};
 

@@ -21,7 +21,7 @@ use super::slo::{calm, failing};
 use super::store::GameStore;
 use super::{
     ArenaSync, Clock, CreateError, Deps, Engine, FakeSlo, MemoryGameStore, NoScoring, RequestError,
-    RoundFacts, Scoring, Settings, SloError, SloThresholds,
+    RoundFacts, Scoring, Settings, SloError, SloThresholds, Snapshot,
 };
 use crate::bus::{EventBus, MemoryEventStore};
 use crate::cluster::{Call, ClusterError, FakeCluster, Operation, Pod};
@@ -197,6 +197,12 @@ impl Game {
                 _ => None,
             })
             .collect()
+    }
+
+    /// The score of the round `side` reads in its status.
+    async fn score_seen_by(&self, side: Side) -> Score {
+        let current = self.engine.current_round(side, None, Duration::ZERO).await;
+        current.status.unwrap().round.score
     }
 
     /// Publishes an allowed action of Blue on `service` and its result, the
@@ -1897,6 +1903,105 @@ async fn a_round_is_scored_live_and_finished_with_its_final_score_and_facts() {
     assert!(live.len() >= 5, "{live:?}");
     for (seq, update) in live {
         assert_eq!(replayed.score_after(seq), update.round, "seq {seq}");
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_agents_never_see_the_score_of_a_round_before_its_end() {
+    let game = Game::scored(Arc::new(ScoringRules::standard())).await;
+    let round = game.blue_to_play(1).await;
+    game.slo.set_red();
+    tokio::time::sleep(secs(9)).await;
+    let before = [
+        game.score_seen_by(Side::Red).await,
+        game.score_seen_by(Side::Blue).await,
+    ];
+
+    // A useless action, then a partial declaration with the right service:
+    // both move the score, and would tell Blue about the answer sheet.
+    game.act(round.id, 77, ToolName::Restart, Service::Tasks)
+        .await;
+    tokio::time::sleep(secs(2)).await;
+    let after_action = [
+        game.score_seen_by(Side::Red).await,
+        game.score_seen_by(Side::Blue).await,
+    ];
+    game.engine
+        .diagnosis(
+            round.id,
+            key(2),
+            diagnosis(Service::Notifier, FaultKind::PacketLoss),
+        )
+        .await
+        .unwrap();
+    let after_partial = [
+        game.score_seen_by(Side::Red).await,
+        game.score_seen_by(Side::Blue).await,
+    ];
+
+    // The spectators see the score move.
+    let live = game.store.rounds()[0].round.score;
+    assert_eq!(live.blue, -10 - 5 + 30 - 1);
+    assert_eq!(game.score_updates().last().unwrap().round, live);
+    // The agents read zero, whatever happened.
+    for seen in [before, after_action, after_partial] {
+        assert_eq!(seen, [Score::default(), Score::default()]);
+    }
+    for side in Side::ALL {
+        let status = game.engine.current_round(side, None, Duration::ZERO).await;
+        let json = serde_json::to_value(&status).unwrap();
+        assert_eq!(
+            json["status"]["round"]["score"],
+            json!({ "red": 0, "blue": 0 })
+        );
+    }
+
+    // Once the round is finished, both read its final score.
+    game.engine
+        .diagnosis(
+            round.id,
+            key(3),
+            diagnosis(Service::Notifier, FaultKind::NetworkLatency),
+        )
+        .await
+        .unwrap();
+    game.slo.set_green();
+    let finished = game.wait_for(Phase::Finished).await;
+    assert_ne!(finished.score, Score::default());
+    for side in Side::ALL {
+        assert_eq!(game.score_seen_by(side).await, finished.score, "{side}");
+    }
+}
+
+#[test]
+fn a_snapshot_hides_the_score_of_a_round_that_is_not_finished() {
+    for phase in Phase::ALL {
+        let snapshot = Snapshot {
+            round: Some(Round {
+                id: RoundId(Uuid::from_u128(1)),
+                tournament_id: common::TournamentId(Uuid::from_u128(2)),
+                number: 1,
+                phase,
+                score: Score { red: 7, blue: -3 },
+                winner: None,
+                opened_at: start(),
+                finished_at: (phase == Phase::Finished).then(start),
+            }),
+            ..Snapshot::default()
+        };
+
+        for side in Side::ALL {
+            let seen = snapshot.current(side, start()).status.unwrap().round;
+            let expected = if phase == Phase::Finished {
+                Score { red: 7, blue: -3 }
+            } else {
+                Score::default()
+            };
+            assert_eq!(seen.score, expected, "{phase} for {side}");
+            assert_eq!(seen.phase, phase);
+        }
+        // What the engine keeps is not changed.
+        assert_eq!(snapshot.round.unwrap().score, Score { red: 7, blue: -3 });
     }
 }
 
