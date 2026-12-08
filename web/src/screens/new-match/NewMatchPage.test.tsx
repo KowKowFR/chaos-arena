@@ -1,7 +1,10 @@
 import { screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
+import { answer, fakeApi, sampleAnswers } from "../../api/fakeApi.ts";
 import { renderApp } from "../../test/renderApp.tsx";
+import type { ModelCatalogue } from "../../types/index.ts";
+import { catalogueWith, sampleCatalogue } from "./testing.ts";
 
 const MODELS = [
   "Claude Opus 5.5",
@@ -15,11 +18,19 @@ const API_NOTE = /^Recommended for the arena/;
 const SESSION_NOTE = /^Easy to set up, but a 20-round tournament/;
 const OLLAMA_NOTE = /^Useful in development/;
 
-/** Opens the screen inside the real shell and waits for its content. */
-async function openNewMatch() {
-  renderApp("/new-match");
-  await screen.findByRole("heading", { level: 1, name: "New match" });
+/**
+ * Opens the screen inside the real shell, with a referee that serves
+ * `catalogue`, and waits for the form.
+ */
+async function openNewMatch(catalogue: ModelCatalogue = sampleCatalogue()) {
+  const api = fakeApi({ ...sampleAnswers(), models: answer.json(catalogue) });
+  renderApp("/new-match", { api });
+  await screen.findByRole("region", { name: "Red · attack" });
 }
+
+/** A catalogue where the referee can use every connection. */
+const everyConnection = () =>
+  catalogueWith({ available: { local_ollama: true } });
 
 const red = () => within(screen.getByRole("region", { name: "Red · attack" }));
 const blue = () =>
@@ -88,7 +99,7 @@ describe("NewMatchPage", () => {
     expect(
       red().getByRole("radio", { name: "Local model (Ollama)" }),
     ).toHaveAccessibleDescription(
-      "Offline Free, but less reliable tool calls Speed 1 of 3",
+      "Offline Free, but less reliable tool calls Not offered on Plan API credits Speed 1 of 3",
     );
   });
 
@@ -237,7 +248,7 @@ describe("NewMatchPage", () => {
   });
 
   it("describes each connection mode", async () => {
-    await openNewMatch();
+    await openNewMatch(everyConnection());
 
     expect(
       connection().getByRole("radio", { name: "Plan API credits" }),
@@ -260,7 +271,7 @@ describe("NewMatchPage", () => {
 
   it("changes the note with the connection mode, by mouse and by keyboard", async () => {
     const user = userEvent.setup();
-    await openNewMatch();
+    await openNewMatch(everyConnection());
 
     await user.click(connection().getByText("Local Ollama"));
     expect(selected(connection())).toEqual(["Local Ollama"]);
@@ -282,21 +293,23 @@ describe("NewMatchPage", () => {
     );
   });
 
-  it("flags the connection status as sample data", async () => {
+  it("says the account is connected when the referee can use the connection", async () => {
     await openNewMatch();
 
-    expect(connection().getByText("Account connected")).toHaveTextContent(
-      "Sample data",
-    );
+    expect(connection().getByText("Account connected")).toBeInTheDocument();
+    expect(connection().queryByText("Sample data")).not.toBeInTheDocument();
   });
 
   it("keeps the choices of the sides when the connection mode changes", async () => {
     await openNewMatch();
     await userEvent.click(kind(blue(), "Baseline"));
+    await userEvent.click(red().getByText("Claude Haiku 5.5"));
 
-    await userEvent.click(connection().getByText("Local Ollama"));
+    await userEvent.click(
+      connection().getByText("Claude Code session (claude -p)"),
+    );
 
     expect(selected(blue())).toEqual(["Blue runbook"]);
-    expect(selected(red())).toEqual(["Claude Sonnet 5.5"]);
+    expect(selected(red())).toEqual(["Claude Haiku 5.5"]);
   });
 });

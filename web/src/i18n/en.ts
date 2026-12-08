@@ -233,6 +233,8 @@ export const en = {
     title: "New match",
     heading: "Set up the matchup",
     intro: "Pick the brain of each side, the Claude connection and the rules.",
+    // While the model catalogue (GET /api/models) loads.
+    loading: "Loading the models and connections…",
 
     // The two side cards.
     sides: {
@@ -259,34 +261,33 @@ export const en = {
       ai: "Model",
       baseline: "Baseline opponent",
     },
-    // Keyed by model id (src/screens/new-match/models.ts).
+    // Badge and description of a model row, keyed by the model id of the
+    // catalogue (GET /api/models), which gives the name. A model without an
+    // entry here is listed with its name only.
     models: {
       "claude-opus-5-5": {
-        name: "Claude Opus 5.5",
         badge: "Recommended for Blue",
         description: "The most reliable for multi-step investigations",
       },
       "claude-sonnet-5-5": {
-        name: "Claude Sonnet 5.5",
         badge: "Balanced",
         description: "Fast and solid, ideal for Red",
       },
       "claude-haiku-5-5": {
-        name: "Claude Haiku 5.5",
         badge: "Fastest",
         description: "Answers in a few seconds, shorter reasoning",
       },
       "claude-fable-5-2": {
-        name: "Claude Fable 5.2",
         badge: "Max · Ultra",
         description: "The most powerful, for the trickiest faults",
       },
-      ollama: {
-        name: "Local model (Ollama)",
+      "llama3.3": {
         badge: "Offline",
         description: "Free, but less reliable tool calls",
       },
     },
+    // Under a model row the selected connection does not offer.
+    notOffered: (connection: string) => `Not offered on ${connection}`,
     // Accessible text of the 3-bar speed indicator of a model.
     speed: {
       1: "Speed 1 of 3",
@@ -306,13 +307,18 @@ export const en = {
     },
     baselineBadge: "Baseline",
 
-    // The connection card. Modes are keyed by connection mode
-    // (src/screens/new-match/matchForm.ts); `note` is the explanation shown
-    // under the options while the mode is selected.
+    // The connection card. Modes are keyed by connection (Connection in
+    // src/types); `note` is the explanation shown under the options while
+    // the mode is selected.
     connection: {
       title: "Claude connection",
-      status: "Account connected",
-      sample: "Sample data",
+      // Whether the referee can use the selected connection now.
+      status: {
+        connected: "Account connected",
+        notConnected: "Not connected",
+      },
+      // Under a connection the referee cannot use now.
+      unavailable: "Not available on the referee",
       modes: {
         api_credits: {
           name: "Plan API credits",
@@ -334,6 +340,101 @@ export const en = {
         },
       },
     },
+
+    // The rules card.
+    rules: {
+      title: "Rules",
+      rounds: "Rounds",
+      maxRoundDuration: "Max round duration",
+      blueBudget: "Blue budget",
+      // What Blue may spend in one round.
+      budget: (toolCalls: number, actions: number) =>
+        `${toolCalls} ${toolCalls === 1 ? "call" : "calls"} · ${actions} ${actions === 1 ? "action" : "actions"}`,
+      faults: "Faults allowed for Red",
+      faultCount: (allowed: number, total: number) => `${allowed} / ${total}`,
+      // Under the toggles while one fault only is allowed: why it cannot be
+      // turned off.
+      lastFault: "At least one fault stays allowed.",
+      // Keyed by fault kind (FaultKind in src/types): the name of the fault
+      // and how the referee injects it (crates/common/src/fault.rs).
+      kinds: {
+        pod_kill: { label: "Pod killed", technique: "PodChaos" },
+        network_latency: {
+          label: "Network latency",
+          technique: "NetworkChaos delay",
+        },
+        packet_loss: { label: "Packet loss", technique: "NetworkChaos loss" },
+        http_error: { label: "Error responses", technique: "HTTPChaos abort" },
+        cpu_stress: { label: "CPU saturated", technique: "StressChaos CPU" },
+        memory_stress: {
+          label: "Memory saturated",
+          technique: "StressChaos memory",
+        },
+        bad_config: { label: "Bad configuration", technique: "wrong variable" },
+        scale_to_zero: { label: "Service stopped", technique: "replicas = 0" },
+      },
+    },
+
+    // Units of the durations of the screen.
+    units: {
+      hours: (hours: string) => `${hours} h`,
+      minutes: (minutes: string) => `${minutes} min`,
+      seconds: (seconds: string) => `${seconds} s`,
+    },
+
+    // The summary bar and the launch button.
+    summary: {
+      label: "Match summary",
+      // Before each name of the matchup, for screen readers: the side chips
+      // show it.
+      sides: { red: "Red:", blue: "Blue:" },
+      versus: "vs",
+      rounds: (rounds: number) =>
+        `${rounds} ${rounds === 1 ? "round" : "rounds"}`,
+      duration: (duration: string) => `about ${duration}`,
+      noDuration: "duration not estimated",
+      credits: (amount: string) => `about ${amount} in credits`,
+      noCredits: "no credits consumed",
+      creditsUnknown: "credits not estimated",
+      // Amber badge next to the line while it shows an estimate.
+      estimate: "Estimate",
+      launch: "Start the match",
+      launching: "Starting the match…",
+    },
+
+    // Why the match cannot start yet: a rule of the referee that the
+    // configuration breaks (docs/read-api.md, POST /api/tournaments). Shown
+    // under the summary; the launch button waits until there is none.
+    problems: {
+      sides: { red: "Red", blue: "Blue" },
+      label: {
+        name: (max: number) =>
+          `The name of the match must not be blank and must hold at most ${max} characters.`,
+        series: (max: number) =>
+          `The series of the match must not be blank and must hold at most ${max} characters.`,
+      },
+      blankModel: (side: string) => `Pick a model for ${side}.`,
+      rounds: (rounds: number, min: number, max: number) =>
+        `A match has ${min} to ${max} rounds, not ${rounds}.`,
+      roundDuration: "The max round duration must be longer than zero.",
+      toolCalls: "Blue budget must allow at least one call.",
+      noFault: "Allow at least one fault.",
+      unknownModel: (side: string, model: string) =>
+        `${side} plays ${model}, a model the referee does not offer.`,
+      noModel: (connection: string) =>
+        `${connection} offers no model: pick another connection.`,
+      unavailable: (connection: string) =>
+        `${connection} is not available on the referee: pick another connection.`,
+    },
+
+    // The referee plays one match at a time (409 tournament_running).
+    running: {
+      title: "A match is already running",
+      text: "The referee plays one match at a time. Follow the current one on the Live screen, or start this one once it is over.",
+      live: "Go to the Live screen",
+    },
+    // Next to a launch that got no usable answer: it may have started.
+    checkLive: "Check the Live screen",
   },
 
   // --- Live (src/screens/live) ---
