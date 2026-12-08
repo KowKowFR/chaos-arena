@@ -124,6 +124,7 @@ mod player;
 mod rng;
 
 pub use choice::{attack_for_round, AllowedFaults, JUSTIFICATION};
+pub(crate) use player::{send_patiently, wait_patiently, Failure};
 pub use player::{
     RandomRed, RandomRedConfig, RandomRedError, Turn, TurnOutcome, DEFAULT_MAX_ATTEMPTS,
     DEFAULT_RESEND_LIMIT, DEFAULT_RESEND_PAUSE,
