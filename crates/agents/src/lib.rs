@@ -6,4 +6,5 @@
 //! | [`referee_client`] | The agents' access to the referee: the trait, its HTTP client and a fake referee for tests |
 
 pub mod blue_prompt;
+pub mod llm;
 pub mod referee_client;
