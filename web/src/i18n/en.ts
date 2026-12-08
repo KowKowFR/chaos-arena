@@ -377,6 +377,31 @@ export const en = {
         scale_to_zero: { label: "Service stopped", technique: "replicas = 0" },
       },
     },
+
+    // Why the match cannot start yet: a rule of the referee that the
+    // configuration breaks (docs/read-api.md, POST /api/tournaments). Shown
+    // under the summary; the launch button waits until there is none.
+    problems: {
+      sides: { red: "Red", blue: "Blue" },
+      label: {
+        name: (max: number) =>
+          `The name of the match must not be blank and must hold at most ${max} characters.`,
+        series: (max: number) =>
+          `The series of the match must not be blank and must hold at most ${max} characters.`,
+      },
+      blankModel: (side: string) => `Pick a model for ${side}.`,
+      rounds: (rounds: number, min: number, max: number) =>
+        `A match has ${min} to ${max} rounds, not ${rounds}.`,
+      roundDuration: "The max round duration must be longer than zero.",
+      toolCalls: "Blue budget must allow at least one call.",
+      noFault: "Allow at least one fault.",
+      unknownModel: (side: string, model: string) =>
+        `${side} plays ${model}, a model the referee does not offer.`,
+      noModel: (connection: string) =>
+        `${connection} offers no model: pick another connection.`,
+      unavailable: (connection: string) =>
+        `${connection} is not available on the referee: pick another connection.`,
+    },
   },
 
   // --- Live (src/screens/live) ---
