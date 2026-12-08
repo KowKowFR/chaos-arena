@@ -13,15 +13,15 @@ mod support;
 use std::sync::Arc;
 use std::time::Duration;
 
-use common::agent_api::{AttackVerdict, IdempotencyKey};
+use common::agent_api::{AttackVerdict, IdempotencyKey, ToolRequest};
 use common::read_api::{BluePlayer, RedPlayer, TournamentConfig, TournamentStatus};
 use common::{
-    Attack, Diagnosis, DiagnosisOutcome, EventPayload, FaultKind, Phase, Round, ScoreUpdate,
-    Service, Side, ToolCall, ToolCallId, ToolName, ToolVerdict,
+    Attack, Diagnosis, DiagnosisOutcome, EventPayload, FaultKind, Phase, RefusalReason, Round,
+    ScoreUpdate, Service, Side, ToolCall, ToolCallId, ToolName, ToolVerdict,
 };
 use referee::bus::{EventBus, PgEventStore, Settings as BusSettings};
 use referee::cluster::FakeCluster;
-use referee::db::{events, rounds, tournaments};
+use referee::db::{events, idempotency_keys, rounds, tool_calls, tournaments};
 use referee::engine::{
     Clock, Deps, Engine, FakeSlo, LogOnlySync, NoScoring, PgGameStore, RequestError, Settings,
     SloThresholds,
@@ -29,6 +29,8 @@ use referee::engine::{
 use referee::faults::Catalogue;
 use referee::round::Outcome;
 use referee::scoring::{score_round, ScoringRules};
+use referee::tools::prometheus::FakePrometheus;
+use serde_json::json;
 use sqlx::types::Uuid;
 use sqlx::PgPool;
 use support::TestDb;
@@ -91,6 +93,7 @@ async fn engine(pool: &PgPool, bus: &EventBus, cluster: &Arc<FakeCluster>) -> En
     Engine::start(Deps {
         store: Arc::new(PgGameStore::new(pool.clone())),
         cluster: Arc::clone(cluster) as _,
+        prometheus: Arc::new(FakePrometheus::new()),
         slo: Arc::new(FakeSlo::green()),
         sync: Arc::new(LogOnlySync),
         scoring: Arc::new(NoScoring),
@@ -272,6 +275,131 @@ async fn a_round_is_played_and_every_step_of_it_recorded() {
 }
 
 #[tokio::test]
+async fn blue_s_tool_calls_are_recorded_with_their_verdicts_results_and_keys() {
+    let Some((test_db, pool)) = TestDb::migrated().await else {
+        return;
+    };
+    let bus = bus(&pool);
+    let cluster = cluster();
+    let first = engine(&pool, &bus, &cluster).await;
+    first.create_tournament(config(1)).await.unwrap();
+    let round = wait_for(&first, Phase::Attack).await;
+    first.attack(round.id, key(1), latency()).await.unwrap();
+    let tool = |name: &str, args: serde_json::Value| {
+        ToolRequest::new(name, args.as_object().cloned().unwrap())
+    };
+    let calls = [
+        // Allowed, with an argument the database could not hold as sent.
+        (
+            key(10),
+            tool(
+                "pods",
+                json!({ "service": "tasks", "note\u{0}": "a\u{0}b" }),
+            ),
+        ),
+        // Refused by the tool, from what it read.
+        (
+            key(11),
+            tool("logs", json!({ "service": "tasks", "pod": "tasks-9" })),
+        ),
+        // Refused by the guardrails.
+        (
+            key(12),
+            tool("scale", json!({ "service": "tasks", "replicas": 40 })),
+        ),
+        // An action.
+        (key(13), tool("restart", json!({ "service": "gateway" }))),
+    ];
+
+    let mut answers = Vec::new();
+    for (key, request) in &calls {
+        answers.push(
+            first
+                .tool(Side::Blue, round.id, *key, request.clone())
+                .await
+                .unwrap(),
+        );
+    }
+
+    assert!(answers[0].is_allowed());
+    assert_eq!(answers[0].call.args["note\\u{0}"], json!("a\\u{0}b"));
+    let refusals: Vec<Option<RefusalReason>> = answers
+        .iter()
+        .map(|answer| answer.refusal().map(|(reason, _)| reason))
+        .collect();
+    assert_eq!(
+        refusals,
+        [
+            None,
+            Some(RefusalReason::InvalidArguments),
+            Some(RefusalReason::OutOfBounds),
+            None
+        ]
+    );
+    assert_eq!(
+        (answers[3].budget.calls.used, answers[3].budget.actions.used),
+        (4, 1)
+    );
+    // Recorded as answered, and the keys hold the answers given.
+    for ((key, _), answer) in calls.iter().zip(&answers) {
+        assert_eq!(
+            tool_calls::find(&pool, answer.call.id).await.unwrap(),
+            Some(answer.call.clone())
+        );
+        assert_eq!(
+            tool_calls::find_result(&pool, answer.call.id)
+                .await
+                .unwrap(),
+            answer.result.clone()
+        );
+        let stored = idempotency_keys::find(&pool, Side::Blue, *key)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(stored.body, Some(serde_json::to_value(answer).unwrap()));
+    }
+    let names: Vec<&str> = events::list_for_round(&pool, round.id)
+        .await
+        .unwrap()
+        .iter()
+        .map(|event| event.payload.name())
+        .filter(|name| name.starts_with("tool."))
+        .collect();
+    assert_eq!(
+        names,
+        [
+            "tool.call",
+            "tool.result",
+            "tool.call",
+            "tool.call",
+            "tool.call",
+            "tool.result"
+        ]
+    );
+
+    // A referee that restarts answers the same, and counts the same.
+    first.shutdown().await;
+    let second = engine(&pool, &bus, &cluster).await;
+    for ((key, request), answer) in calls.iter().zip(&answers) {
+        assert_eq!(
+            second
+                .tool(Side::Blue, round.id, *key, request.clone())
+                .await
+                .unwrap(),
+            *answer
+        );
+    }
+    let blue = second.snapshot().blue;
+    assert_eq!((blue.calls.used, blue.actions.used), (4, 1));
+    assert_eq!(count(&pool, "SELECT count(*) FROM tool_calls").await, 4);
+
+    second.shutdown().await;
+    bus.shutdown().await;
+    pool.close().await;
+    test_db.drop().await;
+}
+
+#[tokio::test]
 async fn the_game_is_resumed_from_the_database_after_a_restart() {
     let Some((test_db, pool)) = TestDb::migrated().await else {
         return;
@@ -434,6 +562,7 @@ async fn a_scored_round_is_recorded_with_its_rules_its_score_and_its_facts() {
     let engine = Engine::start(Deps {
         store: Arc::new(PgGameStore::new(pool.clone())),
         cluster: Arc::clone(&cluster) as _,
+        prometheus: Arc::new(FakePrometheus::new()),
         slo: Arc::clone(&slo) as _,
         sync: Arc::new(LogOnlySync),
         scoring: Arc::new(rules.clone()),

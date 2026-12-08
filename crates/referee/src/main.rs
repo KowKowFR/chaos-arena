@@ -64,6 +64,11 @@ async fn main() -> anyhow::Result<()> {
     let engine = Engine::start(Deps {
         store: Arc::new(PgGameStore::new(pool.clone())),
         cluster,
+        // Blue's `promql`, with the default evaluation timeout of a query.
+        prometheus: Arc::new(
+            HttpPrometheus::new(&config.prometheus_url)
+                .context("cannot build the client of Prometheus")?,
+        ),
         // A client of its own, with a short evaluation timeout: a reading
         // never waits behind a heavy query of Blue's `promql`.
         slo: Arc::new(PrometheusSlo::new(Arc::new(

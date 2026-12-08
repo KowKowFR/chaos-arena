@@ -29,6 +29,7 @@ use crate::engine::sync::SyncError;
 use crate::faults::Catalogue;
 use crate::round::Outcome;
 use crate::scoring::{score_round, ScoringRules};
+use crate::tools::prometheus::FakePrometheus;
 
 /// When every test game starts.
 fn start() -> Timestamp {
@@ -101,6 +102,8 @@ struct Game {
     bus: EventBus,
     sync: Arc<RecordingSync>,
     scoring: Arc<dyn Scoring>,
+    /// The Prometheus of Blue's `promql`.
+    prometheus: Arc<FakePrometheus>,
 }
 
 impl Game {
@@ -137,10 +140,38 @@ impl Game {
         clock: Clock,
         scoring: Arc<dyn Scoring>,
     ) -> Self {
+        Self::with_cluster(
+            Arc::clone(&cluster) as _,
+            cluster,
+            slo,
+            store,
+            events,
+            bus,
+            clock,
+            scoring,
+        )
+        .await
+    }
+
+    /// [`on`](Self::on), with the tools and the faults working on
+    /// `working`, which `cluster` is behind (a cluster that answers late).
+    #[allow(clippy::too_many_arguments)]
+    async fn with_cluster(
+        working: Arc<dyn crate::cluster::Cluster>,
+        cluster: Arc<FakeCluster>,
+        slo: Arc<FakeSlo>,
+        store: Arc<MemoryGameStore>,
+        events: Arc<MemoryEventStore>,
+        bus: EventBus,
+        clock: Clock,
+        scoring: Arc<dyn Scoring>,
+    ) -> Self {
         let sync = Arc::new(RecordingSync::default());
+        let prometheus = Arc::new(FakePrometheus::new());
         let deps = Deps {
             store: Arc::clone(&store) as Arc<dyn GameStore>,
-            cluster: Arc::clone(&cluster) as _,
+            cluster: working,
+            prometheus: Arc::clone(&prometheus) as _,
             slo: Arc::clone(&slo) as _,
             sync: Arc::clone(&sync) as _,
             scoring: Arc::clone(&scoring),
@@ -160,6 +191,7 @@ impl Game {
             bus,
             sync,
             scoring,
+            prometheus,
         }
     }
 
@@ -2083,3 +2115,7 @@ async fn without_a_scoring_every_score_stays_zero() {
         }]
     );
 }
+
+// --- Blue's tools ------------------------------------------------------------------
+
+mod tools;
