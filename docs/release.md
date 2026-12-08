@@ -116,15 +116,18 @@ gh workflow run release.yml --repo KowKowFR/chaos-arena -f publish=false -f imag
 
 ## Cost
 
-Each job is billed rounded up to the minute. Expected billed minutes per merge, on top of `ci.yml`:
+Each job is billed rounded up to the minute. Measured on the dry runs of the pull request that added the workflow: `plan` 7 to 19 seconds, the `build` of one image 70 to 77 seconds (mostly downloading the cached dependency layer, about 700 MB, then compiling the service's own crates in about 12 seconds and scanning in about 12 seconds), `test` 13 seconds. Expected billed minutes per merge, on top of `ci.yml`:
 
 | The merge changes | Jobs | Billed minutes |
 | --- | --- | --- |
 | only `docs/`, `web/` or `design/`, or only tests | `plan` | 1 |
-| one service, dependency layer cached | `plan`, one `build`, `deploy` | about 4 (3 without the token) |
-| `observability` (three services) | `plan`, three `build`, `deploy` | about 9 |
-| `Cargo.lock`, a manifest or the `Dockerfile` (six images) | `plan` with the dependency layer (cached when `ci.yml` built it first, about 6 minutes otherwise), six `build`, `deploy` | 15 to 21 |
+| one service, dependency layer cached | `plan`, one `build`, `deploy` | 4 (3 without the token) |
+| `observability` (three services) | `plan`, three `build`, `deploy` | 8 |
+| `Cargo.lock`, a manifest or the `Dockerfile` (six images) | `plan` with the dependency layer (cached when `ci.yml` built it first, about 6 minutes otherwise), six `build`, `deploy` | 14, or about 20 when the dependencies are compiled |
 | a pull request that changes the release scripts | `test` | 1 |
+| any merge while releases are on hold | `hold` | 1 |
+
+`deploy` is expected to take well under a minute: two checkouts, kustomize and one push.
 
 ## Updating the pinned tools
 
