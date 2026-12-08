@@ -1,0 +1,114 @@
+/* Budget card (design/reference/06-usage.dc.html): the monthly credit ring
+   and what it means, then the end-of-month projection and its bar. */
+.gauge {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  margin-top: 16px;
+}
+
+.ring {
+  flex: none;
+}
+
+.track {
+  stroke: var(--sf2);
+}
+
+.arc {
+  stroke: var(--tx);
+}
+
+.center {
+  fill: var(--tx);
+  font-family: var(--font-sans);
+}
+
+/* 13.5 px on 1.6: the name of the credits, then muted facts. */
+.facts {
+  min-width: 0;
+  font-size: 13.5px;
+  line-height: 1.6;
+}
+
+.facts p {
+  margin: 0;
+}
+
+.strong {
+  font-weight: 500;
+}
+
+.muted {
+  color: var(--mu);
+}
+
+.projection {
+  margin-top: 18px;
+  padding-top: 16px;
+  border-top: 1px solid var(--bd);
+}
+
+.row {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 0;
+  font-size: 13px;
+}
+
+.amount {
+  font-family: var(--font-mono);
+  white-space: nowrap;
+}
+
+/* Progress bar (design/DESIGN.md §4): an 8 px --sf2 track, the projection
+   in a light --tx, what is used in --tx over it. */
+.bar {
+  position: relative;
+  height: 8px;
+  margin-top: 8px;
+  overflow: hidden;
+  border-radius: 4px;
+  background: var(--sf2);
+}
+
+.projected,
+.used {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  border-radius: 4px;
+  background: var(--tx);
+}
+
+.projected {
+  opacity: 0.18;
+}
+
+/* A threshold reached (amber, design/DESIGN.md §1), said in primary text so
+   that it keeps its contrast. */
+.warning {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin: 10px 0 0;
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+
+.warningDot {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--am);
+}
+
+.note {
+  margin: 10px 0 0;
+  color: var(--mu);
+  font-size: 12.5px;
+  line-height: 1.5;
+}

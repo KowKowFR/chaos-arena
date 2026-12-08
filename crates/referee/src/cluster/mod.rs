@@ -95,6 +95,7 @@ use common::Service;
 pub use self::error::ClusterError;
 pub use self::fake::{Call, FakeCluster, Operation};
 pub use self::real::KubeCluster;
+pub(crate) use self::request::validate_name;
 pub use self::types::{
     Condition, Container, ContainerSpec, ContainerState, CustomKind, CustomObject, Deployment,
     Description, EnvVar, Event, EventKind, LogQuery, MemoryLimit, ObjectRef, Pod, PodPhase,

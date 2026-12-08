@@ -149,8 +149,8 @@ function ModelId({ roundId, side }: SideProps) {
 
 /**
  * Card of one agent (design/DESIGN.md §6.4, item 2): its name and state, its
- * score and model, its reasoning typed as it arrives (with Red's attack,
- * masked until the round is over) and its numbers.
+ * score and model, its reasoning typed as it arrives (Red's, like its
+ * attack, masked until the round is over) and its numbers.
  *
  * Each part subscribes to what it shows: a text delta renders the terminal
  * of its side and nothing else, and nothing of the other card.

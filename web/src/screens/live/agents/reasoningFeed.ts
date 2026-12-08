@@ -7,11 +7,14 @@
  * once per tick (design/DESIGN.md §5: live UI state at 10 Hz maximum), and
  * not at all while nothing is being typed: the timer only exists while text
  * is pending and something listens.
+ *
+ * The text is read through `selectShownText` (`secrecy.ts`): while Red's
+ * round is played the feed of Red holds nothing of its text, so it types
+ * nothing and tells nobody.
  */
 import { useEffect, useMemo, useSyncExternalStore } from "react";
 import {
   liveStore,
-  selectAgentText,
   selectCurrentRoundId,
   type LiveStore,
 } from "../../../live/index.ts";
@@ -24,6 +27,7 @@ import {
   tick,
   type Reasoning,
 } from "./reasoning.ts";
+import { selectReasoningSealed, selectShownText } from "./secrecy.ts";
 
 export type ReasoningFeed = {
   /** Calls `listener` when the reasoning changed. Returns the unsubscribe. */
@@ -43,19 +47,32 @@ export type ReasoningFeed = {
  * it was written before the spectator arrived. What arrives afterwards is
  * typed, and so is a new round from its first character, even when its
  * first text came in the same batch as its opening.
+ *
+ * Red's reasoning, sealed while its round is played, is shown whole and at
+ * once when the round is finished: it was written over the round, typing it
+ * then would replay it.
  */
 export function createReasoningFeed(
   side: Side,
   store: LiveStore = liveStore,
 ): ReasoningFeed {
-  const read = (): { roundId: RoundId | null; text: string } => {
+  const read = (): {
+    roundId: RoundId | null;
+    sealed: boolean;
+    text: string;
+  } => {
     const live = store.getState();
     const roundId = selectCurrentRoundId(live);
-    return { roundId, text: selectAgentText(roundId, side)(live) };
+    return {
+      roundId,
+      sealed: selectReasoningSealed(roundId, side)(live),
+      text: selectShownText(roundId, side)(live),
+    };
   };
   const listeners = new Set<() => void>();
   const initial = read();
   let roundId = initial.roundId;
+  let sealed = initial.sealed;
   let state = start(initial.text);
   let instant = false;
   let timer: number | undefined;
@@ -87,8 +104,15 @@ export function createReasoningFeed(
       // Another round: its reasoning replaces the previous one at once, and
       // is typed from its start.
       roundId = now.roundId;
+      sealed = now.sealed;
       stopTyping();
       update(receive(start(""), now.text));
+    } else if (now.sealed !== sealed) {
+      // The round is over: the reasoning sealed until now is shown whole,
+      // at once.
+      sealed = now.sealed;
+      stopTyping();
+      update(start(now.text));
     }
     if (instant) {
       update(revealAll(receive(state, now.text)));
@@ -109,6 +133,7 @@ export function createReasoningFeed(
             ? revealAll(receive(state, now.text))
             : start(now.text);
         roundId = now.roundId;
+        sealed = now.sealed;
         stopFollowing = store.subscribe(onStoreChange);
       }
       return () => {

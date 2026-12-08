@@ -12,6 +12,7 @@ import { AttackLines } from "./AttackLines.tsx";
 import { sliceWhole } from "./reasoning.ts";
 import { useReasoning } from "./reasoningFeed.ts";
 import styles from "./ReasoningTerminal.module.css";
+import { selectHasSealedText } from "./secrecy.ts";
 
 const t = messages.live.agents;
 
@@ -107,6 +108,23 @@ function Caret({ side }: { side: Side }) {
   );
 }
 
+/**
+ * What stands for a sealed reasoning (`secrecy.ts`): fixed blocks, the same
+ * whatever the side wrote and however much, as for Red's attack. Assistive
+ * technology hears that the reasoning is hidden.
+ */
+function MaskedLine({ side }: { side: Side }) {
+  return (
+    <p className={classNames(styles.line, styles.masked)}>
+      <span aria-hidden="true">
+        <Prompt side={side} /> {t.terminal.masked}
+        <Caret side={side} />
+      </span>
+      <VisuallyHidden>{t.terminal.maskedLabel}</VisuallyHidden>
+    </p>
+  );
+}
+
 interface ReasoningTerminalProps {
   /** The round on screen; `null` while the stream has not named one. */
   roundId: RoundId | null;
@@ -118,6 +136,12 @@ interface ReasoningTerminalProps {
  * what the side writes, typed as it arrives, the earlier lines muted and the
  * current one ending with a caret. Red's starts with its attack.
  *
+ * Red's reasoning is masked while its round is played, as its attack is: a
+ * line of fixed blocks stands for it once Red has written something, and
+ * nothing of the text reaches the terminal (`secrecy.ts`). When the round is
+ * finished it is shown whole, at once, and comes out of a blur with the
+ * attack (§5); the next round is masked again.
+ *
  * The terminal has a fixed height and stays at its end; a spectator who
  * scrolls up to read stays where they are until they scroll back down.
  *
@@ -127,12 +151,16 @@ interface ReasoningTerminalProps {
  *
  * For assistive technology the typing does not exist: the lines are read as
  * received, and a line is announced once, whole, when its line break
- * arrives (the last one when the round finishes).
+ * arrives (the last one when the round finishes). The masked line is read
+ * as hidden and announced never.
  */
 export function ReasoningTerminal({ roundId, side }: ReasoningTerminalProps) {
   const playing = useLive(
     (state) => roundId !== null && selectPhase(roundId)(state) !== "finished",
   );
+  // Whether there is sealed text, never the text: Red is masked once it has
+  // written something.
+  const masked = useLive(selectHasSealedText(roundId, side));
   const attack: AttackStage = useLive((state) =>
     side === "red"
       ? attackStage(
@@ -148,9 +176,12 @@ export function ReasoningTerminal({ roundId, side }: ReasoningTerminalProps) {
   const { scroller, onScroll } = useFollowEnd<HTMLDivElement>();
 
   const { lines, cursor, chars } = reasoning;
+  // Red's reasoning, out of its seal now that the round is finished: it
+  // comes out of a blur with the attack.
+  const revealed = side === "red" && !playing && lines.length > 0;
   const spoken = playing ? lines.findLast((line) => line.closed) : lines.at(-1);
   let note: string | null = null;
-  if (lines.length === 0) {
+  if (lines.length === 0 && !masked) {
     note = playing ? t.terminal.empty : t.terminal.none;
     if (roundId === null) {
       note = t.terminal.noRound;
@@ -162,7 +193,7 @@ export function ReasoningTerminal({ roundId, side }: ReasoningTerminalProps) {
       {side === "red" && <AttackLines roundId={roundId} stage={attack} />}
       <div
         ref={scroller}
-        className={styles.scroller}
+        className={classNames(styles.scroller, revealed && styles.revealed)}
         onScroll={onScroll}
         // Scrollable, so reachable and scrollable from the keyboard.
         tabIndex={0}
@@ -190,7 +221,8 @@ export function ReasoningTerminal({ roundId, side }: ReasoningTerminalProps) {
             />
           );
         })}
-        {lines.length === 0 && playing && (
+        {masked && <MaskedLine side={side} />}
+        {lines.length === 0 && !masked && playing && (
           <p
             className={classNames(styles.line, styles.current)}
             aria-hidden="true"

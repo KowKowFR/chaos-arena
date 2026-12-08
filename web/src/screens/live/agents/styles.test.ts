@@ -117,6 +117,11 @@ describe("reasoning terminal against the mockup and DESIGN.md §4", () => {
     expect(rule(terminal, ".blueCaret")).toContain("background: var(--bl)");
   });
 
+  it("masks Red's reasoning in the muted color of its masked attack", () => {
+    expect(rule(terminal, ".masked")).toContain("color: var(--mu)");
+    expect(rule(terminal, ".facts")).toContain("color: var(--mu)");
+  });
+
   it("reveals the attack from blur(7px) and opacity .6 over 0.6 s (§5)", () => {
     expect(rule(terminal, ".revealed")).toContain("0.6s ease");
     expect(terminal).toMatch(
