@@ -38,6 +38,7 @@ import {
   fetchResults,
   fetchRoundLog,
   fetchUsage,
+  stopTournament,
 } from "./endpoints.ts";
 import type { ApiError } from "./error.ts";
 import { apiKeys } from "./keys.ts";
@@ -190,6 +191,83 @@ export function useCreateTournament(): UseMutationResult<
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: apiKeys.allResults() });
       void queryClient.invalidateQueries({ queryKey: apiKeys.allUsage() });
+    },
+  });
+}
+
+/** `report` with `tournament` in place of the one of the same id. */
+function usageWith(
+  report: UsageReport | undefined,
+  tournament: Tournament,
+): UsageReport | undefined {
+  return report?.tournament?.id === tournament.id
+    ? { ...report, tournament }
+    : report;
+}
+
+/** `results` with `tournament` in place of the matchup of the same id. */
+function resultsWith(
+  results: TournamentResults | undefined,
+  tournament: Tournament,
+): TournamentResults | undefined {
+  if (!results?.matchups.some((m) => m?.tournament?.id === tournament.id)) {
+    return results;
+  }
+  return {
+    ...results,
+    matchups: results.matchups.map((matchup) =>
+      matchup?.tournament?.id === tournament.id
+        ? { ...matchup, tournament }
+        : matchup,
+    ),
+  };
+}
+
+/**
+ * `POST /api/tournaments/{id}/stop`: stops a tournament while it runs. The
+ * round being played ends at once as `stopped`, its fault is removed, and
+ * no other round starts.
+ *
+ * ```tsx
+ * const stop = useStopTournament();
+ * stop.mutate(tournament.id);
+ * // stop.isPending: the button is busy.
+ * // stop.error: <ApiErrorState error={stop.error} action="write" />.
+ * ```
+ *
+ * It is sent once and never retried by itself. Sending it again by hand is
+ * harmless: the referee answers a tournament that is already stopped as it
+ * is.
+ *
+ * On success the tournament the referee answered replaces the one of the
+ * same id in every cached usage report and results, so that every screen
+ * says at once that it is stopped; those queries and the round logs are
+ * then marked stale, for the round that ended with it.
+ */
+export function useStopTournament(): UseMutationResult<
+  Tournament,
+  ApiError,
+  TournamentId
+> {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationKey: apiKeys.stopTournament(),
+    mutationFn: (tournamentId, { client }) =>
+      stopTournament(tournamentId, { fetch: transportOf(client) }),
+    scope: { id: "stop-tournament" },
+    onSuccess: (tournament) => {
+      queryClient.setQueriesData<UsageReport>(
+        { queryKey: apiKeys.allUsage() },
+        (report) => usageWith(report, tournament),
+      );
+      queryClient.setQueriesData<TournamentResults>(
+        { queryKey: apiKeys.allResults() },
+        (results) => resultsWith(results, tournament),
+      );
+      // Not awaited, like the refetches after a creation.
+      void queryClient.invalidateQueries({ queryKey: apiKeys.allResults() });
+      void queryClient.invalidateQueries({ queryKey: apiKeys.allUsage() });
+      void queryClient.invalidateQueries({ queryKey: apiKeys.allLogs() });
     },
   });
 }

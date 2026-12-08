@@ -102,6 +102,7 @@
 //! | The referee reports the declarations spent | `AttemptsExhausted` | The same |
 //! | The deadline of the phase passes | `TimedOut` | Cancels the model call or the request in flight, sends nothing more |
 //! | The referee answers `round_finished`, to a call or to text | `RoundFinished` | Sends nothing more for the round |
+//! | Before a model call that is not the first of the round, the referee's status shows the round finished: the operator stopped the tournament, or the round ended while a tool ran | `RoundFinished` | Asks the model nothing more, sends nothing more |
 //! | The referee answers `wrong_phase` | `PhaseChanged` | Sends no more calls |
 //! | The model ends its turn without a `correct` declaration | | Reminds it once that the round is on and that only `declare` counts |
 //! | It ends its turn again | `GaveUp` | Stops |

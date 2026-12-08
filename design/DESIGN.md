@@ -27,6 +27,7 @@ This folder is the reference for the web UI (milestone M5). Build the screens to
 - Mark: `logo/mark-light.svg`, `logo/mark-dark.svg`, `logo/mark-mono.svg` (uses `currentColor`).
 - Lockup with wordmark "Chaos Arena" in Geist 600, letter-spacing −0.045em: `logo/lockup-light.svg`, `logo/lockup-dark.svg`.
 - Animated mark: `logo/mark-animated.svg`. Chevrons move 5 px toward the center and back (2.4 s, ease-in-out), the dot emits a fading halo (2.4 s), the ring rotates (22 s, linear). Used on the home hero and the brand page.
+- Favicon: the mark, served from `web/public/`. `favicon.svg` follows the browser's theme with the colours of `logo/mark-light.svg` and `logo/mark-dark.svg`. `favicon.ico` (32 px) is rendered from `logo/mark-light.svg` for browsers without SVG favicons. `apple-touch-icon.png` (180 px) is the same mark at 74 % on the light `--bg`, for home screens.
 - In the UI chrome (sidebar, header) the mark is 26–30 px, static, colors from tokens (`--re`, `--bl`, `--tx`, ring `--mu` at 55 % opacity).
 
 ## 3. Tokens

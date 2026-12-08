@@ -30,6 +30,9 @@ function winnerOf(summary: RoundSummary): { text: string; tone: BadgeTone } {
   if (winner !== null) {
     return { text: t.table.winners[winner], tone: winner };
   }
+  if (summary.outcome === "stopped") {
+    return { text: t.table.winners.stopped, tone: "neutral" };
+  }
   return {
     text: phase === "finished" ? t.table.winners.none : t.table.winners.playing,
     tone: "neutral",

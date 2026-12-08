@@ -394,6 +394,17 @@ A round can end at any moment for an agent: the other side made it move, or a ph
 
 The client returns both codes as `RefereeError::OutOfTurn`, apart from every other failure. An agent that receives it stops working on the round, reports the usage of the model calls it made (always accepted), and goes back to waiting for its next turn. Being told once that the round is over is expected; sending more requests for that round afterwards is a bug of the agent.
 
+### When the operator stops the tournament
+
+The operator can stop the running tournament at any moment (`POST /api/tournaments/{id}/stop`, see `docs/read-api.md`). For the agents it is the end of the round they play, at once, in whatever phase:
+
+- The round becomes `finished` without a winner, `finished_at` at the instant of the stop, its final score in `GET /agents/rounds/current`. A held `GET /agents/rounds/current` answers at once: the cursor becomes `<round id>:finished`.
+- Every request for that round but a usage report gets `409 round_finished`, as after any end. A request the referee ruled on before the stop keeps its answer: a tool call that was running ends and is answered.
+- Usage reports of the round are still accepted: the model calls that were in flight at the stop cost what they cost.
+- No other round opens: the agents wait for a turn that does not come, and a held `GET /agents/rounds/current` answers unchanged after its wait.
+
+No model call is made for a round after it is stopped, beyond the ones in flight. An agent learns of the end through `round_finished` when it sends something, but an agent may call its model several times without sending anything (a tool result going back to the model, an answer that is asked again), so before every model call but the first of the round, Blue's loop and Red's agent read `GET /agents/rounds/current` without `after`: a round that is finished, or that no longer waits for them, gets no other model call. A status that cannot be read does not stop the round; the next request tells.
+
 ## Idempotency and retries
 
 **Keys.** For each thing that must happen once (one tool call, one diagnosis, one attack, the usage of one model call), the agent draws a random UUID and sends it as `Idempotency-Key` on every HTTP attempt of that request.

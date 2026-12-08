@@ -22,6 +22,12 @@ pub fn results(tournament: TournamentId) -> String {
     format!("{BASE}/tournaments/{tournament}/results")
 }
 
+/// `POST`: stops `tournament` while it runs.
+#[must_use]
+pub fn stop(tournament: TournamentId) -> String {
+    format!("{BASE}/tournaments/{tournament}/stop")
+}
+
 /// `GET`: the log of `round`.
 #[must_use]
 pub fn log(round: RoundId) -> String {
@@ -30,7 +36,7 @@ pub fn log(round: RoundId) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{log, results, BASE, MODELS, TOURNAMENTS, USAGE};
+    use super::{log, results, stop, BASE, MODELS, TOURNAMENTS, USAGE};
     use crate::testing::{round_id, tournament_id};
 
     #[test]
@@ -46,6 +52,10 @@ mod tests {
         assert_eq!(
             results(tournament_id()),
             "/api/tournaments/0193a0c2-7d1e-7b3a-9c4f-5e6a7b8c9d00/results"
+        );
+        assert_eq!(
+            stop(tournament_id()),
+            "/api/tournaments/0193a0c2-7d1e-7b3a-9c4f-5e6a7b8c9d00/stop"
         );
         assert_eq!(
             log(round_id()),

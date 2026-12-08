@@ -1,4 +1,4 @@
-// The five endpoints of the read API (docs/read-api.md), one function each.
+// The six endpoints of the read API (docs/read-api.md), one function each.
 // Screens use the hooks of `queries.ts`; these are the requests underneath.
 import type {
   ModelCatalogue,
@@ -52,6 +52,30 @@ export function createTournament(
     body: config,
     expect: tournamentShape,
     timeoutMs: CREATE_TIMEOUT_MS,
+    fetch,
+  });
+}
+
+/**
+ * Longest wait for the answer to a stop: the referee ends the round being
+ * played and records it before it answers.
+ */
+export const STOP_TIMEOUT_MS = 30_000;
+
+/**
+ * `POST /api/tournaments/{id}/stop`. It changes the game, so like a creation
+ * it takes no abort signal. Sending it again is harmless: the referee answers
+ * a tournament that is already stopped as it is.
+ */
+export function stopTournament(
+  tournamentId: TournamentId,
+  { fetch }: Pick<RequestOptions, "fetch"> = {},
+): Promise<Tournament> {
+  return apiRequest({
+    method: "POST",
+    path: apiPaths.stop(tournamentId),
+    expect: tournamentShape,
+    timeoutMs: STOP_TIMEOUT_MS,
     fetch,
   });
 }
