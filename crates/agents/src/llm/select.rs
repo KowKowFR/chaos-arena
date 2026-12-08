@@ -18,7 +18,8 @@
 //!
 //! How the agents process obtains the tournament configuration, or the
 //! player of its side, is not decided here: it is the first open point of
-//! `docs/agent-api.md`.
+//! `docs/agent-api.md`. Until it is, [`crate::process`] reads the model of
+//! its side from its environment.
 
 use std::fmt;
 
