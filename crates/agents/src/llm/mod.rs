@@ -9,6 +9,7 @@
 //! | [`Llm`] | The trait: one turn of a model |
 //! | [`Conversation`] | The history of a conversation, which can only be continued correctly |
 //! | [`ClaudeLlm`] | The Claude Messages API, for the four models of the roadmap |
+//! | [`OllamaLlm`] | A model served by a local Ollama |
 //! | [`fake::FakeLlm`] | A scripted model for tests, that enforces the rules of a conversation |
 //!
 //! # A loop
@@ -78,8 +79,8 @@
 //!   tool call, so every model decides by itself whether to call a tool. A
 //!   loop names the tool it expects in its prompt and checks the [`Step`].
 //! - **No per-request setting.** The output limit, the effort and what is
-//!   shown of the thinking belong to the implementation ([`ClaudeOptions`])
-//!   and are fixed when the side is set up: a request
+//!   shown of the thinking belong to the implementation ([`ClaudeOptions`],
+//!   [`OllamaOptions`]) and are fixed when the side is set up: a request
 //!   that changes them in the middle of a conversation defeats the prompt
 //!   cache.
 //!
@@ -100,6 +101,7 @@ mod claude_llm;
 mod conversation;
 mod error;
 pub mod fake;
+mod ollama;
 mod turn;
 
 pub use ::claude::{
@@ -110,6 +112,7 @@ pub use ::claude::{
 pub use claude_llm::{ClaudeLlm, ClaudeModel, ClaudeOptions};
 pub use conversation::{Conversation, ConversationError};
 pub use error::{LlmError, LlmErrorKind};
+pub use ollama::{OllamaLlm, OllamaOptions, DEFAULT_OLLAMA_BASE_URL};
 pub use turn::{
     CallUsage, LiveSink, LiveText, NoLiveText, Refusal, Step, TextKind, TokenUsage, Turn,
     TurnRequest,
