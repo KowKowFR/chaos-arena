@@ -1,6 +1,6 @@
 # Container images
 
-One [`Dockerfile`](../Dockerfile) builds the six Rust binaries of the workspace: `gateway`, `tasks`, `notifier`, `referee`, `agents` and `eval`. The build argument `BIN` chooses the binary. The release workflow publishes each image as `ghcr.io/kowkowfr/chaos-arena-<binary>`.
+One [`Dockerfile`](../Dockerfile) builds the six Rust binaries of the workspace: `gateway`, `tasks`, `notifier`, `referee`, `agents` and `eval`. The build argument `BIN` chooses the binary. The release workflow publishes each image as `ghcr.io/kowkowfr/chaos-arena-<binary>` and deploys it: see [release.md](release.md).
 
 ## Build and run locally
 
@@ -74,7 +74,7 @@ The three base images are pinned by tag and digest in the `Dockerfile`. Dependab
 
 ## Checks in the CI
 
-The `images` job of [`ci.yml`](../.github/workflows/ci.yml) runs when the `Dockerfile`, `.dockerignore`, `Cargo.lock`, a `Cargo.toml`, a `build.rs`, `.cargo/` or the workflow changes. A pull request that changes only Rust sources does not run it: the `rust` job compiles and tests that code, and the release workflow builds the images of every merge. The job pushes nothing and logs in to no registry. It:
+The `images` job of [`ci.yml`](../.github/workflows/ci.yml) runs when the `Dockerfile`, `.dockerignore`, `Cargo.lock`, a `Cargo.toml`, a `build.rs`, `.cargo/` or the workflow changes. A pull request that changes only Rust sources does not run it: the `rust` job compiles and tests that code, and the release workflow builds the image of every service whose code changed ([release.md](release.md)). The job pushes nothing and logs in to no registry. It:
 
 1. builds the `deps` layer with the GitHub Actions cache, then the six images;
 2. fails if an image is over 50 MB, has no CA certificates, contains a shell, has a user that is not numeric or is root, or has the wrong entry point or revision label;
