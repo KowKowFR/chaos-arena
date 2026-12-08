@@ -1,0 +1,418 @@
+//! The round engine on a real PostgreSQL: rounds played through
+//! `PgGameStore` and the event bus on the `events` table, with the fake
+//! cluster and scripted SLO readings, in real time with short settings.
+//!
+//! Every test works in a schema of its own (see `support`). Without
+//! `DATABASE_URL` they are skipped with a message, except in CI where that
+//! is a failure.
+
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
+mod support;
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use common::agent_api::{AttackVerdict, IdempotencyKey};
+use common::read_api::{BluePlayer, RedPlayer, TournamentConfig, TournamentStatus};
+use common::{
+    Attack, Diagnosis, DiagnosisOutcome, EventPayload, FaultKind, Phase, Round, Service, Side,
+};
+use referee::bus::{EventBus, PgEventStore, Settings as BusSettings};
+use referee::cluster::FakeCluster;
+use referee::db::{events, tournaments};
+use referee::engine::{
+    Clock, Deps, Engine, FakeSlo, LogOnlySync, NoScoring, PgGameStore, RequestError, Settings,
+    SloThresholds,
+};
+use referee::faults::Catalogue;
+use sqlx::types::Uuid;
+use sqlx::PgPool;
+use support::TestDb;
+use tokio::time::timeout;
+
+const DEADLINE: Duration = Duration::from_secs(30);
+
+/// The numbers of the game, shrunk so that a round takes about a second.
+fn quick() -> Settings {
+    Settings {
+        slo_poll_interval: Duration::from_millis(50),
+        calm_period: Duration::from_millis(100),
+        recovery_period: Duration::from_millis(100),
+        green_period: Duration::from_millis(200),
+        green_timeout: Duration::from_secs(10),
+        retry_delay: Duration::from_millis(50),
+        sweep_interval: Duration::from_millis(500),
+        max_wait: Duration::from_secs(2),
+        red_call_budget: 30,
+    }
+}
+
+/// A tournament of `rounds` rounds of 20 s at most: 2 s for Red, 10 s for
+/// Blue.
+fn config(rounds: u32) -> TournamentConfig {
+    TournamentConfig {
+        rounds,
+        max_round_duration_ms: 20_000,
+        ..TournamentConfig::new(RedPlayer::Random { seed: Some(3) }, BluePlayer::Runbook)
+    }
+}
+
+fn key(n: u128) -> IdempotencyKey {
+    IdempotencyKey(Uuid::from_u128(n))
+}
+
+fn latency() -> Attack {
+    Attack {
+        kind: FaultKind::NetworkLatency,
+        target: Service::Notifier,
+        intensity: Some(600),
+        justification: "Blue missed two network faults out of six.".to_owned(),
+    }
+}
+
+fn diagnosis(service: Service, kind: FaultKind) -> Diagnosis {
+    Diagnosis { service, kind }
+}
+
+/// A healthy target with its load generator.
+fn cluster() -> Arc<FakeCluster> {
+    let cluster = FakeCluster::healthy();
+    let mut k6 = FakeCluster::running_pod(Service::Gateway, "k6-6d8f9c7b5-x2x7q");
+    k6.containers[0].name = "k6".to_owned();
+    cluster.put_pod(None, k6);
+    Arc::new(cluster)
+}
+
+async fn engine(pool: &PgPool, bus: &EventBus, cluster: &Arc<FakeCluster>) -> Engine {
+    Engine::start(Deps {
+        store: Arc::new(PgGameStore::new(pool.clone())),
+        cluster: Arc::clone(cluster) as _,
+        slo: Arc::new(FakeSlo::green()),
+        sync: Arc::new(LogOnlySync),
+        scoring: Arc::new(NoScoring),
+        events: bus.clone(),
+        clock: Clock::system(),
+        settings: quick(),
+        thresholds: SloThresholds::default(),
+        catalogue: Catalogue::standard(),
+    })
+    .await
+    .unwrap()
+}
+
+fn bus(pool: &PgPool) -> EventBus {
+    EventBus::start(
+        Arc::new(PgEventStore::new(pool.clone())),
+        BusSettings::default(),
+    )
+}
+
+async fn wait_for(engine: &Engine, phase: Phase) -> Round {
+    let mut changes = engine.subscribe();
+    timeout(DEADLINE, async move {
+        loop {
+            if let Some(round) = &changes.borrow_and_update().round {
+                if round.phase == phase {
+                    return round.clone();
+                }
+            }
+            changes.changed().await.unwrap();
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("no round reached `{phase}`"))
+}
+
+async fn wait_for_end(pool: &PgPool) {
+    timeout(DEADLINE, async {
+        while !tournaments::running(pool).await.unwrap().is_empty() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("the tournament never ended");
+}
+
+async fn count(pool: &PgPool, sql: &'static str) -> i64 {
+    sqlx::query_scalar(sql).fetch_one(pool).await.unwrap()
+}
+
+#[tokio::test]
+async fn a_round_is_played_and_every_step_of_it_recorded() {
+    let Some((test_db, pool)) = TestDb::migrated().await else {
+        return;
+    };
+    let bus = bus(&pool);
+    let cluster = cluster();
+    let engine = engine(&pool, &bus, &cluster).await;
+
+    let tournament = engine.create_tournament(config(1)).await.unwrap();
+    let round = wait_for(&engine, Phase::Attack).await;
+    let briefing = engine.briefing(round.id).await.unwrap();
+    assert!(briefing.catalogue.iter().all(|entry| entry.available));
+    let accepted = engine.attack(round.id, key(1), latency()).await.unwrap();
+    assert_eq!(accepted.verdict, AttackVerdict::Accepted);
+    let partial = engine
+        .diagnosis(
+            round.id,
+            key(2),
+            diagnosis(Service::Tasks, FaultKind::NetworkLatency),
+        )
+        .await
+        .unwrap();
+    let correct = engine
+        .diagnosis(
+            round.id,
+            key(3),
+            diagnosis(Service::Notifier, FaultKind::NetworkLatency),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        partial.diagnosis().unwrap().outcome,
+        DiagnosisOutcome::Partial
+    );
+    assert_eq!(
+        correct.diagnosis().unwrap().outcome,
+        DiagnosisOutcome::Correct
+    );
+    let finished = wait_for(&engine, Phase::Finished).await;
+    wait_for_end(&pool).await;
+
+    let stored = tournaments::find(&pool, tournament.id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(stored.status, TournamentStatus::Finished);
+    assert_eq!(stored.config, tournament.config);
+    let round_row = referee::db::rounds::find_stored(&pool, round.id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(round_row.round, finished);
+    assert_eq!(round_row.round.winner, Some(Side::Blue));
+    assert_eq!(Some(round_row.phase_since), finished.finished_at);
+    assert_eq!(
+        referee::db::attacks::find(&pool, round.id).await.unwrap(),
+        Some(latency())
+    );
+    assert_eq!(
+        count(
+            &pool,
+            "SELECT count(*) FROM injections WHERE removed_at IS NOT NULL"
+        )
+        .await,
+        1
+    );
+    assert_eq!(count(&pool, "SELECT count(*) FROM injections").await, 1);
+    assert_eq!(
+        count(
+            &pool,
+            "SELECT count(*) FROM tool_calls WHERE tool = 'declare'"
+        )
+        .await,
+        2
+    );
+    assert_eq!(
+        referee::db::diagnoses::list_for_round(&pool, round.id)
+            .await
+            .unwrap()
+            .iter()
+            .map(|graded| graded.outcome)
+            .collect::<Vec<_>>(),
+        [DiagnosisOutcome::Partial, DiagnosisOutcome::Correct]
+    );
+    assert_eq!(
+        count(&pool, "SELECT count(*) FROM idempotency_keys").await,
+        3
+    );
+    assert!(cluster.objects().is_empty());
+
+    let names: Vec<&str> = events::list_for_round(&pool, round.id)
+        .await
+        .unwrap()
+        .iter()
+        .map(|event| event.payload.name())
+        .filter(|name| *name != "slo.sample")
+        .collect();
+    assert_eq!(
+        names,
+        [
+            "round.opened",
+            "round.phase",
+            "red.attack",
+            "round.phase",
+            "tool.call",
+            "tool.result",
+            "tool.call",
+            "tool.result",
+            "round.phase",
+            "round.phase",
+            "round.finished"
+        ]
+    );
+    let samples = events::list_for_round(&pool, round.id)
+        .await
+        .unwrap()
+        .into_iter()
+        .filter(|event| matches!(event.payload, EventPayload::SloSample(_)))
+        .count();
+    assert!(samples > 0);
+
+    engine.shutdown().await;
+    bus.shutdown().await;
+    pool.close().await;
+    test_db.drop().await;
+}
+
+#[tokio::test]
+async fn the_game_is_resumed_from_the_database_after_a_restart() {
+    let Some((test_db, pool)) = TestDb::migrated().await else {
+        return;
+    };
+    let bus = bus(&pool);
+    let cluster = cluster();
+    let first = engine(&pool, &bus, &cluster).await;
+    first.create_tournament(config(1)).await.unwrap();
+    let round = wait_for(&first, Phase::Attack).await;
+    let accepted = first.attack(round.id, key(1), latency()).await.unwrap();
+    let wrong = first
+        .diagnosis(
+            round.id,
+            key(2),
+            diagnosis(Service::Gateway, FaultKind::PodKill),
+        )
+        .await
+        .unwrap();
+    let deadline = first.snapshot().phase_deadline;
+    first.shutdown().await;
+
+    let second = engine(&pool, &bus, &cluster).await;
+
+    // Where the record says: same round, phase, deadline and budget; the
+    // fault still in the cluster; the keys answering as before.
+    let shown = second.snapshot();
+    assert_eq!(shown.round.as_ref().map(|shown| shown.id), Some(round.id));
+    assert_eq!(
+        shown.round.as_ref().map(|shown| shown.phase),
+        Some(Phase::InProgress)
+    );
+    assert_eq!(shown.phase_deadline, deadline);
+    assert_eq!(shown.blue.diagnoses.used, 1);
+    assert_eq!(shown.blue.calls.used, 1);
+    assert_eq!(cluster.objects().len(), 1);
+    assert_eq!(
+        second.attack(round.id, key(1), latency()).await.unwrap(),
+        accepted
+    );
+    let replayed = second
+        .diagnosis(
+            round.id,
+            key(2),
+            diagnosis(Service::Gateway, FaultKind::PodKill),
+        )
+        .await
+        .unwrap();
+    assert_eq!(replayed, wrong);
+    let reused = second
+        .diagnosis(
+            round.id,
+            key(2),
+            diagnosis(Service::Tasks, FaultKind::PodKill),
+        )
+        .await;
+    assert!(
+        matches!(reused, Err(RequestError::KeyReused(_))),
+        "{reused:?}"
+    );
+
+    let correct = second
+        .diagnosis(
+            round.id,
+            key(3),
+            diagnosis(Service::Notifier, FaultKind::NetworkLatency),
+        )
+        .await
+        .unwrap();
+    assert_eq!(correct.diagnosis().unwrap().attempt, 2);
+    assert!(cluster.objects().is_empty());
+    let finished = wait_for(&second, Phase::Finished).await;
+    assert_eq!(finished.winner, Some(Side::Blue));
+    wait_for_end(&pool).await;
+
+    second.shutdown().await;
+    bus.shutdown().await;
+    pool.close().await;
+    test_db.drop().await;
+}
+
+#[tokio::test]
+async fn a_refused_attack_is_a_stored_answer_and_the_next_round_forbids_the_same_kind() {
+    let Some((test_db, pool)) = TestDb::migrated().await else {
+        return;
+    };
+    let bus = bus(&pool);
+    let cluster = cluster();
+    let engine = engine(&pool, &bus, &cluster).await;
+    engine.create_tournament(config(2)).await.unwrap();
+
+    let first = wait_for(&engine, Phase::Attack).await;
+    let refused = Attack {
+        intensity: None,
+        ..latency()
+    };
+    let answer = engine
+        .attack(first.id, key(1), refused.clone())
+        .await
+        .unwrap();
+    assert!(!answer.is_accepted());
+    assert_eq!(
+        engine.attack(first.id, key(1), refused).await.unwrap(),
+        answer
+    );
+    engine.attack(first.id, key(2), latency()).await.unwrap();
+    engine
+        .diagnosis(
+            first.id,
+            key(3),
+            diagnosis(Service::Notifier, FaultKind::NetworkLatency),
+        )
+        .await
+        .unwrap();
+
+    // The second round opens after the green period, without the kind of the
+    // first.
+    let second = timeout(DEADLINE, async {
+        loop {
+            let round = wait_for(&engine, Phase::Attack).await;
+            if round.number == 2 {
+                return round;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .unwrap();
+    let briefing = engine.briefing(second.id).await.unwrap();
+    let unavailable: Vec<FaultKind> = briefing
+        .catalogue
+        .iter()
+        .filter(|entry| !entry.available)
+        .map(|entry| entry.kind)
+        .collect();
+    assert_eq!(unavailable, [FaultKind::NetworkLatency]);
+    assert_eq!(briefing.history.len(), 1);
+    assert_eq!(briefing.history[0].attack, latency());
+    assert_eq!(
+        briefing.history[0].diagnosis,
+        Some(DiagnosisOutcome::Correct)
+    );
+    let again = engine.attack(second.id, key(4), latency()).await.unwrap();
+    assert!(!again.is_accepted());
+
+    engine.shutdown().await;
+    bus.shutdown().await;
+    pool.close().await;
+    test_db.drop().await;
+}
