@@ -117,7 +117,7 @@ The build arguments are `REVISION` and `SOURCE`, as for the Rust images; there i
 | DNS | The host of `REFEREE_URL` is looked up when a request needs it, through the DNS servers of `/etc/resolv.conf`, as written (no search domain: give a full name), and kept 10 s. The container starts and serves the UI while the name does not resolve yet, and follows a new address of the referee without a restart |
 | Content | nginx 1.31 on Alpine, with BusyBox (the entry point is a shell script), and the build output in `/srv/web`. Nothing of `design/`: `design/reference/` holds mockups that never ship |
 | Labels | `org.opencontainers.image.title` (`web`), `.source`, `.revision`, as for the Rust images; `.description`, `.url`, `.version` (the revision) and `.licenses` replace the values the nginx image sets about itself |
-| Size | About 14 MB uncompressed, 13 MB of it nginx and Alpine; under 20 MB, checked by the CI |
+| Size | 13.8 MB uncompressed as measured by the CI, 12.8 MB of it nginx and Alpine; the CI fails over 20 MB |
 
 ### What each path gets
 
