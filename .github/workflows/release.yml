@@ -276,3 +276,52 @@ jobs:
           docker push "$IMAGE:$TAG"
           digest="$(docker image inspect --format '{{ index .RepoDigests 0 }}' "$IMAGE:$TAG")"
           echo "Published \`$digest\`" >> "$GITHUB_STEP_SUMMARY"
+
+  deploy:
+    name: deploy
+    needs: [plan, build]
+    # Also after a partly failed build: the images that were pushed are deployed.
+    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.deploy == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      # Checks that each tag exists in GHCR before writing it.
+      packages: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.plan.outputs.sha }}
+          # Tags only move forward: the history tells which commit is later.
+          fetch-depth: 0
+          path: chaos-arena
+          persist-credentials: false
+      - name: Install kustomize
+        run: >-
+          chaos-arena/.github/scripts/release/install-tool.sh
+          "https://github.com/kubernetes-sigs/kustomize/releases/download/kustomize%2Fv${KUSTOMIZE_VERSION}/kustomize_v${KUSTOMIZE_VERSION}_linux_amd64.tar.gz"
+          "$KUSTOMIZE_SHA256" kustomize "$RUNNER_TEMP/bin"
+      # The only use of ARENA_DEPLOY_TOKEN: a fine-grained token limited to
+      # arena-deploy, contents read and write (docs/release.md).
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ env.DEPLOY_REPOSITORY }}
+          ref: main
+          token: ${{ secrets.ARENA_DEPLOY_TOKEN }}
+          path: arena-deploy
+      - name: Write the image tags
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          PLAN: ${{ needs.plan.outputs.plan }}
+          MODE: ${{ needs.plan.outputs.mode }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          printf '%s' "$PLAN" > "$RUNNER_TEMP/plan.json"
+          python3 chaos-arena/.github/scripts/release/deploy.py \
+            --plan "$RUNNER_TEMP/plan.json" \
+            --mode "$MODE" \
+            --deploy-repo arena-deploy \
+            --source-repo chaos-arena \
+            --kustomize "$RUNNER_TEMP/bin/kustomize" \
+            --run-url "$RUN_URL" \
+            --repository "$DEPLOY_REPOSITORY"
