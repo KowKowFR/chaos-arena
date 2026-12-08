@@ -99,10 +99,10 @@ pub fn blue_tools() -> Vec<ToolDefinition> {
                 Param::optional(
                     "lines",
                     integer(
-                        0,
+                        1,
                         None,
-                        "How many lines to read, counted from the end. Leave it out for the \
-                         referee's default.",
+                        "How many lines to read, counted from the end, at least 1. Leave it \
+                         out for the referee's default.",
                     ),
                 ),
                 Param::optional(
@@ -529,11 +529,14 @@ mod tests {
     }
 
     #[test]
-    fn the_bounds_of_the_actions_are_those_of_the_prompt() {
+    fn the_bounds_are_those_the_referee_enforces() {
         let tools = blue_tools();
+        let lines = &properties(&tools[2])["lines"];
         let scale = &properties(&tools[7])["replicas"];
         let memory = &properties(&tools[9])["limit_mib"];
 
+        // `logs` refuses zero lines with `out_of_bounds`.
+        assert_eq!((&lines["minimum"], lines.get("maximum")), (&json!(1), None));
         assert_eq!(
             (&scale["minimum"], &scale["maximum"]),
             (&json!(1), &json!(5))
