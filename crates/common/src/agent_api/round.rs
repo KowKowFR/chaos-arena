@@ -4,6 +4,7 @@ use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
+use crate::read_api::{AiPlayer, BluePlayer, RedPlayer};
 use crate::{Phase, Round, RoundId, Side, Timestamp};
 
 /// Marks a state of the game an agent has already seen, so that the next
@@ -63,7 +64,8 @@ impl fmt::Display for Cursor {
 ///       "calls": { "used": 0, "limit": 30 },
 ///       "actions": { "used": 0, "limit": 4 },
 ///       "diagnoses": { "used": 0, "limit": 3 }
-///     }
+///     },
+///     "player": { "kind": "ai", "model": "claude-opus-5-5", "connection": "api_credits" }
 ///   }
 /// }
 /// ```
@@ -106,8 +108,8 @@ impl CurrentRound {
     }
 }
 
-/// A round as one side may see it: the round, the deadline of its phase and
-/// the side's own budget.
+/// A round as one side may see it: the round, the deadline of its phase,
+/// the side's own budget and who plays the side.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RoundStatus {
     /// The round. A [`Round`] is safe to hand to either side at any time.
@@ -119,6 +121,84 @@ pub struct RoundStatus {
     /// What the calling side has used of its budget in this round. An agent
     /// that restarts in the middle of a round resumes from here.
     pub budget: Budget,
+    /// Who plays the calling side in this round, as the configuration of the
+    /// round's tournament chooses it: the model and its connection, or the
+    /// baseline of the side. Only the calling side's own player: an agent
+    /// never learns who plays the other side. `null` (or left out) when the
+    /// referee does not tell; the agent then plays the model of its own
+    /// configuration.
+    #[serde(default)]
+    pub player: Option<Player>,
+}
+
+impl RoundStatus {
+    /// The model that plays the calling side in this round, when the referee
+    /// names one: `None` when it does not tell, or when a baseline plays.
+    #[must_use]
+    pub fn model(&self) -> Option<&AiPlayer> {
+        self.player.as_ref().and_then(Player::ai)
+    }
+}
+
+/// Who plays one side in a round: a model, or the baseline of that side.
+///
+/// The JSON is the one of [`RedPlayer`] for Red and of [`BluePlayer`] for
+/// Blue, an object tagged by `kind`; this type holds either, because
+/// [`RoundStatus`] is the same for both sides. `random` is only ever served
+/// to Red, and `runbook` to Blue.
+///
+/// ```json
+/// { "kind": "ai", "model": "claude-opus-5-5", "connection": "api_credits" }
+/// ```
+///
+/// ```json
+/// { "kind": "random", "seed": 42 }
+/// ```
+///
+/// ```json
+/// { "kind": "runbook" }
+/// ```
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Player {
+    /// A model, reached through its connection.
+    Ai(AiPlayer),
+    /// Red's baseline: an allowed fault drawn at random.
+    Random {
+        /// Seed of the draws, as the tournament records it.
+        seed: Option<u32>,
+    },
+    /// Blue's baseline: a script with fixed rules.
+    Runbook,
+}
+
+impl Player {
+    /// The model player, or `None` for a baseline.
+    #[must_use]
+    pub const fn ai(&self) -> Option<&AiPlayer> {
+        match self {
+            Self::Ai(player) => Some(player),
+            Self::Random { .. } | Self::Runbook => None,
+        }
+    }
+}
+
+impl From<RedPlayer> for Player {
+    fn from(player: RedPlayer) -> Self {
+        match player {
+            RedPlayer::Ai(ai) => Self::Ai(ai),
+            RedPlayer::Random { seed } => Self::Random { seed },
+        }
+    }
+}
+
+impl From<BluePlayer> for Player {
+    fn from(player: BluePlayer) -> Self {
+        match player {
+            BluePlayer::Ai(ai) => Self::Ai(ai),
+            BluePlayer::Runbook => Self::Runbook,
+        }
+    }
 }
 
 /// The side the referee is waiting for in `phase`: Red in `attack`, Blue in
@@ -199,7 +279,8 @@ pub struct Budget {
 mod tests {
     use serde_json::json;
 
-    use super::{side_to_move, Budget, CurrentRound, Cursor, Quota, RoundStatus};
+    use super::{side_to_move, Budget, CurrentRound, Cursor, Player, Quota, RoundStatus};
+    use crate::read_api::{AiPlayer, BluePlayer, Connection, RedPlayer};
     use crate::testing::{
         assert_json, round_id, timestamp, tournament_id, ROUND_ID, TOURNAMENT_ID,
     };
@@ -234,6 +315,7 @@ mod tests {
                 },
                 phase_deadline: Some(timestamp("2026-12-07T14:52:00Z")),
                 budget: budget(),
+                player: Some(Player::Ai(AiPlayer::new("claude-opus-5-5"))),
             }),
         }
     }
@@ -271,9 +353,87 @@ mod tests {
                         "calls": { "used": 12, "limit": 30 },
                         "actions": { "used": 1, "limit": 4 },
                         "diagnoses": { "used": 1, "limit": 3 }
+                    },
+                    "player": {
+                        "kind": "ai",
+                        "model": "claude-opus-5-5",
+                        "connection": "api_credits"
                     }
                 }
             }),
+        );
+    }
+
+    #[test]
+    fn a_player_is_written_like_the_player_of_its_side() {
+        let players = [
+            Player::from(RedPlayer::Ai(AiPlayer::new("claude-sonnet-5-5"))),
+            Player::from(RedPlayer::Random { seed: Some(42) }),
+            Player::from(BluePlayer::Ai(AiPlayer {
+                model: "llama3.3".to_owned(),
+                connection: Connection::LocalOllama,
+            })),
+            Player::from(BluePlayer::Runbook),
+        ];
+        let sides = [
+            serde_json::to_value(RedPlayer::Ai(AiPlayer::new("claude-sonnet-5-5"))).unwrap(),
+            serde_json::to_value(RedPlayer::Random { seed: Some(42) }).unwrap(),
+            serde_json::to_value(BluePlayer::Ai(AiPlayer {
+                model: "llama3.3".to_owned(),
+                connection: Connection::LocalOllama,
+            }))
+            .unwrap(),
+            serde_json::to_value(BluePlayer::Runbook).unwrap(),
+        ];
+
+        for (player, side) in players.iter().zip(sides) {
+            assert_json(player, side);
+        }
+        assert_json(&players[3], json!({ "kind": "runbook" }));
+        assert_eq!(
+            players[0].ai().map(|ai| ai.model.as_str()),
+            Some("claude-sonnet-5-5")
+        );
+        assert_eq!(players[1].ai(), None);
+        assert_eq!(players[3].ai(), None);
+    }
+
+    #[test]
+    fn a_status_without_a_player_leaves_the_model_to_the_agent() {
+        let status: RoundStatus = serde_json::from_value(json!({
+            "round": {
+                "id": ROUND_ID,
+                "tournament_id": TOURNAMENT_ID,
+                "number": 7,
+                "phase": "attack",
+                "score": { "red": 0, "blue": 0 },
+                "winner": null,
+                "opened_at": "2026-12-07T14:45:00Z",
+                "finished_at": null
+            },
+            "phase_deadline": null,
+            "budget": budget()
+        }))
+        .unwrap();
+
+        assert_eq!(status.player, None);
+        assert_eq!(status.model(), None);
+
+        let runbook = RoundStatus {
+            player: Some(Player::Runbook),
+            ..status.clone()
+        };
+        assert_eq!(runbook.model(), None);
+        let local = RoundStatus {
+            player: Some(Player::Ai(AiPlayer {
+                model: "qwen3".to_owned(),
+                connection: Connection::LocalOllama,
+            })),
+            ..status
+        };
+        assert_eq!(
+            local.model().map(|ai| (ai.model.as_str(), ai.connection)),
+            Some(("qwen3", Connection::LocalOllama))
         );
     }
 
