@@ -46,6 +46,7 @@ function common(seconds: number, score: Score) {
     offset_ms: seconds * 1000,
     reasoning: "",
     score,
+    model_ms: null,
   };
 }
 

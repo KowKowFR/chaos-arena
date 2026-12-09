@@ -12,6 +12,7 @@ import styles from "./RoundReplay.module.css";
 import { scoreScale } from "./scores.ts";
 import { AnalysisCard, PointsCard } from "./SideCards.tsx";
 import { StepCard } from "./StepCard.tsx";
+import { TimelineCard } from "./TimelineCard.tsx";
 import { readSteps } from "./steps.ts";
 import { stepTitle } from "./title.ts";
 import { useReplayPlayer } from "./useReplayPlayer.ts";
@@ -124,6 +125,14 @@ export function RoundReplay({ log }: RoundReplayProps) {
               <AnalysisCard analysis={log.analysis} running={header.running} />
             </div>
           </div>
+          <TimelineCard
+            steps={steps}
+            titles={titles}
+            markers={log.markers}
+            selected={player.index}
+            onSelect={(index) => player.select(index)}
+            className={`ca-up ${styles.delay3} ${styles.timeline}`}
+          />
         </>
       )}
     </>

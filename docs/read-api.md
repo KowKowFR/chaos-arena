@@ -327,11 +327,16 @@ One round, step by step: the Replay screen.
       "actor": "blue",
       "reasoning": "The errors come from tasks. I restart it.",
       "score": { "red": 10, "blue": 0 },
+      "model_ms": 3800,
       "type": "tool_call",
       "call": { "id": "...", "side": "blue", "tool": "restart", "args": { "service": "tasks" }, "verdict": { "status": "allowed" } },
       "result": { "call_id": "...", "output": "restarted; error rate unchanged", "is_error": false, "diagnosis": null },
       "useless": true
     }
+  ],
+  "markers": [
+    { "at": "2026-12-07T14:53:04Z", "offset_ms": 64000, "type": "phase", "phase": "in_progress" },
+    { "at": "2026-12-07T14:53:30Z", "offset_ms": 90000, "type": "slo", "colour": "red", "gateway_error_rate_permille": 41, "gateway_latency_p95_ms": 660 }
   ],
   "analysis": null
 }
@@ -350,8 +355,20 @@ A step has common fields and a `type` with its own fields:
 - `reasoning` is the text the actor's agent wrote since its previous step, in one piece (the `agent.text` deltas of the stream, joined). Empty for the referee. Red's `agent.text` events of a round are stored together at the end of the round, after the events that followed them (see [Secrecy](#secrecy)), each with the instant its text began in `at`: what an agent wrote before a step is found by `at`, not by `seq`.
 - `score` is the score of the round right after the step. Points also move with time between steps, so the difference between two steps is not the price of the later one.
 - `offset_ms` is the step on the round clock, from `summary.round.opened_at`; `max_round_duration_ms` is the end of that clock.
+- `model_ms` is how long the actor's model worked on its way to the step: the `duration_ms` of the side's `llm.usage` events after its previous step, up to the step. `0` for the second and later calls of a batch the model asked for at once; `null` for the referee and for a side that reported no model call in the round (a baseline).
 - The step number of the screen is the position in `steps`, starting at 1.
 - A reader must skip a `type` it does not know: kinds of step can be added.
+
+`markers` are what the referee saw happen between the steps, for the timeline of the screen, in order:
+
+| `type` | Own fields | The marker is |
+| --- | --- | --- |
+| `phase` | `phase` | the round entering a phase after it was opened: `attack`, `in_progress` (the fault is applied), `recovering` (a correct diagnosis made the referee remove the fault), `finished` |
+| `slo` | `colour`, `gateway_error_rate_permille`, `gateway_latency_p95_ms` | the SLOs changing colour (`green`, `red`) at an `slo.sample`, judged with the thresholds of the tournament; the values are those of the sample, rounded, `null` when it had none |
+
+- The first sample sets the colour without a marker; a sample with no reading changes nothing.
+- Markers reveal nothing of Red: they are served while the round is played too.
+- A reader must skip a `type` it does not know.
 
 How the referee builds the log (`crates/referee/src/read_api/log.rs`), from the events of the round, the record the live stream was served from:
 
@@ -362,7 +379,7 @@ How the referee builds the log (`crates/referee/src/read_api/log.rs`), from the 
 | the first of `round.phase` to `finished` and `round.finished` | `finished` |
 | `agent.text` | the `reasoning` of the first step of its side at or after the instant the text began |
 
-- The other events (the opening and the phases, the SLO samples, the scores, the usage) make no step; a second attack, a call or a result seen twice and a result without its call are skipped. A finished round whose end has no event still gets its `finished` step, at its end.
+- The other events (the opening and the phases, the SLO samples, the scores, the usage) make no step: the phases and the SLO samples make the `markers`, the usage the `model_ms`; a second attack, a call or a result seen twice and a result without its call are skipped. A finished round whose end has no event still gets its `finished` step, at its end.
 - `score` is the scoring of the round's events with the rules its tournament was created with, right after the event of the step, or after the result of a tool call (`docs/scoring.md`, "In the round engine"); the `finished` step carries the final score of the round. A tournament without rules has no scoring: its steps score zero.
 - `useless` is what the scoring stored with the end of a finished round (`tool_calls.useless`); for a round being played, the live scoring of its events. A refused call is never useless.
 - The summary is the one of the results, and `analysis` is always `null`: nothing records one (open point 19).

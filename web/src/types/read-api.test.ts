@@ -426,12 +426,13 @@ describe("round log", () => {
     >();
 
     for (const step of samples.RoundStep) {
-      expect(Object.keys(step).slice(0, 6)).toEqual([
+      expect(Object.keys(step).slice(0, 7)).toEqual([
         "at",
         "offset_ms",
         "actor",
         "reasoning",
         "score",
+        "model_ms",
         "type",
       ]);
     }

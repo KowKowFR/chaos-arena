@@ -1341,6 +1341,49 @@ export const fr: Messages = {
       live: "Suivre en direct",
     },
 
+    timeline: {
+      title: "Déroulé",
+      intro:
+        "Chaque étape de la manche dans l'ordre, avec son heure et le temps écoulé jusqu'à la suivante.",
+      columns: {
+        time: "Heure",
+        clock: "Chrono",
+        who: "Qui",
+        what: "Quoi",
+        duration: "Durée",
+        model: "Réflexion",
+      },
+      open: (what: string) => `Voir cette étape : ${what}`,
+      summary: {
+        firstAction: "Première action de Blue",
+        diagnosis: "Bon diagnostic après",
+        recovery: "Retour au vert après",
+        modelRed: "Réflexion du modèle de Red",
+        modelBlue: "Réflexion du modèle de Blue",
+        none: "—",
+      },
+      phases: {
+        open: "Manche ouverte",
+        attack: "Au tour de Red d'attaquer",
+        in_progress: "Panne appliquée : le chrono de Blue démarre",
+        recovering: "Panne retirée par l'arbitre",
+        finished: "Fin de la manche",
+      },
+      slo: {
+        who: "SLO",
+        red: "Les SLO passent au rouge",
+        green: "Les SLO reviennent au vert",
+        errors: (percent: string) => `erreurs ${percent} %`,
+        latency: (ms: number) => `p95 ${ms} ms`,
+      },
+      units: {
+        ms: (ms: number) => `${ms} ms`,
+        s: (seconds: string) => `${seconds} s`,
+        min: (minutes: number, seconds: string) =>
+          `${minutes} min ${seconds} s`,
+      },
+    },
+
     player: {
       label: "Lecture de la manche",
       previous: "Étape précédente",
