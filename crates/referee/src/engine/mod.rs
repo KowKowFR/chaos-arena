@@ -156,7 +156,7 @@ use common::agent_api::{
     paths, AttackResponse, Budget, CurrentRound, Cursor, IdempotencyKey, RedBriefing, RoundStatus,
     ToolArgs, ToolRequest, ToolResponse,
 };
-use common::read_api::{ConfigError, Tournament, TournamentConfig};
+use common::read_api::{BluePlayer, ConfigError, RedPlayer, Tournament, TournamentConfig};
 use common::{
     Attack, Diagnosis, LlmUsage, Round, RoundId, Side, Timestamp, ToolName, TournamentId,
 };
@@ -210,10 +210,12 @@ pub struct Deps {
 }
 
 /// What the agents may see of the game, kept up to date by the engine: the
-/// most recent round, the deadline of its phase, and what each side used.
+/// most recent round, the deadline of its phase, what each side used, and
+/// who plays each side.
 ///
 /// The agents are served it through [`current`](Self::current), which hides
-/// the score of a round that is not finished.
+/// the score of a round that is not finished and gives each side its own
+/// player only.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Snapshot {
     /// The most recent round, whatever its phase; `None` before the first.
@@ -225,6 +227,11 @@ pub struct Snapshot {
     pub red: Budget,
     /// Blue's budget in that round.
     pub blue: Budget,
+    /// Who plays Red in that round: the player of its tournament's
+    /// configuration. `None` when the configuration cannot be read.
+    pub red_player: Option<RedPlayer>,
+    /// Who plays Blue in that round.
+    pub blue_player: Option<BluePlayer>,
 }
 
 impl Snapshot {
@@ -241,6 +248,10 @@ impl Snapshot {
     /// costs Blue at once, a `partial` declaration with the right service
     /// brings the detection), so it would tell an agent what its grades do
     /// not. The score is served once the round is finished.
+    ///
+    /// Each side gets its own budget and its own player, never the other
+    /// side's: which model plays Blue is none of Red's business, and the
+    /// other way round.
     #[must_use]
     pub fn current(&self, side: Side, now: Timestamp) -> CurrentRound {
         CurrentRound {
@@ -253,6 +264,10 @@ impl Snapshot {
                 budget: match side {
                     Side::Red => self.red,
                     Side::Blue => self.blue,
+                },
+                player: match side {
+                    Side::Red => self.red_player.clone().map(Into::into),
+                    Side::Blue => self.blue_player.clone().map(Into::into),
                 },
             }),
         }
