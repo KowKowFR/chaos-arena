@@ -721,11 +721,41 @@ impl<R: Referee, L: Llm> RedAgent<R, L> {
                 tokio::time::sleep(TEXT_PACE).await;
             }
             text.sequencer.push(piece);
-            let Some(chunk) = text.sequencer.take_chunk() else {
+            let Some(mut chunk) = text.sequencer.take_chunk() else {
                 continue;
             };
-            match tokio::time::timeout(TEXT_TIMEOUT, self.referee.send_text(round.id, &chunk)).await
-            {
+            let mut sent =
+                tokio::time::timeout(TEXT_TIMEOUT, self.referee.send_text(round.id, &chunk)).await;
+            if let Ok(Ok(ack)) = &sent {
+                if ack.last_seq > chunk.seq && !text.renumbered {
+                    // The agent restarted in the middle of the round: the
+                    // text goes on after the earlier session's, in a new
+                    // paragraph.
+                    info!(
+                        round = round.number,
+                        seq = chunk.seq,
+                        last_seq = ack.last_seq,
+                        "the round already holds text of an earlier session of Red; \
+                         the text goes on after it"
+                    );
+                    text.renumbered = true;
+                    chunk = text
+                        .sequencer
+                        .continue_after(ack.last_seq, format!("\n\n{}", chunk.text));
+                    sent = tokio::time::timeout(
+                        TEXT_TIMEOUT,
+                        self.referee.send_text(round.id, &chunk),
+                    )
+                    .await;
+                }
+            }
+            match sent {
+                Ok(Ok(ack)) if ack.last_seq > chunk.seq => warn!(
+                    round = round.number,
+                    seq = chunk.seq,
+                    last_seq = ack.last_seq,
+                    "the referee dropped a chunk of Red's text as already received"
+                ),
                 Ok(Ok(_)) => {}
                 Ok(Err(error)) if error.is_round_finished() => {
                     info!(
@@ -915,6 +945,9 @@ struct RedText {
     written: bool,
     /// The referee said the round is finished.
     round_finished: bool,
+    /// The numbering was moved after the text of an earlier session of the
+    /// agent in this round; it is moved once at most.
+    renumbered: bool,
 }
 
 /// The usage of the call behind the outcome of a turn, if a call was made.
@@ -2111,6 +2144,51 @@ mod tests {
         assert!(chunks
             .iter()
             .all(|chunk| chunk.text.chars().count() <= MAX_TEXT_CHUNK_CHARS));
+        game.assert_clean(&turn);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn after_a_restart_mid_round_the_text_goes_on_after_the_earlier_sessions() {
+        let game = Game::new(
+            briefing(),
+            [
+                ScriptedTurn::answer("No tool yet.").reasoning("After the restart."),
+                submits(&latency()).reasoning("Latency it is."),
+            ],
+        );
+        // What the agent sent of this round before it restarted.
+        let earlier = game.referee.client(Side::Red);
+        for (seq, text) in [(1, "Before "), (2, "the "), (3, "restart.")] {
+            earlier
+                .send_text(
+                    game.round,
+                    &TextChunk {
+                        seq,
+                        text: text.to_owned(),
+                    },
+                )
+                .await
+                .unwrap();
+        }
+
+        let turn = game.play(RedConfig::default()).await;
+
+        // Nothing is lost: only the first chunk of the new session is
+        // dropped, and sent again after the earlier ones.
+        assert_eq!(
+            game.referee.text(Side::Red),
+            "Before the restart.\n\nAfter the restart.\n\nNo tool yet.\n\nLatency it is."
+        );
+        let seqs: Vec<u64> = game
+            .referee
+            .requests()
+            .into_iter()
+            .filter_map(|recorded| match recorded.request {
+                Request::Text { chunk, .. } => Some(chunk.seq),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(seqs, [1, 2, 3, 1, 4, 5]);
         game.assert_clean(&turn);
     }
 
