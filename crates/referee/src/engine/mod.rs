@@ -14,10 +14,11 @@
 //! when it has none. Then, for each of its rounds:
 //!
 //! 1. **Before the round.** The load generator must run (its pods, through
-//!    the cluster) and, from the second round on, the SLOs must have been
-//!    green for 60 s. The round is opened as soon as both hold, or the
-//!    tournament stops when they do not within 3 minutes of the end of the
-//!    previous round (of the creation, for the first). Event: none.
+//!    the cluster) and, from the second round on, the sync of `arena` after
+//!    the previous round must be done and the SLOs green for 60 s after it.
+//!    The round is opened as soon as all hold, or the tournament stops when
+//!    they do not within 3 minutes of the end of the previous round (of the
+//!    creation, for the first), or at once when the sync fails. Event: none.
 //! 2. **`open`.** The round is recorded and announced (`round.opened`). The
 //!    SLOs are read every 2 s and published (`slo.sample`, until the round
 //!    ends). Ten seconds of green readings in a row are the calm: the round
@@ -44,10 +45,18 @@
 //! 7. **Cleanup.** The fault of the round is removed
 //!    ([`Injection::remove`](crate::faults::Injection), then
 //!    [`remove_chaos`](crate::faults::remove_chaos) for the round), which
-//!    also puts back what a deployment fault patched, and the sync of
-//!    `arena` is asked for ([`ArenaSync`], a no-op that logs for now). Then
-//!    the next round (1), or the end of the tournament after its last round:
-//!    `finished`, or `stopped` with the reason when it gave up.
+//!    also puts back what a deployment fault patched. Then the sync of
+//!    `arena` starts ([`ArenaSync`]: an Argo CD sync,
+//!    [`ArgoCdSync`](crate::argocd::ArgoCdSync)), on a task of its own, so
+//!    that it holds up no request. Then the next round (1), whose green
+//!    period starts once the sync is done, or the end of the tournament
+//!    after its last round: `finished`, or `stopped` with the reason when it
+//!    gave up. A sync that fails stops the tournament, without a retry:
+//!    [`ArgoCdSync`](crate::argocd::ArgoCdSync) already tries a request the
+//!    API server did not answer again, and a sync Argo CD itself failed
+//!    (a manifest it cannot apply) fails the same way the next time; the
+//!    next round would be played on what Blue left of this one. After the
+//!    last round, or in a stopped tournament, its failure is only logged.
 //!
 //! # Stopping a tournament
 //!
@@ -173,7 +182,7 @@ pub use self::scoring::{FinalScore, NoScoring, Scoring};
 pub use self::settings::Settings;
 pub use self::slo::{FakeSlo, PrometheusSlo, SloError, SloHealth, SloSource, SloThresholds};
 pub use self::store::{GameStore, MemoryGameStore, PgGameStore, RoundFacts, StoreError};
-pub use self::sync::{ArenaSync, LogOnlySync};
+pub use self::sync::{ArenaSync, LogOnlySync, SyncError};
 use crate::bus::EventBus;
 use crate::cluster::Cluster;
 use crate::faults::Catalogue;

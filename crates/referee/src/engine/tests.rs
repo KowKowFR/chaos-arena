@@ -81,17 +81,43 @@ fn diagnosis(service: Service, kind: FaultKind) -> Diagnosis {
     Diagnosis { service, kind }
 }
 
-/// Records the rounds the sync was asked for.
+/// Records the rounds the sync was asked for, with the Chaos Mesh objects
+/// left in the cluster at that moment; takes `duration` and ends with
+/// `outcome`.
 #[derive(Debug, Default)]
 struct RecordingSync {
     rounds: Mutex<Vec<RoundId>>,
+    cluster: Mutex<Option<Arc<FakeCluster>>>,
+    objects_left: Mutex<Vec<usize>>,
+    duration: Mutex<Duration>,
+    outcome: Mutex<Option<SyncError>>,
+}
+
+impl RecordingSync {
+    fn takes(&self, duration: Duration) {
+        *self.duration.lock().unwrap() = duration;
+    }
+
+    fn fails_with(&self, error: &str) {
+        *self.outcome.lock().unwrap() = Some(SyncError(error.to_owned()));
+    }
 }
 
 #[async_trait]
 impl ArenaSync for RecordingSync {
     async fn sync_after(&self, round: RoundId) -> Result<(), SyncError> {
         self.rounds.lock().unwrap().push(round);
-        Ok(())
+        let cluster = self.cluster.lock().unwrap().clone();
+        if let Some(cluster) = cluster {
+            self.objects_left
+                .lock()
+                .unwrap()
+                .push(cluster.objects().len());
+        }
+        let duration = *self.duration.lock().unwrap();
+        tokio::time::sleep(duration).await;
+        let outcome = self.outcome.lock().unwrap().clone();
+        outcome.map_or(Ok(()), Err)
     }
 }
 
@@ -170,6 +196,7 @@ impl Game {
         scoring: Arc<dyn Scoring>,
     ) -> Self {
         let sync = Arc::new(RecordingSync::default());
+        *sync.cluster.lock().unwrap() = Some(Arc::clone(&cluster));
         let prometheus = Arc::new(FakePrometheus::new());
         let deps = Deps {
             store: Arc::clone(&store) as Arc<dyn GameStore>,
@@ -1276,6 +1303,128 @@ async fn the_tournament_stops_when_green_is_not_reached_within_three_minutes() {
     // A new tournament can start.
     game.slo.set_green();
     game.create(config(1)).await;
+}
+
+/// Plays round 1 of a tournament of `rounds` to a win of Blue, and returns
+/// the instant it finished.
+async fn win_first_round(game: &Game, rounds: u32) -> Timestamp {
+    let first = game.blue_to_play(rounds).await;
+    game.engine
+        .diagnosis(
+            first.id,
+            key(2),
+            diagnosis(Service::Notifier, FaultKind::NetworkLatency),
+        )
+        .await
+        .unwrap();
+    game.wait_for(Phase::Finished).await.finished_at.unwrap()
+}
+
+#[tokio::test(start_paused = true)]
+async fn arena_is_synced_after_the_fault_is_removed_and_before_the_minute_of_green() {
+    let game = Game::new().await;
+    // The sync takes 50 s: the green minute starts after it.
+    game.sync.takes(secs(50));
+    let end_of_first = win_first_round(&game, 2).await;
+
+    let second = loop {
+        let round = game.wait_for(Phase::Open).await;
+        if round.number == 2 {
+            break round;
+        }
+        tokio::time::sleep(secs(1)).await;
+    };
+
+    let first = game.store.rounds()[0].round.id;
+    assert_eq!(*game.sync.rounds.lock().unwrap(), [first]);
+    // The fault of the round was gone when the sync was asked for.
+    assert_eq!(*game.sync.objects_left.lock().unwrap(), [0]);
+    let waited = (second.opened_at - end_of_first).to_std().unwrap();
+    assert!(waited >= secs(110) && waited < secs(115), "{waited:?}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_failed_sync_stops_the_tournament_at_once_with_its_reason() {
+    let game = Game::new().await;
+    game.sync.takes(secs(20));
+    game.sync.fails_with(
+        "the Argo CD sync of `argocd/arena` ended Failed: one or more objects failed to apply",
+    );
+    let end_of_first = win_first_round(&game, 3).await;
+
+    let tournament = game.wait_for_end().await;
+
+    assert_eq!(tournament.status, TournamentStatus::Stopped);
+    assert_eq!(
+        tournament.stop_reason.as_deref(),
+        Some(
+            "round 2 could not start: the sync of `arena` after round 1 failed: the Argo CD \
+             sync of `argocd/arena` ended Failed: one or more objects failed to apply"
+        )
+    );
+    assert_eq!(
+        tournament.ended_at,
+        Some(end_of_first + chrono::TimeDelta::seconds(20))
+    );
+    assert_eq!(game.store.rounds().len(), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_sync_still_running_after_three_minutes_stops_the_tournament() {
+    let game = Game::new().await;
+    game.sync.takes(secs(600));
+    let end_of_first = win_first_round(&game, 3).await;
+
+    let tournament = game.wait_for_end().await;
+
+    assert_eq!(
+        tournament.stop_reason.as_deref(),
+        Some(
+            "round 2 could not start within 180 s of the end of round 1: the sync of `arena` \
+             after round 1 was not done"
+        )
+    );
+    assert_eq!(
+        tournament.ended_at,
+        Some(end_of_first + chrono::TimeDelta::seconds(180))
+    );
+    assert_eq!(game.store.rounds().len(), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_sync_that_leaves_less_than_a_minute_of_green_stops_the_tournament() {
+    let game = Game::new().await;
+    // Done at 150 s: 60 s of green would end past the 180 s.
+    game.sync.takes(secs(150));
+    let end_of_first = win_first_round(&game, 3).await;
+
+    let tournament = game.wait_for_end().await;
+
+    assert_eq!(
+        tournament.stop_reason.as_deref(),
+        Some(
+            "round 2 could not start within 180 s of the end of round 1: the SLOs did not stay \
+             green for 60 s"
+        )
+    );
+    assert_eq!(
+        tournament.ended_at,
+        Some(end_of_first + chrono::TimeDelta::seconds(180))
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_failed_sync_after_the_last_round_leaves_the_tournament_finished() {
+    let game = Game::new().await;
+    game.sync
+        .fails_with("the Argo CD application `argocd/arena` could not be read");
+    win_first_round(&game, 1).await;
+
+    let tournament = game.wait_for_end().await;
+
+    assert_eq!(tournament.status, TournamentStatus::Finished);
+    assert_eq!(tournament.stop_reason, None);
+    assert_eq!(game.sync.rounds.lock().unwrap().len(), 1);
 }
 
 #[tokio::test(start_paused = true)]
