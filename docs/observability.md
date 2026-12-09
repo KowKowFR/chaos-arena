@@ -393,3 +393,41 @@ What the measurements showed:
 7. Not verified here: that a pod which is not ready stays a scrape target of
    the `ServiceMonitor`. If it does not, its series go stale while it is not
    ready and a `PodMonitor` is the alternative.
+
+### Combined attacks (issue #208)
+
+Measured on the staging cluster on 2026-12-09, one pair at a time, with
+the setup above: both Chaos Mesh objects as the referee generates them
+(the second one named `fault-<round id>-2`), created with its service
+account; after 60 s the first fault removed, as a correct declaration
+lifts it; 45 s later the second one removed. "Green" is three green
+readings in a row.
+
+| Pair | Both faults | Second fault alone | After both are removed |
+| --- | --- | --- | --- |
+| `network_latency` 1,000 ms on `notifier` + `http_error` on `tasks` | ER 0.19 at 6 s, 1 from 33 s; the latency on `notifier` cannot be seen behind the errors of `tasks`, which no creation gets past | ER 1 for the whole 45 s | green 26 s after the removal |
+| `network_latency` 1,000 ms + `cpu_stress` 8 workers on `tasks` | p95 2.3 s at 6 s, ER 1 from 28 s (nothing served) | ER 0.24 to 0.34, p95 2.37 to 2.40 s for the whole 45 s | green 26 s after the removal |
+| `packet_loss` 60 % + `http_error` on `tasks` | p95 2.2 s at 11 s, ER 1 from 33 s | ER 1 for the whole 45 s; the p95 back to 5 ms within 30 s | green 26 s after the removal |
+
+What the measurements showed:
+
+1. **The two mechanisms coexist on one pod.** A `NetworkChaos` with an
+   `HTTPChaos` or a `StressChaos` on the same pods both injected, and the
+   removal of one left the other in place: the round stays red after the
+   first correct declaration, as a combined attack needs.
+2. **Every pair stayed recoverable.** After both removals the SLOs were
+   green within 26 s, the 30 s window of the series; no container
+   restarted and no object was left. The cleanup of a round needs nothing
+   more than for one fault.
+3. **A loud fault hides a quiet one.** Errors on `tasks` keep any creation
+   from reaching `notifier`: a fault there shows nowhere until the errors
+   are lifted. This is the pair the Red prompt (`red-v4`) calls a fault that
+   hides another.
+4. **`cpu_stress` at 8 workers on `tasks` was much worse after the latency
+   than measured alone** (ER about 0.25 and p95 2.4 s, against p95 0.18 to
+   0.34 s without errors alone). Not explained yet: the requests the latency
+   had queued may keep the throttled service behind. To measure on its own
+   before relying on it.
+5. Not measured: the pairs with `bad_config` or `scale_to_zero`, which patch
+   the deployments (the measurement only creates Chaos Mesh objects), and
+   `pod_kill` on one service with a fault on another.
