@@ -4,7 +4,7 @@ use std::num::NonZeroU32;
 use std::time::Duration;
 
 use common::agent_api::{PodsArgs, PromqlArgs, RoundStatus, ToolArgs, ToolResponse};
-use common::{Diagnosis, DiagnosisOutcome, RoundId, Timestamp};
+use common::{Diagnosis, DiagnosisOutcome, GradedDiagnosis, RoundId, Timestamp};
 use tokio::time::Instant;
 use tracing::{error, info, warn};
 
@@ -123,8 +123,8 @@ pub struct Turn {
     pub calls: u32,
     /// The action sent, if any, and whether the referee allowed it.
     pub action: Option<(ToolArgs, bool)>,
-    /// The declarations and their grades, in order.
-    pub declarations: Vec<(Diagnosis, DiagnosisOutcome)>,
+    /// The declarations as the referee graded them, in order.
+    pub declarations: Vec<GradedDiagnosis>,
     /// How the turn ended.
     pub end: TurnEnd,
 }
@@ -295,7 +295,7 @@ impl<R: Referee + ?Sized> Play<'_, R> {
                 }
                 return Ok(TurnEnd::Unsolved);
             };
-            self.turn.declarations.push((diagnosis, graded.outcome));
+            self.turn.declarations.push(graded);
             // The grade is known: a round that ended meanwhile changes
             // nothing to it.
             let _ = self.say(&format!("Graded {}.", graded.outcome)).await;

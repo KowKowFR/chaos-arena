@@ -212,7 +212,7 @@ async fn a_crash_loop_rolls_back_and_tries_the_next_kind_after_a_partial_grade()
     assert_eq!(
         turn.declarations
             .iter()
-            .map(|(_, outcome)| *outcome)
+            .map(|graded| graded.outcome)
             .collect::<Vec<_>>(),
         [DiagnosisOutcome::Partial, DiagnosisOutcome::Correct]
     );
@@ -259,8 +259,13 @@ async fn a_wrong_grade_stops_the_declarations() {
         calls(&fake).last(),
         Some(&declare(Service::Tasks, FaultKind::BadConfig))
     );
+    let graded: Vec<_> = turn
+        .declarations
+        .iter()
+        .map(|graded| (graded.diagnosis, graded.outcome))
+        .collect();
     assert_eq!(
-        turn.declarations,
+        graded,
         [(
             Diagnosis {
                 service: Service::Tasks,
