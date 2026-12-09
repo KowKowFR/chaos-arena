@@ -2,11 +2,11 @@
  * How the Results screen writes its numbers. Every number it shows is a
  * count, a whole percent or a duration in milliseconds from the read API.
  */
-import { messages } from "../../i18n/index.ts";
+import { locale, messages } from "../../i18n/index.ts";
 
 const t = messages.results;
 
-const COUNT = new Intl.NumberFormat("en-US");
+const COUNT = new Intl.NumberFormat(locale);
 
 /** `3,420`. Zero is never written `-0`. */
 export function formatCount(value: number): string {
