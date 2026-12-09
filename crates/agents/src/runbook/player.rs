@@ -4,7 +4,9 @@ use std::num::NonZeroU32;
 use std::time::Duration;
 
 use common::agent_api::{PodsArgs, PromqlArgs, RoundStatus, ToolArgs, ToolResponse};
-use common::{Diagnosis, DiagnosisOutcome, GradedDiagnosis, RoundId, Timestamp};
+use common::{
+    Diagnosis, DiagnosisOutcome, GradedDiagnosis, RefusalReason, RoundId, Timestamp, ToolName,
+};
 use tokio::time::Instant;
 use tracing::{error, info, warn};
 
@@ -123,6 +125,8 @@ pub struct Turn {
     pub calls: u32,
     /// The action sent, if any, and whether the referee allowed it.
     pub action: Option<(ToolArgs, bool)>,
+    /// The calls the referee refused, with the reason, in order.
+    pub refusals: Vec<(ToolName, RefusalReason)>,
     /// The declarations as the referee graded them, in order.
     pub declarations: Vec<GradedDiagnosis>,
     /// How the turn ended.
@@ -188,6 +192,7 @@ where
             finding: None,
             calls: 0,
             action: None,
+            refusals: Vec::new(),
             declarations: Vec::new(),
             end: TurnEnd::Unsolved,
         },
@@ -325,6 +330,9 @@ impl<R: Referee + ?Sized> Play<'_, R> {
         match sent {
             Ok(response) => {
                 self.turn.calls += 1;
+                if let Some((reason, _)) = response.refusal() {
+                    self.turn.refusals.push((args.tool(), reason));
+                }
                 Ok(response)
             }
             Err(error) => Err(self.stopped(error)),
