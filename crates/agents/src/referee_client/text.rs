@@ -56,6 +56,19 @@ impl TextSequencer {
             text: std::mem::take(&mut self.pending),
         })
     }
+
+    /// Numbers `text` after `last_seq`, and the chunks taken next after it.
+    ///
+    /// For an agent that restarted in the middle of a round: the referee
+    /// dropped its first chunk because the round already holds `last_seq`
+    /// chunks of an earlier session. The text goes on after them.
+    pub fn continue_after(&mut self, last_seq: u64, text: String) -> TextChunk {
+        self.taken = last_seq.saturating_add(1);
+        TextChunk {
+            seq: self.taken,
+            text,
+        }
+    }
 }
 
 #[cfg(test)]
@@ -101,5 +114,24 @@ mod tests {
         assert!(!text.is_empty());
         assert_eq!(text.take_chunk().map(|chunk| chunk.seq), Some(1));
         assert!(text.is_empty());
+    }
+
+    #[test]
+    fn the_numbering_continues_after_the_chunks_of_an_earlier_session() {
+        let mut text = TextSequencer::new();
+        text.push("After the restart.");
+        let dropped = text.take_chunk().unwrap();
+
+        let again = text.continue_after(3, dropped.text);
+        text.push(" More.");
+
+        assert_eq!(
+            again,
+            TextChunk {
+                seq: 4,
+                text: "After the restart.".to_owned(),
+            }
+        );
+        assert_eq!(text.take_chunk().map(|chunk| chunk.seq), Some(5));
     }
 }
