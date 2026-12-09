@@ -580,7 +580,7 @@ mod tests {
     const EVERY_KIND: [(FaultKind, Option<u32>); 8] = [
         (FaultKind::PodKill, None),
         (FaultKind::NetworkLatency, Some(600)),
-        (FaultKind::PacketLoss, Some(30)),
+        (FaultKind::PacketLoss, Some(40)),
         (FaultKind::HttpError, None),
         (FaultKind::CpuStress, Some(4)),
         (FaultKind::MemoryStress, Some(512)),
@@ -752,7 +752,7 @@ mod tests {
 
         let injection = planned(&cluster, FaultKind::PacketLoss, Service::Gateway, None).await;
 
-        assert_eq!(injection.intensity(), Some(30));
+        assert_eq!(injection.intensity(), Some(40));
     }
 
     #[tokio::test]
@@ -1178,7 +1178,7 @@ mod tests {
     #[tokio::test]
     async fn apply_refuses_to_adopt_an_object_that_is_not_its_fault() {
         let cluster = FakeCluster::healthy();
-        let injection = planned(&cluster, FaultKind::PacketLoss, Service::Tasks, Some(30)).await;
+        let injection = planned(&cluster, FaultKind::PacketLoss, Service::Tasks, Some(40)).await;
         let foreign = CustomObject {
             kind: chaos::network_chaos(),
             name: chaos::object_name(round()),
@@ -1200,7 +1200,7 @@ mod tests {
     #[tokio::test]
     async fn apply_reports_a_failed_check_after_a_conflict() {
         let cluster = FakeCluster::healthy();
-        let injection = planned(&cluster, FaultKind::PacketLoss, Service::Tasks, Some(30)).await;
+        let injection = planned(&cluster, FaultKind::PacketLoss, Service::Tasks, Some(40)).await;
         injection.apply(&cluster).await.unwrap();
         cluster.fail_next(Operation::ListObjects, down());
 

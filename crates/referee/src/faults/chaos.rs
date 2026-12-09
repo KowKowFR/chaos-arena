@@ -465,8 +465,8 @@ mod tests {
                 json!({ "kind": "network_latency", "latency_ms": 600, "expires_after_s": 900 }),
             ),
             (
-                fault(FaultKind::PacketLoss, Some(30)),
-                json!({ "kind": "packet_loss", "loss_percent": 30, "expires_after_s": 900 }),
+                fault(FaultKind::PacketLoss, Some(40)),
+                json!({ "kind": "packet_loss", "loss_percent": 40, "expires_after_s": 900 }),
             ),
             (
                 fault(FaultKind::HttpError, None),
@@ -630,7 +630,7 @@ mod tests {
 
     #[test]
     fn packet_loss_object() {
-        let object = build(FaultKind::PacketLoss, Service::Tasks, Some(30));
+        let object = build(FaultKind::PacketLoss, Service::Tasks, Some(40));
 
         assert_eq!(object.kind, super::network_chaos());
         assert_eq!(
@@ -640,7 +640,7 @@ mod tests {
                 "mode": "all",
                 "selector": tasks_selector(),
                 "direction": "to",
-                "loss": { "loss": "30", "correlation": "0" },
+                "loss": { "loss": "40", "correlation": "0" },
                 "duration": "900s"
             })
         );
@@ -962,7 +962,7 @@ mod tests {
                 json!(written)
             );
         }
-        for (value, written) in [(loss.min, "10"), (loss.max, "60")] {
+        for (value, written) in [(loss.min, "40"), (loss.max, "60")] {
             assert_eq!(
                 spec(FaultKind::PacketLoss, value)["loss"]["loss"],
                 json!(written)

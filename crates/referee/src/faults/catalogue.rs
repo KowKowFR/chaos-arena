@@ -147,7 +147,8 @@ pub struct Catalogue {
 
 impl Catalogue {
     /// The catalogue of the game: the eight kinds, each on any of the three
-    /// services, with the provisional bounds of [`tuning`].
+    /// services but `cpu_stress` (not on `gateway`), with the bounds of
+    /// [`tuning`].
     #[must_use]
     pub fn standard() -> Self {
         Self::new(vec![
@@ -327,14 +328,14 @@ fn every_service() -> Vec<Service> {
 /// The services `cpu_stress` may target: not `gateway`.
 ///
 /// Measured on the staging cluster, a CPU stress on the gateway does not
-/// last: with 4, 8 or 12 workers the gateway p95 passed 0.15 s for 20 to
-/// 70 s, then settled between 0.10 and 0.15 s for the rest of the fault
-/// (green), and 16 workers failed every request instead. The gateway does
-/// little more than forward requests, so the CPU it is left with is enough
-/// once the first queue has drained. On `tasks` and `notifier` 4 workers
-/// kept the SLOs red for the whole fault. A fault Blue cannot see is a free
-/// win for Red, so the gateway is left out rather than given a bound that
-/// only holds for a minute.
+/// hold: over 120 s, 4 workers kept the p95 around the threshold (red a
+/// third of the time), 8 workers turned it red for the first 20 s only, 12
+/// workers never did, and 16 workers failed every request instead. The
+/// gateway does little more than forward requests, and the CPU it is left
+/// with is about enough. On `tasks` and `notifier` 4 to 8 workers kept the
+/// SLOs red for the whole fault. A fault Blue cannot see is a free win for
+/// Red, so the gateway is left out rather than given a bound that holds for
+/// a minute at best. See [`tuning::CPU_STRESS_WORKERS`].
 fn cpu_stress_targets() -> Vec<Service> {
     vec![Service::Tasks, Service::Notifier]
 }
@@ -409,8 +410,9 @@ fn network_latency() -> FaultSpec {
         expected: Expectation {
             slo: "Latency p95: each exchange the service takes part in costs one delay, so a \
                 request through `tasks` (database, notifier, answer) pays it several times. \
-                600 ms on `gateway`: p95 0.74 to 1.28 s. Error rate too when the total passes \
-                the 2-second timeouts."
+                600 ms on `gateway`: p95 0.74 to 1.28 s; 200 ms on `notifier`: p95 0.29 to \
+                0.44 s, red within 10 s. Error rate too when the total passes the 2-second \
+                timeouts."
                 .to_owned(),
             pods: "Running and ready, same names, no restart, as long as the probes tolerate \
                 the delay."
@@ -443,8 +445,9 @@ fn packet_loss() -> FaultSpec {
         removal: CHAOS_REMOVAL.to_owned(),
         expected: Expectation {
             slo: "Latency p95: a lost packet waits for a TCP retransmission, 200 ms or more. \
-                30 % on `gateway`: p95 0.47 to 0.61 s. Error rate when retransmissions add up \
-                past the 2-second timeouts."
+                30 % on `gateway`: p95 0.47 to 0.61 s; 40 % on `notifier`: p95 0.27 to 0.39 s, \
+                red within 20 s. Error rate when retransmissions add up past the 2-second \
+                timeouts."
                 .to_owned(),
             pods: "Running and ready, same names. Restarts are possible at high loss, when \
                 probes fail."
@@ -479,7 +482,8 @@ fn http_error() -> FaultSpec {
             slo: "Error rate: the callers of the service get a closed connection, which the \
                 gateway answers with `502`. On the gateway itself the requests never reach \
                 the service, connections opened before the fault included, and the SLO rules \
-                count a gateway that serves nothing as failing: error rate 1."
+                count a gateway that serves nothing as failing: error rate 1. On `notifier` \
+                every creation fails: error rate about 0.2 within 5 s."
                 .to_owned(),
             pods: "Running and ready, same names, no restart: probes are not aborted.".to_owned(),
             events: "Nothing on the pods.".to_owned(),
@@ -513,10 +517,10 @@ fn cpu_stress() -> FaultSpec {
         ),
         removal: CHAOS_REMOVAL.to_owned(),
         expected: Expectation {
-            slo: "Latency p95: the container is throttled at its CPU limit in every period. \
-                4 workers: p95 0.26 to 0.40 s on `tasks`, 0.19 to 0.23 s on `notifier`, red \
-                within 20 s. Error rate when requests queue past the timeouts: 16 workers on \
-                `gateway` failed almost every request."
+            slo: "Latency p95, red within 20 s and for the whole fault: the container is \
+                throttled at its CPU limit in every period. 4 workers: p95 0.19 to 0.40 s on \
+                `tasks`, 0.19 to 0.23 s on `notifier`; 8 workers on `tasks`: 0.18 to 0.34 s. \
+                No error at these intensities."
                 .to_owned(),
             pods: "Running, same names. Restarts are possible if the liveness probe is \
                 starved."
@@ -546,10 +550,11 @@ fn memory_stress() -> FaultSpec {
             .to_owned(),
         removal: CHAOS_REMOVAL.to_owned(),
         expected: Expectation {
-            slo: "Error rate while the container restarts: it passes its memory limit at \
-                once and the kernel kills the whole container, the stress with it. The new \
-                container is not stressed again, so the outage lasts a few seconds; on \
-                `gateway` the SLO series did not show it at all."
+            slo: "One short breach while the container restarts: it passes its memory limit \
+                at once and the kernel kills the whole container, the stress with it. The new \
+                container is not stressed again. On `tasks` the p95 was red for about 25 s \
+                (0.40 to 0.52 s), then green for the rest of the fault; on `gateway` the SLO \
+                series did not show it at all."
                 .to_owned(),
             pods: "Same names, restart count 1, last termination `OOMKilled`.".to_owned(),
             events: "`Pulled`, `Created` and `Started` again for the restarted container; no \
@@ -918,8 +923,8 @@ mod tests {
             ))
         );
         assert_eq!(
-            catalogue.validate(&attack(FaultKind::PacketLoss, Service::Tasks, Some(30))),
-            Ok(valid(FaultKind::PacketLoss, Service::Tasks, Some(30)))
+            catalogue.validate(&attack(FaultKind::PacketLoss, Service::Tasks, Some(40))),
+            Ok(valid(FaultKind::PacketLoss, Service::Tasks, Some(40)))
         );
         assert_eq!(
             catalogue.validate(&attack(FaultKind::ScaleToZero, Service::Tasks, None)),
@@ -1155,11 +1160,11 @@ mod tests {
                 AttackError::IntensityOutOfBounds {
                     kind: FaultKind::PacketLoss,
                     intensity: 100,
-                    min: 10,
+                    min: 40,
                     max: 60,
                     unit: Unit::Percent,
                 },
-                "intensity 100 is out of bounds for `packet_loss`: expected 10 to 60 %",
+                "intensity 100 is out of bounds for `packet_loss`: expected 40 to 60 %",
             ),
             (
                 AttackError::UnexpectedIntensity {

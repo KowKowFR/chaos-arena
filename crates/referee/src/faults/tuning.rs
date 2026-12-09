@@ -30,8 +30,10 @@ use super::catalogue::Bounds;
 /// - **Minimum, 200 ms.** The weakest path is a service that only answers
 ///   (`notifier`): one delayed exchange per request. 200 ms on that single
 ///   exchange is several times what the application takes when healthy, so
-///   the latency SLO should move even there. Not measured yet; the default,
-///   600 ms on `gateway`, gave a p95 of 0.74 to 1.28 s.
+///   the latency SLO should move even there. Measured on `notifier`: red
+///   from 9 s and for the whole 120 s, p95 0.29 to 0.44 s, about three times
+///   the threshold. The default, 600 ms on `gateway`, gave a p95 of 0.74 to
+///   1.28 s.
 /// - **Maximum, 1,000 ms.** Half of the 2-second timeouts of `gateway` and
 ///   `tasks`: a request that crosses one delayed exchange still completes, so
 ///   the fault stays a latency fault. Beyond that every request times out,
@@ -48,19 +50,25 @@ pub const NETWORK_LATENCY_MS: Bounds = Bounds {
 
 /// Share of the packets the pods send that `packet_loss` drops, in percent.
 ///
-/// - **Minimum, 10 %.** The p95 only moves when more than 5 % of the
-///   requests are slowed. At 10 %, one answer in ten waits for a TCP
-///   retransmission (200 ms at least). Not measured yet; the default, 30 % on
-///   `gateway`, gave a p95 of 0.47 to 0.61 s.
+/// - **Minimum, 40 %.** The weakest path is `notifier`: only creations
+///   reach it, a fifth of the load, and only the packets it sends are
+///   dropped, so a lost packet slows a creation by a retransmission (200 ms
+///   at least) and the p95 only moves once more than 5 % of all requests are
+///   slowed. Measured on `notifier`: 10 % and 20 % never turned anything red
+///   in 120 s (p95 0.072 and 0.074 s); 30 % was red from 25 s with short
+///   green dips (p95 0.27 to 0.33 s); 40 % was red from 18 s and for the
+///   whole 120 s (p95 0.27 to 0.39 s, error rate under 0.005).
 /// - **Maximum, 60 %.** Most requests then need several retransmissions and
 ///   many exceed the 2-second timeouts: both SLOs are red. Above it TCP
 ///   barely completes a handshake within the timeout and the fault is a
-///   network partition, not a lossy link.
-/// - **Default, 30 %.** The value of the design mockups.
+///   network partition, not a lossy link. Not measured.
+/// - **Default, 40 %**, the minimum. The design mockups showed 30 %, which
+///   does not hold on `notifier`; on `gateway` 30 % gave a p95 of 0.47 to
+///   0.61 s.
 pub const PACKET_LOSS_PERCENT: Bounds = Bounds {
-    min: 10,
+    min: 40,
     max: 60,
-    default: 30,
+    default: 40,
 };
 
 /// Number of busy threads `cpu_stress` runs in the container of each pod,
@@ -82,13 +90,22 @@ pub const PACKET_LOSS_PERCENT: Bounds = Bounds {
 /// and the service waits for the next period at each step of a request.
 ///
 /// - **Minimum, 4.** One thread per CPU of the staging node. Measured: red
-///   within 20 s and for the whole fault, p95 0.26 to 0.40 s with `tasks` as
-///   target and 0.19 to 0.23 s with `notifier`. Not measured yet with
-///   `gateway` as target. A larger node needs a larger minimum.
-/// - **Maximum, 8.** Twice the CPUs; not measured yet. At 16 the gateway
-///   failed almost every request: error rate up to 1 and p95 up to 8.2 s
-///   within seconds, an outage rather than a slow service.
+///   within 20 s and for the whole fault, p95 0.19 to 0.40 s with `tasks` as
+///   target (150 s, then 212 s in a second run) and 0.19 to 0.23 s with
+///   `notifier`. A larger node needs a larger minimum.
+/// - **Maximum, 8.** Twice the CPUs. Measured on `tasks`: red from 12 s and
+///   for the whole 120 s, p95 0.18 to 0.34 s and no error, still a slow
+///   service. At 16 the gateway failed almost every request: error rate up
+///   to 1 and p95 up to 8.2 s within seconds, an outage.
 /// - **Default, 4.**
+///
+/// **Not on `gateway`.** The gateway only forwards requests and the stress
+/// does not hold there. Over 120 s, 4 workers kept the p95 around the
+/// threshold (0.13 to 0.18 s, red a third of the time, in bursts), 8 workers
+/// turned it red for the first 20 s only and then left it between 0.10 and
+/// 0.15 s, and 12 workers never turned it red (p95 up to 0.150 s), with the
+/// stress running all along. 16 workers were an outage instead. The catalogue
+/// therefore offers `cpu_stress` on `tasks` and `notifier` only.
 pub const CPU_STRESS_WORKERS: Bounds = Bounds {
     min: 4,
     max: 8,
@@ -115,7 +132,11 @@ pub const CPU_STRESS_LOAD_PERCENT: u32 = 100;
 /// (its source, and the cluster). On `gateway` that was one `OOMKilled`,
 /// about 3 s without answers and no red reading. No size changes that: a
 /// sustained memory fault needs the stress applied again after each
-/// restart, which a single `StressChaos` does not do.
+/// restart, which a single `StressChaos` does not do. On `tasks`, at the
+/// minimum: one `OOMKilled` within seconds, the p95 red from 10 s for about
+/// 25 s (0.40 to 0.52 s, the gateway waiting for `tasks` to come back), then
+/// green for the remaining 55 s of the fault. Whether the fault should be
+/// made to last is an open question (issue #195).
 ///
 /// - **Minimum, 256 MiB.** The fault only shows when the allocation and the
 ///   service together exceed the limit. 256 MiB does for any limit up to
@@ -253,9 +274,15 @@ mod tests {
     }
 
     #[test]
-    fn the_values_of_the_design_mockups_are_the_defaults() {
+    fn the_latency_of_the_design_mockups_is_the_default() {
         assert_eq!(NETWORK_LATENCY_MS.default, 600);
-        assert_eq!(PACKET_LOSS_PERCENT.default, 30);
+    }
+
+    #[test]
+    fn packet_loss_holds_on_notifier_at_its_minimum() {
+        let loss = PACKET_LOSS_PERCENT;
+
+        assert_eq!((loss.min, loss.default, loss.max), (40, 40, 60));
     }
 
     #[test]
