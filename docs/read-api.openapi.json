@@ -426,7 +426,7 @@
       },
       "Attack": {
         "type": "object",
-        "description": "Red's move for a round: one fault on one service, with its justification.\n\nThis is both the body Red submits to `POST /agents/rounds/{id}/attack` and\nthe hidden answer sheet Blue's `Diagnosis` is compared\nwith. It is also the payload of the `red.attack` event.\n\n**Secret until the round is finished.** An `Attack` must never reach Blue\nwhile the round is played; see `Event` for what that means\nfor the live stream.\n\n```json\n{\n  \"kind\": \"network_latency\",\n  \"target\": \"notifier\",\n  \"intensity\": 600,\n  \"justification\": \"Blue missed two network faults out of six.\"\n}\n```",
+        "description": "Red's move for a round: one fault on one service, or a combination of\ntwo faults, with its justification.\n\nThis is both the body Red submits to `POST /agents/rounds/{id}/attack` and\nthe hidden answer sheet Blue's `Diagnosis` is compared\nwith. It is also the payload of the `red.attack` event.\n\nThe first fault is written in the fields of the attack itself, as before\ncombined attacks existed: a single fault reads and writes the same JSON\nas always, and attacks stored before combinations still read. A combined\nattack adds its other fault in `second`, which is absent\notherwise. The referee's catalogue says which pairs are allowed.\n\n**Secret until the round is finished.** An `Attack` must never reach Blue\nwhile the round is played; see `Event` for what that means\nfor the live stream.\n\n```json\n{\n  \"kind\": \"network_latency\",\n  \"target\": \"notifier\",\n  \"intensity\": 600,\n  \"justification\": \"Blue missed two network faults out of six.\"\n}\n```\n\n```json\n{\n  \"kind\": \"network_latency\",\n  \"target\": \"notifier\",\n  \"intensity\": 600,\n  \"justification\": \"The latency hides the errors of tasks behind it.\",\n  \"second\": { \"kind\": \"http_error\", \"target\": \"tasks\", \"intensity\": null }\n}\n```",
         "required": [
           "kind",
           "target",
@@ -435,11 +435,11 @@
         "properties": {
           "kind": {
             "$ref": "#/components/schemas/FaultKind",
-            "description": "The kind of fault to inject."
+            "description": "The kind of the first fault."
           },
           "target": {
             "$ref": "#/components/schemas/Service",
-            "description": "The service the fault is applied to. It is the service Blue has to name\nin its diagnosis."
+            "description": "The service the first fault is applied to. Blue has to name it, with\nits kind, in a diagnosis."
           },
           "intensity": {
             "type": [
@@ -447,26 +447,38 @@
               "null"
             ],
             "format": "int32",
-            "description": "How hard the fault hits, for the kinds that take a parameter; `null`\nfor the others.\n\nThe unit depends on `kind` and is fixed, together with\nthe allowed bounds, by the referee's fault catalogue. The design\nmockups use milliseconds of added delay for `network_latency` (`600`)\nand a percentage of dropped packets for `packet_loss` (`30`).",
+            "description": "How hard the first fault hits, for the kinds that take a parameter;\n`null` for the others.\n\nThe unit depends on `kind` and is fixed, together with\nthe allowed bounds, by the referee's fault catalogue. The design\nmockups use milliseconds of added delay for `network_latency` (`600`)\nand a percentage of dropped packets for `packet_loss` (`30`).",
             "minimum": 0
           },
           "justification": {
             "type": "string",
             "description": "Red's one-sentence reason for choosing this attack."
+          },
+          "second": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Fault",
+                "description": "The second fault of a combined attack, applied together with the\nfirst; absent for an attack of one fault. Blue has to name each fault\nin a diagnosis of its own."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },
       "AttackStats": {
         "type": "object",
-        "description": "What Red did over the finished rounds of a tournament in which an attack\nwas applied.\n\n```json\n{\n  \"attacks_by_target\": { \"tasks\": 11, \"notifier\": 6, \"gateway\": 3 },\n  \"favourite_target\": \"tasks\",\n  \"ineffective_attacks\": 1\n}\n```",
+        "description": "What Red did over the finished rounds of a tournament in which an attack\nwas applied.\n\n```json\n{\n  \"attacks_by_target\": { \"tasks\": 11, \"notifier\": 6, \"gateway\": 3 },\n  \"favourite_target\": \"tasks\",\n  \"ineffective_attacks\": 1,\n  \"combined_attacks\": 4\n}\n```",
         "required": [
           "attacks_by_target",
-          "ineffective_attacks"
+          "ineffective_attacks",
+          "combined_attacks"
         ],
         "properties": {
           "attacks_by_target": {
             "type": "object",
-            "description": "Number of attacks per service. Services that were never attacked are\nabsent. The values add up to the `rounds` of\n`MatchupResults::overall`.",
+            "description": "Number of attacks per service. Services that were never attacked are\nabsent. A combined attack counts once for each service it hits, so\nthe values add up to the `rounds` of `MatchupResults::overall` plus\nthe combined attacks on two services.",
             "additionalProperties": {
               "type": "integer",
               "format": "int32",
@@ -497,6 +509,12 @@
             "type": "integer",
             "format": "int32",
             "description": "Attacks whose `attack_effective` is `false`.",
+            "minimum": 0
+          },
+          "combined_attacks": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Attacks that combined two faults.",
             "minimum": 0
           }
         }
@@ -766,7 +784,7 @@
           "diagnosed": {
             "type": "integer",
             "format": "int32",
-            "description": "Those in which Blue gave a correct diagnosis, at any of its attempts.\nNever less than `resolved`.",
+            "description": "Those in which Blue gave a correct diagnosis of every fault of the\nattack (both of a combined attack), at any of its attempts. Never\nless than `resolved`.",
             "minimum": 0
           },
           "recovery_median_ms": {
@@ -872,6 +890,33 @@
           "message": {
             "type": "string",
             "description": "Explanation, meant for people. It never says anything about the\nattack of a round that is not finished."
+          }
+        }
+      },
+      "Fault": {
+        "type": "object",
+        "description": "One fault of an attack: a kind of fault on one service, with its\nintensity.\n\n```json\n{ \"kind\": \"http_error\", \"target\": \"tasks\", \"intensity\": null }\n```",
+        "required": [
+          "kind",
+          "target"
+        ],
+        "properties": {
+          "kind": {
+            "$ref": "#/components/schemas/FaultKind",
+            "description": "The kind of fault to inject."
+          },
+          "target": {
+            "$ref": "#/components/schemas/Service",
+            "description": "The service the fault is applied to."
+          },
+          "intensity": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "How hard the fault hits, for the kinds that take a parameter; `null`\nfor the others. See `Attack::intensity`.",
+            "minimum": 0
           }
         }
       },
@@ -1075,7 +1120,7 @@
             "items": {
               "$ref": "#/components/schemas/FaultStats"
             },
-            "description": "Blue's statistics per kind of fault: one entry for each kind the\nconfiguration allows, in the order of `FaultKind`, the kinds that\nwere never drawn included (with zeros)."
+            "description": "Blue's statistics per kind of fault: one entry for each kind the\nconfiguration allows, in the order of `FaultKind`, the kinds that\nwere never drawn included (with zeros). A combined attack counts in\nthe entry of each of its two kinds."
           },
           "red": {
             "$ref": "#/components/schemas/AttackStats",
@@ -1237,12 +1282,13 @@
       },
       "ModelRecord": {
         "type": "object",
-        "description": "What one model did over a tournament that alternates roles, attacking\nand defending.\n\nThe rounds counted are the finished ones; the defence is\n`DefenceStats` over the rounds the model defended. The cost is the\nestimate of every call the model made, on both sides, the running round\nincluded.\n\n```json\n{\n  \"player\": { \"model\": \"claude-sonnet-5-5\", \"connection\": \"api_credits\" },\n  \"points\": 412,\n  \"rounds_attacking\": 10,\n  \"won_attacking\": 4,\n  \"rounds_defending\": 10,\n  \"won_defending\": 7,\n  \"defence\": { \"rounds\": 10, \"resolved\": 7, \"detection_median_ms\": 41000, \"...\": \"...\" },\n  \"usage\": { \"calls\": 160, \"cost_micro_usd\": 4120000, \"...\": \"...\" }\n}\n```",
+        "description": "What one model did over a tournament that alternates roles, attacking\nand defending.\n\nThe rounds counted are the finished ones; the defence is\n`DefenceStats` over the rounds the model defended. The cost is the\nestimate of every call the model made, on both sides, the running round\nincluded.\n\n```json\n{\n  \"player\": { \"model\": \"claude-sonnet-5-5\", \"connection\": \"api_credits\" },\n  \"points\": 412,\n  \"rounds_attacking\": 10,\n  \"won_attacking\": 4,\n  \"combined_attacks\": 3,\n  \"rounds_defending\": 10,\n  \"won_defending\": 7,\n  \"defence\": { \"rounds\": 10, \"resolved\": 7, \"detection_median_ms\": 41000, \"...\": \"...\" },\n  \"usage\": { \"calls\": 160, \"cost_micro_usd\": 4120000, \"...\": \"...\" }\n}\n```",
         "required": [
           "player",
           "points",
           "rounds_attacking",
           "won_attacking",
+          "combined_attacks",
           "rounds_defending",
           "won_defending",
           "defence",
@@ -1268,6 +1314,12 @@
             "type": "integer",
             "format": "int32",
             "description": "Those it won.",
+            "minimum": 0
+          },
+          "combined_attacks": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Those in which it combined two faults.",
             "minimum": 0
           },
           "rounds_defending": {
@@ -1617,7 +1669,7 @@
               "null"
             ],
             "format": "int64",
-            "description": "Detection time, in milliseconds: from the attack being applied to the\ninstant the scoring engine counts the fault as detected by Blue.\n`null` when Blue has not detected it, or never did.",
+            "description": "Detection time, in milliseconds: from the attack being applied to the\ninstant the scoring engine counts the fault as detected by Blue; for\na combined attack, the instant both faults are. `null` when Blue has\nnot detected it, or never did.",
             "minimum": 0
           },
           "recovery_ms": {
@@ -1634,7 +1686,7 @@
             "items": {
               "$ref": "#/components/schemas/GradedDiagnosis"
             },
-            "description": "Blue's graded diagnoses, in the order they were declared. At most\nthree."
+            "description": "Blue's graded diagnoses, in the order they were declared. At most\nthree. A combined attack needs one `correct` per fault."
           },
           "useless_actions": {
             "type": "integer",

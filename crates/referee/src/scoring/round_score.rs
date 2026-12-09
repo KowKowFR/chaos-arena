@@ -10,8 +10,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use chrono::TimeDelta;
 use common::agent_api::ToolArgs;
 use common::{
-    Attack, DiagnosisOutcome, Event, EventPayload, GradedDiagnosis, Phase, RefusalReason, Round,
-    RoundId, Score, Service, Side, Timestamp, ToolCall, ToolCallId, ToolKind, ToolResult,
+    Attack, DiagnosisOutcome, Event, EventPayload, Fault, GradedDiagnosis, Phase, RefusalReason,
+    Round, RoundId, Score, Service, Side, Timestamp, ToolCall, ToolCallId, ToolKind, ToolResult,
     ToolVerdict,
 };
 
@@ -39,7 +39,8 @@ pub struct RoundScore {
     /// When the attack was applied: where every duration starts.
     pub attack_applied_at: Option<Timestamp>,
     /// When the scoring engine counts the fault as detected by Blue: the
-    /// first time Blue named the attacked service.
+    /// first time Blue named the attacked service. For a combined attack,
+    /// when the last of its two faults was detected.
     pub detected_at: Option<Timestamp>,
     /// From the attack being applied to the detection, in milliseconds.
     /// `None` when Blue has not detected the fault, or never did.
@@ -112,7 +113,8 @@ pub struct ScoreLine {
 /// Why a [`ScoreLine`] earned or cost points.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Reason {
-    /// Blue: the first time it named the attacked service.
+    /// Blue: the first time it named the attacked service; for a combined
+    /// attack, once per fault.
     Detection {
         /// Time since the attack was applied; `None` when unknown.
         elapsed_ms: Option<u64>,
@@ -270,11 +272,24 @@ fn in_order<'e>(events: &'e [Event], ignored: &mut Vec<Ignored>) -> Vec<&'e Even
 }
 
 /// What the scoring engine remembers of a tool call.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 struct Call {
     allowed: bool,
-    /// An allowed action of Blue that repairs the fault.
-    repairs: bool,
+    /// For an allowed action of Blue, the faults of the attack it repairs,
+    /// by their index in the attack.
+    repairs: Vec<usize>,
+}
+
+/// One fault of the attack, as the walk follows it.
+#[derive(Debug, Clone, Copy)]
+struct FaultState {
+    fault: Fault,
+    /// Named by a correct diagnosis, which lifted it.
+    lifted: bool,
+    /// Repaired by an action of Blue.
+    repaired: bool,
+    /// Detected by Blue.
+    detected: bool,
 }
 
 /// The state of the walk through the events of a round.
@@ -293,9 +308,13 @@ struct Walk<'r> {
     /// The furthest phase the round reached before `finished`.
     furthest: Phase,
     attack: Option<Attack>,
+    /// The faults of the attack, once its `red.attack` is walked.
+    faults: Vec<FaultState>,
     attack_at: Option<Timestamp>,
+    /// When every fault was lifted: the round entered `recovering`.
     lifted_at: Option<Timestamp>,
-    repaired: bool,
+    /// An attack that is not known was detected.
+    unknown_detected: bool,
     ended_at: Option<Timestamp>,
     winner: Option<Side>,
     /// Whether a `round.finished` was walked: its winner, none included, is
@@ -334,9 +353,10 @@ impl<'r> Walk<'r> {
             at: Timestamp::MIN_UTC,
             furthest: Phase::Open,
             attack: None,
+            faults: Vec::new(),
             attack_at: None,
             lifted_at: None,
-            repaired: false,
+            unknown_detected: false,
             ended_at: None,
             winner: None,
             announced: false,
@@ -466,11 +486,30 @@ impl<'r> Walk<'r> {
         self.settle();
     }
 
-    fn fault_active(&self) -> bool {
+    /// Whether Red's breach counts: the attack is applied and one of its
+    /// faults is neither lifted nor repaired.
+    fn breach_counts(&self) -> bool {
+        if self.lifted_at.is_some() {
+            return false;
+        }
+        // An attack that is not known cannot be repaired.
+        self.faults.is_empty()
+            || self
+                .faults
+                .iter()
+                .any(|state| !state.lifted && !state.repaired)
+    }
+
+    /// Whether fault `index` of the attack is active: applied, not lifted,
+    /// not repaired, and the round not over.
+    fn fault_active(&self, index: usize) -> bool {
         self.attack_at.is_some()
             && self.lifted_at.is_none()
-            && !self.repaired
             && self.ended_at.is_none()
+            && self
+                .faults
+                .get(index)
+                .is_some_and(|state| !state.lifted && !state.repaired)
     }
 
     fn on_attack(&mut self, attack: &Attack) {
@@ -479,6 +518,16 @@ impl<'r> Walk<'r> {
             return;
         }
         self.attack = Some(attack.clone());
+        self.faults = attack
+            .faults()
+            .into_iter()
+            .map(|fault| FaultState {
+                fault,
+                lifted: false,
+                repaired: false,
+                detected: false,
+            })
+            .collect();
         self.reach(Phase::InProgress);
         self.attack_applied();
     }
@@ -489,7 +538,7 @@ impl<'r> Walk<'r> {
             return;
         }
 
-        let mut repairs = false;
+        let mut repairs = Vec::new();
         match &call.verdict {
             ToolVerdict::Refused { reason, .. } => {
                 let (points, counted) = match call.side {
@@ -515,9 +564,11 @@ impl<'r> Walk<'r> {
             ToolVerdict::Allowed
                 if call.side == Side::Blue && call.tool.kind() == Some(ToolKind::Action) =>
             {
-                if self.repairs_the_fault(call) {
-                    repairs = true;
-                    self.detect();
+                repairs = self.repaired_by(call);
+                if !repairs.is_empty() {
+                    for index in repairs.clone() {
+                        self.detect(Some(index));
+                    }
                 } else {
                     self.useless.push(call.id);
                     let points = self.rules.table.blue.useless_action;
@@ -531,20 +582,23 @@ impl<'r> Walk<'r> {
         self.calls.insert(call.id, Call { allowed, repairs });
     }
 
-    /// Whether `call`, an allowed action of Blue, repairs the fault: the
-    /// fault is active, the action is on the attacked service, and the
-    /// catalogue lists its tool as a repair of the attacked kind.
-    fn repairs_the_fault(&self, call: &ToolCall) -> bool {
-        let Some(attack) = self.attack.as_ref().filter(|_| self.fault_active()) else {
-            return false;
-        };
-
-        action_target(call) == Some(attack.target)
-            && self
-                .rules
-                .catalogue
-                .spec(attack.kind)
-                .is_some_and(|spec| spec.repairs.contains(&call.tool))
+    /// The faults `call`, an allowed action of Blue, repairs, by index: each
+    /// is active, the action is on its service, and the catalogue lists the
+    /// tool as a repair of its kind. Empty for a useless action.
+    fn repaired_by(&self, call: &ToolCall) -> Vec<usize> {
+        let target = action_target(call);
+        (0..self.faults.len())
+            .filter(|index| self.fault_active(*index))
+            .filter(|index| {
+                let fault = self.faults[*index].fault;
+                target == Some(fault.target)
+                    && self
+                        .rules
+                        .catalogue
+                        .spec(fault.kind)
+                        .is_some_and(|spec| spec.repairs.contains(&call.tool))
+            })
+            .collect()
     }
 
     fn on_result(&mut self, result: &ToolResult) {
@@ -552,7 +606,7 @@ impl<'r> Walk<'r> {
             self.ignore(IgnoredBecause::DuplicateResult);
             return;
         }
-        let call = self.calls.get(&result.call_id).copied();
+        let call = self.calls.get(&result.call_id).cloned();
         match call {
             None if result.diagnosis.is_none() => {
                 self.ignore(IgnoredBecause::ResultWithoutCall);
@@ -570,8 +624,12 @@ impl<'r> Walk<'r> {
             // The grade comes from the diagnosis endpoint: it counts even
             // when its call was not seen.
             self.on_grade(graded);
-        } else if call.is_some_and(|call| call.repairs) && !result.is_error {
-            self.repaired = true;
+        } else if let Some(call) = call.filter(|_| !result.is_error) {
+            for index in call.repairs {
+                if let Some(state) = self.faults.get_mut(index) {
+                    state.repaired = true;
+                }
+            }
         }
     }
 
@@ -593,19 +651,21 @@ impl<'r> Walk<'r> {
 
         match outcome {
             DiagnosisOutcome::Correct => {
-                self.detect();
+                let named = self.named_fault(graded);
+                self.detect(named);
                 self.add(Side::Blue, graded_line, blue.correct_diagnosis);
-                self.diagnosed = true;
-                self.reach(Phase::Recovering);
-                self.lift();
+                if let Some(state) = named.and_then(|index| self.faults.get_mut(index)) {
+                    state.lifted = true;
+                }
+                if self.faults.iter().all(|state| state.lifted) {
+                    self.diagnosed = true;
+                    self.reach(Phase::Recovering);
+                    self.lift();
+                }
             }
             DiagnosisOutcome::Partial => {
-                let right_service = self
-                    .attack
-                    .as_ref()
-                    .is_some_and(|attack| attack.target == graded.diagnosis.service);
-                if right_service {
-                    self.detect();
+                if let Some(index) = self.half_named_fault(graded) {
+                    self.detect(Some(index));
                 }
                 self.add(Side::Blue, graded_line, blue.partial_diagnosis);
                 self.add(Side::Red, misled, red.misled_partial);
@@ -617,16 +677,66 @@ impl<'r> Walk<'r> {
         }
     }
 
-    /// Counts the detection, the first time Blue names the attacked service.
-    fn detect(&mut self) {
-        if self.detected_at.is_some() {
-            return;
+    /// The fault a correct diagnosis names: the first fault not lifted yet
+    /// with its service and its kind, or else the first fault not lifted
+    /// yet (events that do not match their answer sheet). `None` when the
+    /// attack is not known.
+    fn named_fault(&self, graded: &GradedDiagnosis) -> Option<usize> {
+        let open = |state: &FaultState| !state.lifted;
+        self.faults
+            .iter()
+            .position(|state| {
+                open(state)
+                    && state.fault.target == graded.diagnosis.service
+                    && state.fault.kind == graded.diagnosis.kind
+            })
+            .or_else(|| self.faults.iter().position(open))
+    }
+
+    /// The fault a `partial` diagnosis detects: a fault not lifted yet on
+    /// the service it names, when no fault of that service was detected
+    /// before. Naming a service tells where a fault is, once.
+    fn half_named_fault(&self, graded: &GradedDiagnosis) -> Option<usize> {
+        let service = graded.diagnosis.service;
+        let on_service = |state: &&FaultState| state.fault.target == service;
+        if self
+            .faults
+            .iter()
+            .filter(on_service)
+            .any(|state| state.detected)
+        {
+            return None;
         }
-        self.detected_at = Some(self.at);
+        self.faults
+            .iter()
+            .position(|state| state.fault.target == service && !state.lifted)
+    }
+
+    /// Counts the detection of fault `index` of the attack (`None` for an
+    /// attack that is not known), the first time Blue names its service.
+    /// Each fault of a combined attack earns its own detection points; the
+    /// round counts as detected once every fault is.
+    fn detect(&mut self, index: Option<usize>) {
+        let unknown = self.faults.is_empty();
+        match index.and_then(|index| self.faults.get_mut(index)) {
+            Some(state) if state.detected => return,
+            Some(state) => state.detected = true,
+            None if unknown && !self.unknown_detected => self.unknown_detected = true,
+            None => return,
+        }
 
         let elapsed_ms = self.attack_at.map(|attack_at| millis(attack_at, self.at));
         let points = self.rules.table.blue.detection.points(elapsed_ms);
         self.add(Side::Blue, Reason::Detection { elapsed_ms }, points);
+
+        let every_fault = if self.faults.is_empty() {
+            self.unknown_detected
+        } else {
+            self.faults.iter().all(|state| state.detected)
+        };
+        if every_fault {
+            self.detected_at.get_or_insert(self.at);
+        }
     }
 
     /// Counts the time the latest reading stands for, up to `until`: until
@@ -653,7 +763,7 @@ impl<'r> Walk<'r> {
 
         let breached = millis(start, end);
         self.breached_total_ms = self.breached_total_ms.saturating_add(breached);
-        if self.lifted_at.is_some() || self.repaired {
+        if !self.breach_counts() {
             return;
         }
         self.breached_active_ms = self.breached_active_ms.saturating_add(breached);

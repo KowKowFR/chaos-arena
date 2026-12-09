@@ -24,9 +24,9 @@ use common::agent_api::{
 };
 use common::read_api::{RedPlayer, Tournament, TournamentConfig, TournamentStatus};
 use common::{
-    Attack, EventPayload, FaultKind, LlmUsage, PhaseChange, Round, RoundId, Score, ScoreUpdate,
-    Side, SloSample, Timestamp, ToolCall, ToolCallId, ToolName, ToolResult, ToolVerdict,
-    TournamentId,
+    Attack, EventPayload, Fault, FaultKind, LlmUsage, PhaseChange, Round, RoundId, Score,
+    ScoreUpdate, Side, SloSample, Timestamp, ToolCall, ToolCallId, ToolName, ToolResult,
+    ToolVerdict, TournamentId,
 };
 use common::{DiagnosisOutcome, Phase, Service};
 use serde::de::DeserializeOwned;
@@ -45,8 +45,8 @@ use super::scoring::Scoring;
 use super::settings::round_config;
 use super::slo::{GreenStreak, SloError, SloThresholds};
 use super::store::{
-    AcceptedAttack, KeyedAnswer, RecordedCall, RecordedUsage, StoreError, StoredAnswer,
-    StoredRound, Used,
+    AcceptedAttack, KeyedAnswer, LiftedFault, RecordedCall, RecordedUsage, StoreError,
+    StoredAnswer, StoredRound, Used,
 };
 use super::{CreateError, Deps, RequestError, Snapshot, StopError, SyncError};
 use crate::cluster::{Cluster, Description, ObjectRef};
@@ -177,10 +177,12 @@ pub(super) struct LiveRound {
     state: RoundState,
     /// The answer sheet, once the attack is applied.
     attack: Option<Attack>,
-    /// The fault applied to the round and not removed yet.
-    injection: Option<Injection>,
-    /// The kind of the previous round's attack.
-    previous_kind: Option<FaultKind>,
+    /// The faults applied to the round and not removed yet: those Blue has
+    /// not named. One, or two for a combined attack, until the correct
+    /// diagnoses lift them.
+    injections: Vec<Injection>,
+    /// The kinds of the previous round's attack.
+    previous_kinds: Vec<FaultKind>,
     /// Green readings in a row, in `open` and `recovering`.
     streak: GreenStreak,
     /// What each side used, Red first.
@@ -191,7 +193,7 @@ pub(super) struct LiveRound {
 
 struct Cleaning {
     round: Round,
-    injection: Option<Injection>,
+    injections: Vec<Injection>,
     started_at: Timestamp,
     next_attempt: Timestamp,
 }
@@ -423,11 +425,12 @@ impl Actor {
             tournament.config.max_round_duration_ms,
         ));
         let pending = store.pending_injections().await?;
-        let pending_of = |round: RoundId| {
+        let pending_of = |round: RoundId| -> Vec<Injection> {
             pending
                 .iter()
-                .find(|injection| injection.round() == round)
+                .filter(|injection| injection.round() == round)
                 .cloned()
+                .collect()
         };
 
         let stage = match store.last_round(tournament.id).await? {
@@ -443,7 +446,7 @@ impl Actor {
                 // The cleanup may not have run, or not to its end: it runs
                 // again, every step of it can.
                 Stage::Cleaning(Cleaning {
-                    injection: pending_of(round.id),
+                    injections: pending_of(round.id),
                     round,
                     started_at: now,
                     next_attempt: now,
@@ -451,21 +454,22 @@ impl Actor {
             }
             Some(StoredRound { round, phase_since }) => {
                 let number = round.number;
-                let previous_kind = match number {
-                    1 => None,
-                    _ => store.kind_of_round(tournament.id, number - 1).await?,
+                let previous_kinds = match number {
+                    1 => Vec::new(),
+                    _ => store.kinds_of_round(tournament.id, number - 1).await?,
                 };
-                // Only a round being played in `in_progress` has its fault
-                // applied; any other fault pending for it is left over and
-                // goes to the sweep.
-                let injection = match round.phase {
+                // Only a round being played in `in_progress` has faults
+                // applied: those Blue has not named yet, one of a combined
+                // attack when the other was lifted. Any other fault pending
+                // for it is left over and goes to the sweep.
+                let injections = match round.phase {
                     Phase::InProgress => pending_of(round.id),
-                    _ => None,
+                    _ => Vec::new(),
                 };
                 let live = LiveRound {
                     attack: store.attack(round.id).await?,
-                    injection,
-                    previous_kind,
+                    injections,
+                    previous_kinds,
                     streak: GreenStreak::default(),
                     used: [
                         store.used(round.id, Side::Red).await?,
@@ -795,9 +799,9 @@ impl Actor {
         let players = tournament.config.players_in_round(number);
         let store = Arc::clone(&self.deps.store);
 
-        let previous_kind = match number {
-            1 => Ok(None),
-            _ => store.kind_of_round(tournament_id, number - 1).await,
+        let previous_kinds = match number {
+            1 => Ok(Vec::new()),
+            _ => store.kinds_of_round(tournament_id, number - 1).await,
         };
         let round = Round {
             id: RoundId(Uuid::new_v4()),
@@ -809,15 +813,15 @@ impl Actor {
             opened_at: now,
             finished_at: None,
         };
-        let opened = match previous_kind {
-            Ok(previous_kind) => store
+        let opened = match previous_kinds {
+            Ok(previous_kinds) => store
                 .open_round(&round, &players)
                 .await
-                .map(|()| previous_kind),
+                .map(|()| previous_kinds),
             Err(error) => Err(error),
         };
-        let previous_kind = match opened {
-            Ok(previous_kind) => previous_kind,
+        let previous_kinds = match opened {
+            Ok(previous_kinds) => previous_kinds,
             Err(error) => {
                 tracing::error!(%error, number, "the round could not be opened; trying again");
                 self.retry_later(now);
@@ -837,8 +841,8 @@ impl Actor {
             round: round.clone(),
             state: RoundState::open(now),
             attack: None,
-            injection: None,
-            previous_kind,
+            injections: Vec::new(),
+            previous_kinds,
             streak: GreenStreak::default(),
             used: [Used::default(); 2],
             diagnoses: 0,
@@ -976,20 +980,20 @@ impl Actor {
             run.tournament = stopped_at(&run.tournament, transition.at, reason);
             run.stopped = true;
         }
-        let injection = match std::mem::replace(
+        let injections = match std::mem::replace(
             &mut run.stage,
             Stage::Cleaning(Cleaning {
                 round: round.clone(),
-                injection: None,
+                injections: Vec::new(),
                 started_at: now,
                 next_attempt: now,
             }),
         ) {
-            Stage::Playing(live) => live.injection,
-            _ => None,
+            Stage::Playing(live) => live.injections,
+            _ => Vec::new(),
         };
         if let Stage::Cleaning(cleaning) = &mut run.stage {
-            cleaning.injection = injection;
+            cleaning.injections = injections;
         }
 
         self.publish_phase(round.id, transition.at, Phase::Finished)
@@ -1091,16 +1095,15 @@ impl Actor {
         let stopped = *stopped;
         let cluster = Arc::clone(&self.deps.cluster);
 
-        let removed =
-            match remove_fault(cluster.as_ref(), round.id, cleaning.injection.as_ref()).await {
-                Ok(()) => self
-                    .deps
-                    .store
-                    .injection_removed(round.id, now)
-                    .await
-                    .map_err(|error| error.to_string()),
-                Err(error) => Err(error),
-            };
+        let removed = match remove_faults(cluster.as_ref(), round.id, &cleaning.injections).await {
+            Ok(()) => self
+                .deps
+                .store
+                .injection_removed(round.id, now)
+                .await
+                .map_err(|error| error.to_string()),
+            Err(error) => Err(error),
+        };
 
         match removed {
             Ok(()) => {
@@ -1375,12 +1378,21 @@ impl Actor {
 
         let cluster = Arc::clone(&self.deps.cluster);
         let mut left = false;
+        // Every pending fault of a round is removed before the round's faults
+        // are recorded as removed: both of a combined attack, or none.
+        let mut rounds: Vec<(RoundId, Vec<Injection>)> = Vec::new();
         for injection in pending {
             let round = injection.round();
+            match rounds.iter_mut().find(|(id, _)| *id == round) {
+                Some((_, injections)) => injections.push(injection),
+                None => rounds.push((round, vec![injection])),
+            }
+        }
+        for (round, injections) in rounds {
             if Some(round) == active || Some(round) == cleaning {
                 continue;
             }
-            let removed = match remove_fault(cluster.as_ref(), round, Some(&injection)).await {
+            let removed = match remove_faults(cluster.as_ref(), round, &injections).await {
                 Ok(()) => self
                     .deps
                     .store
@@ -1645,7 +1657,7 @@ impl Actor {
         let catalogue = AttackRules {
             catalogue: &self.deps.catalogue,
             allowed: &run.tournament.config.faults,
-            previous: live.previous_kind,
+            previous: &live.previous_kinds,
             imposed: run.tournament.config.pair_fault(live.round.number),
         }
         .entries();
@@ -1661,7 +1673,7 @@ impl Actor {
             catalogue,
             cluster_state,
             history,
-            pair_rules: Vec::new(),
+            pair_rules: faults::pair_rules(),
         })
     }
 
@@ -1703,10 +1715,10 @@ impl Actor {
         let judged = AttackRules {
             catalogue: &self.deps.catalogue,
             allowed: &run.tournament.config.faults,
-            previous: live.previous_kind,
+            previous: &live.previous_kinds,
             imposed: run.tournament.config.pair_fault(live.round.number),
         }
-        .judge(&attack);
+        .judge_attack(&attack);
         let valid = match judged {
             Ok(valid) => valid,
             Err(refusal) => {
@@ -1735,19 +1747,25 @@ impl Actor {
         let cluster = Arc::clone(&self.deps.cluster);
         let longest = run.round_config.max_round_duration();
 
-        // Planned and stored before it is applied: a fault is never in the
-        // cluster without a record of how to remove it.
-        let injection = within(faults::plan(cluster.as_ref(), round, &valid, longest))
-            .await
-            .map_err(internal)?;
+        // Every fault is planned and stored before any is applied: a fault
+        // is never in the cluster without a record of how to remove it, and
+        // planning the second fault reads the cluster before the first one
+        // changes it.
+        let mut injections = Vec::with_capacity(valid.len());
+        for (index, fault) in valid.iter().enumerate() {
+            let planned = faults::plan_fault(cluster.as_ref(), round, fault, index == 1, longest);
+            injections.push(within(planned).await.map_err(internal)?);
+        }
         self.deps
             .store
-            .save_injection(&injection)
+            .save_injections(&injections)
             .await
             .map_err(internal)?;
-        if let Err(error) = within(injection.apply(cluster.as_ref())).await {
-            self.undo(&injection, now).await;
-            return Err(internal(error));
+        for injection in &injections {
+            if let Err(error) = within(injection.apply(cluster.as_ref())).await {
+                self.undo(&injections, now).await;
+                return Err(internal(error));
+            }
         }
 
         let response = AttackResponse {
@@ -1760,7 +1778,7 @@ impl Actor {
             answer: keyed(Side::Red, key, round, &request, &response)?,
         };
         if let Err(error) = self.deps.store.accept_attack(&accepted).await {
-            self.undo(&injection, now).await;
+            self.undo(&injections, now).await;
             return Err(internal(error));
         }
 
@@ -1768,10 +1786,10 @@ impl Actor {
             live.state = step.state;
             live.round.phase = step.state.phase;
             live.attack = Some(attack.clone());
-            live.injection = Some(injection);
+            live.injections = injections;
             live.streak = GreenStreak::default();
         }
-        tracing::info!(round_id = %round, "attack applied");
+        tracing::info!(round_id = %round, combined = attack.is_combined(), "attack applied");
         self.publish(round, now, EventPayload::RedAttack(attack))
             .await;
         self.publish_phase(round, now, Phase::InProgress).await;
@@ -1779,21 +1797,25 @@ impl Actor {
         Ok(response)
     }
 
-    /// Takes away a fault whose attack failed after it was saved. What
-    /// cannot be removed now is left to the sweep.
-    async fn undo(&mut self, injection: &Injection, now: Timestamp) {
+    /// Takes away the faults of an attack that failed after they were saved:
+    /// both of a combined attack, whichever were applied. What cannot be
+    /// removed now is left to the sweep.
+    async fn undo(&mut self, injections: &[Injection], now: Timestamp) {
+        let Some(round) = injections.first().map(Injection::round) else {
+            return;
+        };
         let cluster = Arc::clone(&self.deps.cluster);
-        let undone = match within(injection.remove(cluster.as_ref())).await {
-            Ok(_) => self
+        let undone = match remove_faults(cluster.as_ref(), round, injections).await {
+            Ok(()) => self
                 .deps
                 .store
-                .injection_removed(injection.round(), now)
+                .injection_removed(round, now)
                 .await
                 .map_err(|error| error.to_string()),
             Err(error) => Err(error),
         };
         if let Err(error) = undone {
-            tracing::error!(%error, round_id = %injection.round(), "a fault that failed to apply could not be removed; the sweep will");
+            tracing::error!(%error, round_id = %round, "a fault that failed to apply could not be removed; the sweep will");
             self.sweep.needed = true;
             self.sweep.next = after(now, self.deps.settings.retry_delay);
         }
@@ -1853,6 +1875,7 @@ impl Actor {
                     result: None,
                     recovering_since: None,
                     answer: keyed(side, key, round, &request, &response)?,
+                    lifted: None,
                 };
                 self.deps
                     .store
@@ -1871,10 +1894,21 @@ impl Actor {
                 let Some(attack) = live.attack.as_ref() else {
                     return Err(internal("the round has no answer sheet"));
                 };
-                let outcome = rules::grade(attack, &diagnosis);
+                // Graded against the faults Blue has not named yet.
+                let active = active_faults(attack, &live.injections);
+                let (outcome, named) = rules::grade_against(&active, &diagnosis);
                 let graded = rules::graded(diagnosis, outcome, diagnoses);
                 let correct = outcome == DiagnosisOutcome::Correct;
-                let step = if correct {
+                // The injection of the fault named, if it is still pending.
+                let lifted = named.and_then(|index| {
+                    let second = active.get(index).map(|fault| *fault != attack.first())?;
+                    live.injections
+                        .iter()
+                        .position(|injection| injection.is_second() == second)
+                });
+                // The round recovers once no fault is left.
+                let last = correct && active.len() <= 1;
+                let step = if last {
                     Some(
                         live.state
                             .apply(Input::DiagnosisCorrect, now, &run.round_config)
@@ -1884,17 +1918,35 @@ impl Actor {
                     None
                 };
 
-                // A correct diagnosis lifts the fault before anything is
+                // A correct diagnosis lifts its fault before anything is
                 // recorded: if the cluster refuses, the attempt is not used
                 // and the same request can be sent again.
-                if correct {
-                    if let Some(injection) = &live.injection {
-                        let cluster = Arc::clone(&self.deps.cluster);
-                        within(injection.remove(cluster.as_ref()))
-                            .await
-                            .map_err(internal)?;
-                    }
+                let cluster = Arc::clone(&self.deps.cluster);
+                let lifting: Vec<&Injection> = match (last, lifted) {
+                    // The last fault: whatever is still pending goes.
+                    (true, _) => live.injections.iter().collect(),
+                    (false, Some(index)) => live.injections.get(index).into_iter().collect(),
+                    (false, None) => Vec::new(),
+                };
+                for injection in lifting {
+                    within(injection.remove(cluster.as_ref()))
+                        .await
+                        .map_err(internal)?;
                 }
+                let lifted_fault = match (last, lifted) {
+                    (false, Some(index)) => {
+                        live.injections.get(index).map(|injection| LiftedFault {
+                            second: injection.is_second(),
+                            at: now,
+                        })
+                    }
+                    _ => None,
+                };
+                let output = if correct && !last {
+                    rules::declare_output_with_fault_left(&graded)
+                } else {
+                    rules::declare_output(&graded)
+                };
 
                 used.calls += 1;
                 let call = ToolCall {
@@ -1906,7 +1958,7 @@ impl Actor {
                 };
                 let result = ToolResult {
                     call_id: id,
-                    output: rules::declare_output(&graded),
+                    output,
                     is_error: false,
                     diagnosis: Some(graded),
                 };
@@ -1919,8 +1971,9 @@ impl Actor {
                     round,
                     call: call.clone(),
                     result: Some(result.clone()),
-                    recovering_since: correct.then_some(now),
+                    recovering_since: last.then_some(now),
                     answer: keyed(side, key, round, &request, &response)?,
+                    lifted: lifted_fault,
                 };
                 self.deps
                     .store
@@ -1931,10 +1984,13 @@ impl Actor {
                 if let Some(live) = self.live_mut() {
                     live.used[index(side)] = used;
                     live.diagnoses += 1;
+                    if let Some(index) = lifted.filter(|_| !last) {
+                        live.injections.remove(index);
+                    }
                     if let Some(step) = step {
                         live.state = step.state;
                         live.round.phase = step.state.phase;
-                        live.injection = None;
+                        live.injections.clear();
                         live.streak = GreenStreak::default();
                     }
                 }
@@ -1942,7 +1998,7 @@ impl Actor {
                 self.publish(round, now, EventPayload::ToolCall(call)).await;
                 self.publish(round, now, EventPayload::ToolResult(result))
                     .await;
-                if correct {
+                if last {
                     self.publish_phase(round, now, Phase::Recovering).await;
                 }
                 self.rescore(now).await;
@@ -2143,15 +2199,45 @@ async fn within_for<T, E: std::fmt::Display>(
     }
 }
 
-/// Removes the fault of `round`: its injection, then any Chaos Mesh object
-/// of the round, the safety net for an object the injection does not know.
-async fn remove_fault(
+/// The faults of `attack` Blue has not named yet: those whose injection is
+/// still pending, the first fault being the one without `second`. When no
+/// injection is known (a record from before injections were kept per
+/// fault), every fault of the attack.
+fn active_faults(attack: &Attack, injections: &[Injection]) -> Vec<Fault> {
+    let faults = attack.faults();
+    if injections.is_empty() {
+        return faults;
+    }
+    faults
+        .into_iter()
+        .enumerate()
+        .filter(|(index, _)| {
+            injections
+                .iter()
+                .any(|injection| injection.is_second() == (*index == 1))
+        })
+        .map(|(_, fault)| fault)
+        .collect()
+}
+
+/// Removes every fault of `round`: its injections (both of a combined
+/// attack), then any Chaos Mesh object of the round, the safety net for an
+/// object the injections do not know. Every injection is tried even when one
+/// fails, so that one fault stuck in the cluster never keeps the other in;
+/// the first error is returned, and the call can be made again.
+async fn remove_faults(
     cluster: &dyn Cluster,
     round: RoundId,
-    injection: Option<&Injection>,
+    injections: &[Injection],
 ) -> Result<(), String> {
-    if let Some(injection) = injection {
-        within(injection.remove(cluster)).await?;
+    let mut failure = None;
+    for injection in injections {
+        if let Err(error) = within(injection.remove(cluster)).await {
+            failure.get_or_insert(error);
+        }
+    }
+    if let Some(error) = failure {
+        return Err(error);
     }
     within(faults::remove_chaos(cluster, Some(round))).await?;
     Ok(())

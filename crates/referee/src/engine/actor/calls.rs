@@ -185,6 +185,7 @@ impl Actor {
                     result: None,
                     recovering_since: None,
                     answer: keyed(side, key, round, &fingerprint, &response)?,
+                    lifted: None,
                 };
                 self.deps
                     .store
@@ -223,6 +224,7 @@ impl Actor {
                     result: None,
                     recovering_since: None,
                     answer: keyed(side, key, round, &fingerprint, &lost)?,
+                    lifted: None,
                 };
                 self.deps
                     .store

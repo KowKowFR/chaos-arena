@@ -233,9 +233,11 @@ mod injection;
 pub mod tuning;
 
 pub use self::catalogue::{
-    AttackError, Bounds, Catalogue, Expectation, FaultSpec, Intensity, Unit, ValidAttack,
+    check_pair, pair_rules, AttackError, Bounds, Catalogue, Expectation, FaultSpec, Intensity,
+    PairError, Unit, ValidAttack, DEPLOYMENT_KINDS, POD_STOPPING_KINDS,
 };
 pub use self::chaos::ChaosFault;
 pub use self::injection::{
-    plan, remove_chaos, safety_duration, Applied, FaultError, Injection, Mechanism, Removed,
+    plan, plan_fault, remove_chaos, safety_duration, Applied, FaultError, Injection, Mechanism,
+    Removed,
 };

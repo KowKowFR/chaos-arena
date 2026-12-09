@@ -11,7 +11,7 @@ use common::agent_api::{
     AttackRefusalReason, Budget, CatalogueEntry, Cursor, IntensityBounds, Quota,
 };
 use common::read_api::TournamentConfig;
-use common::{Attack, Diagnosis, DiagnosisOutcome, FaultKind, GradedDiagnosis, Round, Side};
+use common::{Attack, Diagnosis, DiagnosisOutcome, Fault, FaultKind, GradedDiagnosis, Round, Side};
 use common::{Service, SloSample, ToolCall, ToolResult};
 use serde::Serialize;
 
@@ -60,15 +60,17 @@ impl Fingerprint {
 }
 
 /// The rules of an attack in one round of a tournament: the catalogue, the
-/// kinds the tournament allows, and the kind of the previous round.
+/// kinds the tournament allows, the kinds of the previous round, and the
+/// pair rules of a combined attack.
 #[derive(Debug, Clone, Copy)]
 pub struct AttackRules<'a> {
     /// The fault catalogue.
     pub catalogue: &'a Catalogue,
     /// The kinds the configuration of the tournament allows.
     pub allowed: &'a BTreeSet<FaultKind>,
-    /// The kind of the attack of the previous round, if it had one.
-    pub previous: Option<FaultKind>,
+    /// The kinds of the attack of the previous round: none when it had no
+    /// attack, two after a combined attack.
+    pub previous: &'a [FaultKind],
     /// The one kind the round allows, when the tournament alternates roles
     /// ([`TournamentConfig::pair_fault`](common::read_api::TournamentConfig::pair_fault)):
     /// both rounds of a pair get the same kind, and "not twice in a row"
@@ -109,11 +111,32 @@ impl AttackRules<'_> {
             }
             return None;
         }
-        if self.previous == Some(kind) && self.allowed.len() > 1 {
+        let choice_left = self
+            .allowed
+            .iter()
+            .any(|allowed| !self.previous.contains(allowed));
+        if self.previous.contains(&kind) && choice_left {
             return Some(format!(
-                "`{kind}` was the fault of the previous round: the same kind cannot be played \
+                "`{kind}` was a fault of the previous round: the same kind cannot be played \
                  twice in a row"
             ));
+        }
+        None
+    }
+
+    /// Why `kind` may not be the other fault of a combined attack in this
+    /// round, or `None` when it may: the rules of
+    /// [`unavailable`](Self::unavailable), but in a round that imposes its
+    /// kind, any kind the tournament allows may join the imposed one.
+    fn not_combinable(&self, kind: FaultKind) -> Option<String> {
+        if self.imposed.is_none() {
+            return self.unavailable(kind);
+        }
+        if self.catalogue.spec(kind).is_none() {
+            return Some(format!("`{kind}` is not in the fault catalogue"));
+        }
+        if !self.allowed.contains(&kind) {
+            return Some(format!("`{kind}` is switched off for this tournament"));
         }
         None
     }
@@ -135,7 +158,7 @@ impl AttackRules<'_> {
                     max: intensity.max,
                 }),
                 available: self.unavailable(spec.kind).is_none(),
-                combinable: false,
+                combinable: self.not_combinable(spec.kind).is_none(),
             })
             .collect()
     }
@@ -153,10 +176,57 @@ impl AttackRules<'_> {
     ///
     /// The refusal, with a message for Red's model.
     pub fn judge(&self, attack: &Attack) -> Result<ValidAttack, AttackRefusal> {
-        let refuse = |reason, message: String| Err(AttackRefusal { reason, message });
-        let kind = attack.kind;
+        self.judge_fault(&attack.first(), self.unavailable(attack.kind))
+    }
 
-        if let Some(message) = self.unavailable(kind) {
+    /// Judges a whole attack: each fault as [`judge`](Self::judge) does, the
+    /// first one first, then the pair rules
+    /// ([`check_pair`](crate::faults::check_pair)). Returns the valid faults,
+    /// the first one first.
+    ///
+    /// In a round that imposes its kind, one of the two faults must be of
+    /// that kind, and the other may be any kind the tournament allows.
+    ///
+    /// # Errors
+    ///
+    /// The first refusal, with a message for Red's model.
+    pub fn judge_attack(&self, attack: &Attack) -> Result<Vec<ValidAttack>, AttackRefusal> {
+        let Some(second) = attack.second else {
+            return self.judge(attack).map(|valid| vec![valid]);
+        };
+        let first = attack.first();
+        // In an imposed round the imposed kind may come second.
+        let first_is_free = self.imposed.is_some() && self.imposed == Some(second.kind);
+        let (first_rule, second_rule) = if first_is_free {
+            (
+                self.not_combinable(first.kind),
+                self.unavailable(second.kind),
+            )
+        } else {
+            (
+                self.unavailable(first.kind),
+                self.not_combinable(second.kind),
+            )
+        };
+        let first_valid = self.judge_fault(&first, first_rule)?;
+        let second_valid = self.judge_fault(&second, second_rule)?;
+        crate::faults::check_pair(&first, &second).map_err(|error| AttackRefusal {
+            reason: AttackRefusalReason::PairNotAllowed,
+            message: error.to_string(),
+        })?;
+        Ok(vec![first_valid, second_valid])
+    }
+
+    /// Judges one fault, `unavailable` being why its kind may not be chosen.
+    fn judge_fault(
+        &self,
+        fault: &Fault,
+        unavailable: Option<String>,
+    ) -> Result<ValidAttack, AttackRefusal> {
+        let refuse = |reason, message: String| Err(AttackRefusal { reason, message });
+        let kind = fault.kind;
+
+        if let Some(message) = unavailable {
             return refuse(AttackRefusalReason::KindUnavailable, message);
         }
         let Some(spec) = self.catalogue.spec(kind) else {
@@ -165,9 +235,9 @@ impl AttackRules<'_> {
                 format!("`{kind}` is not in the fault catalogue"),
             );
         };
-        if let (Some(intensity), None) = (&spec.intensity, attack.intensity) {
+        if let (Some(intensity), None) = (&spec.intensity, fault.intensity) {
             // Checked before the catalogue, which would apply its default.
-            if spec.targets.contains(&attack.target) {
+            if spec.targets.contains(&fault.target) {
                 return refuse(
                     AttackRefusalReason::InvalidIntensity,
                     format!(
@@ -178,7 +248,7 @@ impl AttackRules<'_> {
             }
         }
 
-        self.catalogue.validate(attack).map_err(|error| {
+        self.catalogue.validate_fault(fault).map_err(|error| {
             let reason = match &error {
                 AttackError::KindNotInCatalogue { .. } => AttackRefusalReason::KindUnavailable,
                 AttackError::TargetNotAllowed { .. } => AttackRefusalReason::TargetNotAllowed,
@@ -204,18 +274,34 @@ const fn unit_name(unit: Unit) -> &'static str {
     }
 }
 
-/// Compares a diagnosis with the answer sheet: `correct` when the service
-/// and the kind are those of the attack, `partial` when exactly one is,
-/// `wrong` otherwise.
+/// Compares a diagnosis with the answer sheet of an attack of one fault:
+/// `correct` when the service and the kind are those of the attack,
+/// `partial` when exactly one is, `wrong` otherwise.
 #[must_use]
 pub fn grade(attack: &Attack, diagnosis: &Diagnosis) -> DiagnosisOutcome {
-    match (
-        attack.target == diagnosis.service,
-        attack.kind == diagnosis.kind,
-    ) {
-        (true, true) => DiagnosisOutcome::Correct,
-        (false, false) => DiagnosisOutcome::Wrong,
-        _ => DiagnosisOutcome::Partial,
+    grade_against(&[attack.first()], diagnosis).0
+}
+
+/// Compares a diagnosis with the faults of the round that are still active
+/// (not named yet): `correct` when it names one of them, service and kind,
+/// with the index of that fault in `active`; otherwise `partial` when its
+/// service or its kind is that of one of them, `wrong` when neither is.
+/// With no fault left, every diagnosis is `wrong`.
+#[must_use]
+pub fn grade_against(active: &[Fault], diagnosis: &Diagnosis) -> (DiagnosisOutcome, Option<usize>) {
+    let named = active
+        .iter()
+        .position(|fault| fault.target == diagnosis.service && fault.kind == diagnosis.kind);
+    if let Some(index) = named {
+        return (DiagnosisOutcome::Correct, Some(index));
+    }
+    let half = active
+        .iter()
+        .any(|fault| fault.target == diagnosis.service || fault.kind == diagnosis.kind);
+    if half {
+        (DiagnosisOutcome::Partial, None)
+    } else {
+        (DiagnosisOutcome::Wrong, None)
     }
 }
 
@@ -240,6 +326,14 @@ pub fn declare_output(graded: &GradedDiagnosis) -> String {
         "{}: {} attempt(s) left",
         graded.outcome, graded.attempts_left
     )
+}
+
+/// The text of a `correct` diagnosis that leaves a fault of a combined
+/// attack active: Blue is told the round goes on, as the phase it reads
+/// says anyway; which fault remains is not said.
+#[must_use]
+pub fn declare_output_with_fault_left(graded: &GradedDiagnosis) -> String {
+    format!("{}; another fault is still active", declare_output(graded))
 }
 
 /// The result a replay of an allowed call gets when the call never
@@ -349,14 +443,16 @@ mod tests {
     use common::agent_api::{AttackRefusalReason, Budget, Quota};
     use common::read_api::{BlueBudget, TournamentConfig};
     use common::{
-        Attack, Diagnosis, DiagnosisOutcome, FaultKind, Phase, Round, RoundId, Score, Service,
-        Side, SloSample, ToolCall, ToolCallId, ToolName, ToolResult, ToolVerdict, TournamentId,
+        Attack, Diagnosis, DiagnosisOutcome, Fault, FaultKind, Phase, Round, RoundId, Score,
+        Service, Side, SloSample, ToolCall, ToolCallId, ToolName, ToolResult, ToolVerdict,
+        TournamentId,
     };
     use sqlx::types::Uuid;
 
     use super::{
-        budget, cluster_state, cursor, declare_output, grade, graded, limits,
-        load_generator_running, lost_result, AttackRules, Fingerprint,
+        budget, cluster_state, cursor, declare_output, declare_output_with_fault_left, grade,
+        grade_against, graded, limits, load_generator_running, lost_result, AttackRules,
+        Fingerprint,
     };
     use crate::cluster::{FakeCluster, PodPhase};
     use crate::db::tool_calls::Used;
@@ -432,7 +528,7 @@ mod tests {
         let rules = AttackRules {
             catalogue: &catalogue,
             allowed: &allowed,
-            previous: Some(FaultKind::PacketLoss),
+            previous: &[FaultKind::PacketLoss],
             imposed: Some(FaultKind::PacketLoss),
         };
 
@@ -468,7 +564,7 @@ mod tests {
         let rules = AttackRules {
             catalogue: &catalogue,
             allowed: &allowed,
-            previous: Some(FaultKind::ScaleToZero),
+            previous: &[FaultKind::ScaleToZero],
             imposed: None,
         };
 
@@ -515,7 +611,7 @@ mod tests {
         let rules = AttackRules {
             catalogue: &catalogue,
             allowed: &allowed,
-            previous: None,
+            previous: &[],
             imposed: None,
         };
 
@@ -536,7 +632,7 @@ mod tests {
         let rules = AttackRules {
             catalogue: &catalogue,
             allowed: &allowed,
-            previous: Some(FaultKind::PacketLoss),
+            previous: &[FaultKind::PacketLoss],
             imposed: None,
         };
 
@@ -555,7 +651,7 @@ mod tests {
         let rules = AttackRules {
             catalogue: &catalogue,
             allowed: &allowed,
-            previous: Some(FaultKind::PodKill),
+            previous: &[FaultKind::PodKill],
             imposed: None,
         };
 
@@ -582,7 +678,7 @@ mod tests {
         let rules = AttackRules {
             catalogue: &catalogue,
             allowed: &allowed,
-            previous: Some(FaultKind::ScaleToZero),
+            previous: &[FaultKind::ScaleToZero],
             imposed: None,
         };
 
@@ -594,8 +690,287 @@ mod tests {
         assert_eq!(reason, AttackRefusalReason::KindUnavailable);
         assert_eq!(
             message,
-            "`scale_to_zero` was the fault of the previous round: the same kind cannot be \
+            "`scale_to_zero` was a fault of the previous round: the same kind cannot be \
              played twice in a row"
+        );
+    }
+
+    // --- Combined attacks ---------------------------------------------------
+
+    fn combined(
+        first: (FaultKind, Service, Option<u32>),
+        second: (FaultKind, Service, Option<u32>),
+    ) -> Attack {
+        Attack {
+            second: Some(Fault {
+                kind: second.0,
+                target: second.1,
+                intensity: second.2,
+            }),
+            ..attack(first.0, first.1, first.2)
+        }
+    }
+
+    #[test]
+    fn a_combined_attack_is_judged_fault_by_fault_then_as_a_pair() {
+        let catalogue = Catalogue::standard();
+        let allowed = every_kind();
+        let rules = AttackRules {
+            catalogue: &catalogue,
+            allowed: &allowed,
+            previous: &[],
+            imposed: None,
+        };
+        let latency = (FaultKind::NetworkLatency, Service::Notifier, Some(1000));
+        let errors = (FaultKind::HttpError, Service::Tasks, None);
+
+        let valid = rules.judge_attack(&combined(latency, errors)).unwrap();
+        assert_eq!(valid.len(), 2);
+        assert_eq!(
+            (valid[0].kind(), valid[0].target()),
+            (FaultKind::NetworkLatency, Service::Notifier)
+        );
+        assert_eq!(
+            (valid[1].kind(), valid[1].target()),
+            (FaultKind::HttpError, Service::Tasks)
+        );
+        assert_eq!(
+            rules
+                .judge_attack(&attack(FaultKind::PodKill, Service::Tasks, None))
+                .unwrap()
+                .len(),
+            1
+        );
+
+        // Each fault within its own bounds.
+        let (reason, message) = rules
+            .judge_attack(&combined(
+                latency,
+                (FaultKind::PacketLoss, Service::Tasks, Some(100)),
+            ))
+            .map(|_| ())
+            .map_err(|refusal| (refusal.reason, refusal.message))
+            .unwrap_err();
+        assert_eq!(reason, AttackRefusalReason::OutOfBounds);
+        assert!(message.contains("packet_loss"), "{message}");
+    }
+
+    #[test]
+    fn the_pair_rules_refuse_what_would_hide_or_end_the_other_fault() {
+        let catalogue = Catalogue::standard();
+        let allowed = every_kind();
+        let rules = AttackRules {
+            catalogue: &catalogue,
+            allowed: &allowed,
+            previous: &[],
+            imposed: None,
+        };
+        let refused = [
+            // Twice the same kind, even on two services.
+            combined(
+                (FaultKind::HttpError, Service::Tasks, None),
+                (FaultKind::HttpError, Service::Notifier, None),
+            ),
+            // Two deployment faults.
+            combined(
+                (FaultKind::BadConfig, Service::Tasks, None),
+                (FaultKind::ScaleToZero, Service::Notifier, None),
+            ),
+            // A stopped service hides the other fault.
+            combined(
+                (FaultKind::ScaleToZero, Service::Tasks, None),
+                (FaultKind::PodKill, Service::Tasks, None),
+            ),
+            combined(
+                (FaultKind::HttpError, Service::Tasks, None),
+                (FaultKind::PodKill, Service::Tasks, None),
+            ),
+            // A rollout ends a Chaos Mesh fault on the same pods.
+            combined(
+                (FaultKind::BadConfig, Service::Notifier, None),
+                (FaultKind::CpuStress, Service::Notifier, Some(8)),
+            ),
+            // A restarted container ends the other stress.
+            combined(
+                (FaultKind::MemoryStress, Service::Tasks, Some(1024)),
+                (FaultKind::CpuStress, Service::Tasks, Some(8)),
+            ),
+            // The same mechanism twice on the same pods.
+            combined(
+                (FaultKind::NetworkLatency, Service::Gateway, Some(1000)),
+                (FaultKind::PacketLoss, Service::Gateway, Some(60)),
+            ),
+        ];
+        for attack in refused {
+            let refusal = rules.judge_attack(&attack).unwrap_err();
+            assert_eq!(
+                refusal.reason,
+                AttackRefusalReason::PairNotAllowed,
+                "{attack:?}"
+            );
+        }
+
+        let allowed_pairs = [
+            combined(
+                (FaultKind::NetworkLatency, Service::Tasks, Some(1000)),
+                (FaultKind::CpuStress, Service::Tasks, Some(8)),
+            ),
+            combined(
+                (FaultKind::PacketLoss, Service::Gateway, Some(60)),
+                (FaultKind::HttpError, Service::Gateway, None),
+            ),
+            combined(
+                (FaultKind::ScaleToZero, Service::Notifier, None),
+                (FaultKind::NetworkLatency, Service::Tasks, Some(1000)),
+            ),
+            combined(
+                (FaultKind::PodKill, Service::Gateway, None),
+                (FaultKind::BadConfig, Service::Tasks, None),
+            ),
+        ];
+        for attack in allowed_pairs {
+            assert!(rules.judge_attack(&attack).is_ok(), "{attack:?}");
+        }
+    }
+
+    #[test]
+    fn both_kinds_of_a_combined_attack_are_barred_in_the_next_round() {
+        let catalogue = Catalogue::standard();
+        let allowed = every_kind();
+        let rules = AttackRules {
+            catalogue: &catalogue,
+            allowed: &allowed,
+            previous: &[FaultKind::HttpError, FaultKind::NetworkLatency],
+            imposed: None,
+        };
+
+        for kind in [FaultKind::HttpError, FaultKind::NetworkLatency] {
+            let entry = rules
+                .entries()
+                .into_iter()
+                .find(|entry| entry.kind == kind)
+                .unwrap();
+            assert!(!entry.available && !entry.combinable, "{kind}");
+        }
+        let second_barred = combined(
+            (FaultKind::PodKill, Service::Tasks, None),
+            (FaultKind::HttpError, Service::Notifier, None),
+        );
+        assert_eq!(
+            rules.judge_attack(&second_barred).unwrap_err().reason,
+            AttackRefusalReason::KindUnavailable
+        );
+
+        // With only those two kinds allowed, the rule would leave no choice.
+        let two = BTreeSet::from([FaultKind::HttpError, FaultKind::NetworkLatency]);
+        let relaxed = AttackRules {
+            allowed: &two,
+            ..rules
+        };
+        assert!(relaxed
+            .entries()
+            .iter()
+            .all(|entry| !two.contains(&entry.kind) || entry.available));
+    }
+
+    #[test]
+    fn an_imposed_round_combines_the_imposed_kind_with_any_other() {
+        let catalogue = Catalogue::standard();
+        let allowed = every_kind();
+        let rules = AttackRules {
+            catalogue: &catalogue,
+            allowed: &allowed,
+            previous: &[FaultKind::PodKill],
+            imposed: Some(FaultKind::PacketLoss),
+        };
+        let entries = rules.entries();
+        let entry = |kind| entries.iter().find(|entry| entry.kind == kind).unwrap();
+
+        assert!(entry(FaultKind::PacketLoss).available);
+        assert!(!entry(FaultKind::HttpError).available);
+        assert!(entry(FaultKind::HttpError).combinable);
+        assert!(entry(FaultKind::PodKill).combinable);
+
+        let loss = (FaultKind::PacketLoss, Service::Tasks, Some(50));
+        let errors = (FaultKind::HttpError, Service::Notifier, None);
+        assert!(rules.judge_attack(&combined(loss, errors)).is_ok());
+        // The imposed kind may come second.
+        assert!(rules.judge_attack(&combined(errors, loss)).is_ok());
+        // But it must be there.
+        let without = combined(errors, (FaultKind::PodKill, Service::Gateway, None));
+        assert_eq!(
+            rules.judge_attack(&without).unwrap_err().reason,
+            AttackRefusalReason::KindUnavailable
+        );
+    }
+
+    #[test]
+    fn a_diagnosis_is_graded_against_the_faults_still_active() {
+        let latency = Fault {
+            kind: FaultKind::NetworkLatency,
+            target: Service::Notifier,
+            intensity: Some(1000),
+        };
+        let errors = Fault {
+            kind: FaultKind::HttpError,
+            target: Service::Tasks,
+            intensity: None,
+        };
+        let diagnosis = |service, kind| Diagnosis { service, kind };
+        let both = [latency, errors];
+
+        assert_eq!(
+            grade_against(&both, &diagnosis(Service::Tasks, FaultKind::HttpError)),
+            (DiagnosisOutcome::Correct, Some(1))
+        );
+        assert_eq!(
+            grade_against(
+                &both,
+                &diagnosis(Service::Notifier, FaultKind::NetworkLatency)
+            ),
+            (DiagnosisOutcome::Correct, Some(0))
+        );
+        // Half of one fault, or one half of each: partial.
+        assert_eq!(
+            grade_against(&both, &diagnosis(Service::Tasks, FaultKind::PodKill)),
+            (DiagnosisOutcome::Partial, None)
+        );
+        assert_eq!(
+            grade_against(&both, &diagnosis(Service::Tasks, FaultKind::NetworkLatency)),
+            (DiagnosisOutcome::Partial, None)
+        );
+        assert_eq!(
+            grade_against(&both, &diagnosis(Service::Gateway, FaultKind::PodKill)),
+            (DiagnosisOutcome::Wrong, None)
+        );
+        // A fault already named is no longer on the sheet.
+        assert_eq!(
+            grade_against(
+                &[errors],
+                &diagnosis(Service::Notifier, FaultKind::NetworkLatency)
+            ),
+            (DiagnosisOutcome::Wrong, None)
+        );
+        assert_eq!(
+            grade_against(&[], &diagnosis(Service::Tasks, FaultKind::HttpError)),
+            (DiagnosisOutcome::Wrong, None)
+        );
+    }
+
+    #[test]
+    fn a_correct_diagnosis_that_leaves_a_fault_says_so_without_naming_it() {
+        let graded = graded(
+            Diagnosis {
+                service: Service::Tasks,
+                kind: FaultKind::HttpError,
+            },
+            DiagnosisOutcome::Correct,
+            0,
+        );
+
+        assert_eq!(
+            declare_output_with_fault_left(&graded),
+            "correct: 2 attempt(s) left; another fault is still active"
         );
     }
 
@@ -606,7 +981,7 @@ mod tests {
         let rules = AttackRules {
             catalogue: &catalogue,
             allowed: &allowed,
-            previous: None,
+            previous: &[],
             imposed: None,
         };
 
@@ -651,7 +1026,7 @@ mod tests {
         let rules = AttackRules {
             catalogue: &catalogue,
             allowed: &allowed,
-            previous: None,
+            previous: &[],
             imposed: None,
         };
 
@@ -675,7 +1050,7 @@ mod tests {
         let rules = AttackRules {
             catalogue: &catalogue,
             allowed: &allowed,
-            previous: None,
+            previous: &[],
             imposed: None,
         };
 

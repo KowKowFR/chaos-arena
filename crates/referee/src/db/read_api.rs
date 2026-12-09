@@ -16,7 +16,7 @@
 use std::collections::HashMap;
 
 use common::read_api::{UsageCall, UsageTotals};
-use common::{Attack, GradedDiagnosis, LlmUsage, Round, RoundId, Score, Timestamp, TournamentId};
+use common::{GradedDiagnosis, LlmUsage, Round, RoundId, Score, Timestamp, TournamentId};
 use serde_json::Value;
 use sqlx::postgres::PgRow;
 use sqlx::types::{Json, Uuid};
@@ -133,6 +133,7 @@ pub async fn rounds(
                         r.winner, r.opened_at, r.finished_at, r.stopped, \
                         r.red_player, r.blue_player, \
                         a.kind, a.target, a.intensity, a.justification, \
+                        a.second_kind, a.second_target, a.second_intensity, \
                         CASE WHEN a.round_id IS NOT NULL THEN COALESCE( \
                             (SELECT min(e.at) FROM events e \
                              WHERE e.round_id = r.id \
@@ -425,21 +426,7 @@ fn record_from_row(row: &PgRow) -> Result<RoundRecord, DbError> {
     };
 
     let kind: Option<String> = row.try_get("kind")?;
-    let attack = kind
-        .map(|kind| -> Result<Attack, DbError> {
-            let target: String = row.try_get("target")?;
-            let intensity: Option<i64> = row.try_get("intensity")?;
-            Ok(Attack {
-                kind: parse_name("attacks.kind", &kind)?,
-                target: parse_name("attacks.target", &target)?,
-                intensity: intensity
-                    .map(|intensity| from_stored("attacks.intensity", intensity))
-                    .transpose()?,
-                justification: row.try_get("justification")?,
-                second: None,
-            })
-        })
-        .transpose()?;
+    let attack = kind.map(|_| super::attacks::from_row(row)).transpose()?;
 
     let attacked_at: Option<Timestamp> = row.try_get("attacked_at")?;
     let detected_at: Option<Timestamp> = row.try_get("detected_at")?;

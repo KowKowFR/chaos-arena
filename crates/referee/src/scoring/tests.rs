@@ -9,7 +9,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use chrono::TimeDelta;
 use common::{
-    AgentText, Attack, Diagnosis, DiagnosisOutcome, Event, EventPayload, FaultKind,
+    AgentText, Attack, Diagnosis, DiagnosisOutcome, Event, EventPayload, Fault, FaultKind,
     GradedDiagnosis, LlmUsage, Phase, PhaseChange, RefusalReason, Round, Score, ScoreUpdate,
     Service, Side, SloSample, Timestamp, ToolCall, ToolCallId, ToolName, ToolResult, ToolVerdict,
 };
@@ -94,6 +94,19 @@ fn attack(kind: FaultKind, target: Service) -> Attack {
     }
 }
 
+/// The combined attack of the tests: `network_latency` on `notifier` and
+/// `http_error` on `tasks`.
+fn combined() -> Attack {
+    Attack {
+        second: Some(Fault {
+            kind: FaultKind::HttpError,
+            target: Service::Tasks,
+            intensity: None,
+        }),
+        ..attack(FaultKind::NetworkLatency, Service::Notifier)
+    }
+}
+
 fn graded(
     service: Service,
     kind: FaultKind,
@@ -146,6 +159,13 @@ impl Script {
     fn attack(&mut self, ms: u64, kind: FaultKind, target: Service) -> &mut Self {
         self.phase(ms, Phase::InProgress)
             .push(ms, EventPayload::RedAttack(attack(kind, target)))
+    }
+
+    /// A combined attack is applied: `network_latency` on `notifier` and
+    /// `http_error` on `tasks`.
+    fn combined_attack(&mut self, ms: u64) -> &mut Self {
+        self.phase(ms, Phase::InProgress)
+            .push(ms, EventPayload::RedAttack(combined()))
     }
 
     fn reading(&mut self, ms: u64, reading: Reading) -> &mut Self {
@@ -349,6 +369,98 @@ fn slow_recovery() -> Script {
     round
 }
 
+/// The combined attack applied at 10 s; Blue names `http_error` on `tasks`
+/// at 41 s, then `network_latency` on `notifier` at 81 s, and the SLOs are
+/// back to green at 121 s.
+fn combined_both_found() -> Script {
+    let mut round = Script::new();
+    round
+        .readings(0, 20, Reading::Green)
+        .readings(20, 120, Reading::Red)
+        .readings(120, 122, Reading::Green)
+        .phase(s(5), Phase::Attack)
+        .combined_attack(s(10));
+    round.declare(s(41), Service::Tasks, FaultKind::HttpError, Correct, 1);
+    round.declare(
+        s(81),
+        Service::Notifier,
+        FaultKind::NetworkLatency,
+        Correct,
+        2,
+    );
+    round
+        .phase(s(81), Phase::Recovering)
+        .finish(s(121), Some(Side::Blue));
+    round
+}
+
+/// The same faults named the other way round, the first one after a
+/// `partial` that names its service.
+fn combined_other_order() -> Script {
+    let mut round = Script::new();
+    round
+        .readings(0, 20, Reading::Green)
+        .readings(20, 120, Reading::Red)
+        .readings(120, 122, Reading::Green)
+        .phase(s(5), Phase::Attack)
+        .combined_attack(s(10));
+    round.declare(s(31), Service::Notifier, FaultKind::PacketLoss, Partial, 1);
+    round.declare(
+        s(41),
+        Service::Notifier,
+        FaultKind::NetworkLatency,
+        Correct,
+        2,
+    );
+    round.declare(s(81), Service::Tasks, FaultKind::HttpError, Correct, 3);
+    round
+        .phase(s(81), Phase::Recovering)
+        .finish(s(121), Some(Side::Blue));
+    round
+}
+
+/// The combined attack; Blue names `http_error` on `tasks` at 41 s and
+/// never finds the latency: the SLOs stay red and the round times out.
+fn combined_one_missed() -> Script {
+    let mut round = Script::new();
+    round
+        .readings(0, 20, Reading::Green)
+        .readings(20, 304, Reading::Red)
+        .phase(s(5), Phase::Attack)
+        .combined_attack(s(10));
+    round.declare(s(41), Service::Tasks, FaultKind::HttpError, Correct, 1);
+    round.declare(s(101), Service::Tasks, FaultKind::CpuStress, Partial, 2);
+    round.finish(s(304), Some(Side::Red));
+    round
+}
+
+/// The combined attack; Blue restarts `tasks` at 31 s, which repairs the
+/// errors and not the latency, then restarts it again, uselessly, and
+/// names both faults.
+fn combined_repair() -> Script {
+    let mut round = Script::new();
+    round
+        .readings(0, 20, Reading::Green)
+        .readings(20, 100, Reading::Red)
+        .readings(100, 102, Reading::Green)
+        .phase(s(5), Phase::Attack)
+        .combined_attack(s(10));
+    round.act(s(31), ToolName::Restart, Service::Tasks);
+    round.act(s(35), ToolName::Restart, Service::Tasks);
+    round.declare(s(41), Service::Tasks, FaultKind::HttpError, Correct, 1);
+    round.declare(
+        s(61),
+        Service::Notifier,
+        FaultKind::NetworkLatency,
+        Correct,
+        2,
+    );
+    round
+        .phase(s(61), Phase::Recovering)
+        .finish(s(101), Some(Side::Blue));
+    round
+}
+
 /// Red applies no attack: `attack` times out.
 fn forfeit() -> Script {
     let mut round = Script::new();
@@ -528,6 +640,10 @@ fn scenarios() -> Vec<(&'static str, Script)> {
     vec![
         ("quick fix", quick_fix()),
         ("lost round", lost_round()),
+        ("combined, both found", combined_both_found()),
+        ("combined, the other order", combined_other_order()),
+        ("combined, one missed", combined_one_missed()),
+        ("combined, a repair", combined_repair()),
         ("slow recovery", slow_recovery()),
         ("forfeit", forfeit()),
         ("calm timed out", calm_timed_out()),
@@ -570,6 +686,75 @@ struct Case {
     recovery_ms: Option<u64>,
     useless: u32,
     effective: Option<bool>,
+}
+
+/// The rounds of a combined attack and what their scoring must give.
+fn combined_cases() -> [Case; 4] {
+    [
+        // Blue: each fault detected when named, after 31 s (30 - 3) and
+        // 71 s (30 - 7), two correct 50 + 50, back to green after 111 s
+        // (40 - 11) = 179. Red: breached from 20 s until the last fault is
+        // lifted at 81 s, 61 s = 10. The round is detected when its last
+        // fault is.
+        Case {
+            name: "combined, both faults named",
+            events: || combined_both_found().events(),
+            told: None,
+            outcome: Some(Outcome::Recovered),
+            score: score(10, 179),
+            detection_ms: Some(71_000),
+            recovery_ms: Some(111_000),
+            useless: 0,
+            effective: Some(true),
+        },
+        // Blue: the partial names the service of the latency at 31 s
+        // (detection 30 - 2 = 28, partial -5), correct 50, then the errors
+        // at 81 s (detection 30 - 7 = 23, correct 50), back to green after
+        // 111 s (29) = 175. Red: breach 10, misled 5 = 15.
+        Case {
+            name: "combined, named the other way round",
+            events: || combined_other_order().events(),
+            told: None,
+            outcome: Some(Outcome::Recovered),
+            score: score(15, 175),
+            detection_ms: Some(71_000),
+            recovery_ms: Some(111_000),
+            useless: 0,
+            effective: Some(true),
+        },
+        // Blue: detection of the errors 27, correct 50, partial -5 (on
+        // `tasks`, whose fault was detected already: no detection),
+        // undiagnosed -20 = 52. Red: breached from 20 s to the end at 304 s
+        // while the latency stays, 284 s = 47, misled 5, win 40 = 92. The
+        // round is not detected: one of its faults never was.
+        Case {
+            name: "combined, one fault never found",
+            events: || combined_one_missed().events(),
+            told: None,
+            outcome: Some(Outcome::InProgressTimedOut),
+            score: score(92, 52),
+            detection_ms: None,
+            recovery_ms: None,
+            useless: 0,
+            effective: Some(true),
+        },
+        // Blue: the first restart repairs the errors (detection 30 - 2 =
+        // 28), the second one is useless (-10), correct 50 twice, the
+        // latency detected when named at 61 s (30 - 5 = 25), back to green
+        // after 91 s (40 - 9 = 31) = 174. Red: breached from 20 s to 61 s,
+        // 41 s = 6: the latency stays active after the repair.
+        Case {
+            name: "combined, one fault repaired",
+            events: || combined_repair().events(),
+            told: None,
+            outcome: Some(Outcome::Recovered),
+            score: score(6, 174),
+            detection_ms: Some(51_000),
+            recovery_ms: Some(91_000),
+            useless: 1,
+            effective: Some(true),
+        },
+    ]
 }
 
 #[test]
@@ -798,7 +983,7 @@ fn every_situation_of_a_round_scores_as_the_table_says() {
         },
     ];
 
-    for case in cases {
+    for case in cases.into_iter().chain(combined_cases()) {
         let scored = score_round(&(case.events)(), case.told, &rules());
 
         assert_eq!(scored.outcome, case.outcome, "{}: outcome", case.name);

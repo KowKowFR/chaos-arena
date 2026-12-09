@@ -17,7 +17,7 @@ use crate::faults::Injection;
 /// Stores a fault the referee is about to apply, as pending.
 ///
 /// Fails with the constraint `injections_round_pending_key` when the round
-/// already has a pending fault.
+/// already has this fault pending (its first fault, or its second one).
 pub async fn insert(db: impl PgExecutor<'_>, injection: &Injection) -> Result<(), DbError> {
     let record = serde_json::to_value(injection).map_err(|source| DbError::Encode {
         field: "injection",
@@ -32,7 +32,8 @@ pub async fn insert(db: impl PgExecutor<'_>, injection: &Injection) -> Result<()
     Ok(())
 }
 
-/// Records that the pending fault of `round` was removed at `at`.
+/// Records that the pending faults of `round` were removed at `at`: both of
+/// a combined attack.
 ///
 /// Returns `false`, and changes nothing, when the round has no pending
 /// fault.
@@ -45,6 +46,30 @@ pub async fn mark_removed(
         "UPDATE injections SET removed_at = $2 WHERE round_id = $1 AND removed_at IS NULL",
     )
     .bind(round.0)
+    .bind(at)
+    .execute(db)
+    .await?;
+    Ok(updated.rows_affected() >= 1)
+}
+
+/// Records that one pending fault of `round` was removed at `at`: its
+/// second fault with `second`, its first one otherwise. The other one stays
+/// pending.
+///
+/// Returns `false`, and changes nothing, when that fault is not pending.
+pub async fn mark_one_removed(
+    db: impl PgExecutor<'_>,
+    round: RoundId,
+    second: bool,
+    at: Timestamp,
+) -> Result<bool, DbError> {
+    let updated = sqlx::query(
+        "UPDATE injections SET removed_at = $3 \
+         WHERE round_id = $1 AND removed_at IS NULL \
+           AND COALESCE((injection ->> 'second')::boolean, false) = $2",
+    )
+    .bind(round.0)
+    .bind(second)
     .bind(at)
     .execute(db)
     .await?;

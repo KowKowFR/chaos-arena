@@ -450,16 +450,25 @@ impl GameStore for MemoryGameStore {
         Ok(())
     }
 
-    async fn save_injection(&self, injection: &Injection) -> Result<(), StoreError> {
+    async fn save_injections(&self, injections: &[Injection]) -> Result<(), StoreError> {
         let mut memory = self.available()?;
-        let pending = memory
-            .injections
-            .iter()
-            .any(|(saved, removed)| saved.round() == injection.round() && removed.is_none());
-        if pending {
-            return Err(conflict("the round already has a pending fault"));
+        let same =
+            |a: &Injection, b: &Injection| a.round() == b.round() && a.is_second() == b.is_second();
+        for (index, injection) in injections.iter().enumerate() {
+            let pending = memory
+                .injections
+                .iter()
+                .any(|(saved, removed)| same(saved, injection) && removed.is_none());
+            let twice = injections[..index]
+                .iter()
+                .any(|earlier| same(earlier, injection));
+            if pending || twice {
+                return Err(conflict("the round already has this fault pending"));
+            }
         }
-        memory.injections.push((injection.clone(), None));
+        memory
+            .injections
+            .extend(injections.iter().map(|injection| (injection.clone(), None)));
         Ok(())
     }
 
@@ -487,11 +496,11 @@ impl GameStore for MemoryGameStore {
         Ok(self.available()?.attacks.get(&round).cloned())
     }
 
-    async fn kind_of_round(
+    async fn kinds_of_round(
         &self,
         tournament: TournamentId,
         number: u32,
-    ) -> Result<Option<FaultKind>, StoreError> {
+    ) -> Result<Vec<FaultKind>, StoreError> {
         let memory = self.available()?;
         Ok(memory
             .rounds
@@ -500,7 +509,8 @@ impl GameStore for MemoryGameStore {
                 stored.round.tournament_id == tournament && stored.round.number == number
             })
             .and_then(|stored| memory.attacks.get(&stored.round.id))
-            .map(|attack| attack.kind))
+            .map(|attack| attack.faults().iter().map(|fault| fault.kind).collect())
+            .unwrap_or_default())
     }
 
     async fn attack_history(
@@ -623,6 +633,16 @@ impl GameStore for MemoryGameStore {
             for (saved, removed) in &mut memory.injections {
                 if saved.round() == recorded.round && removed.is_none() {
                     *removed = Some(since);
+                }
+            }
+        }
+        if let Some(lifted) = recorded.lifted {
+            for (saved, removed) in &mut memory.injections {
+                if saved.round() == recorded.round
+                    && saved.is_second() == lifted.second
+                    && removed.is_none()
+                {
+                    *removed = Some(lifted.at);
                 }
             }
         }
@@ -787,6 +807,7 @@ mod tests {
                 result: None,
                 recovering_since: None,
                 answer: answer(REQUEST, json!("lost")),
+                lifted: None,
             })
             .await
             .unwrap();
