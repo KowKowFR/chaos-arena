@@ -12,6 +12,7 @@
 //! | [`OllamaLlm`] | A model served by a local Ollama |
 //! | [`fake::FakeLlm`] | A scripted model for tests, that enforces the rules of a conversation |
 //! | [`select`] | What plays a side, from the tournament configuration and the configuration of the process |
+//! | [`Models`] | The model of each round: the one the referee names, or the configured one |
 //!
 //! # A loop
 //!
@@ -115,6 +116,7 @@ mod claude_llm;
 mod conversation;
 mod error;
 pub mod fake;
+mod models;
 mod ollama;
 mod select;
 mod turn;
@@ -127,6 +129,7 @@ pub use ::claude::{
 pub use claude_llm::{ClaudeLlm, ClaudeModel, ClaudeOptions};
 pub use conversation::{Conversation, ConversationError};
 pub use error::{LlmError, LlmErrorKind};
+pub use models::{Models, RoundModel, Source};
 pub use ollama::{OllamaLlm, OllamaOptions, DEFAULT_OLLAMA_BASE_URL};
 pub use select::{
     model_for, select, select_blue, select_red, Baseline, LlmConfig, SelectError, Selected,

@@ -7,7 +7,7 @@ use thiserror::Error;
 
 use super::config::AgentConfig;
 use crate::blue_loop::{BlueAgent, BlueError};
-use crate::llm::Llm;
+use crate::llm::{Llm, Models};
 use crate::red::{RedAgent, RedError};
 use crate::referee_client::Referee;
 use crate::usage::UsageReporter;
@@ -45,8 +45,9 @@ pub enum AgentStopped {
 }
 
 impl<R: Referee, L: Llm> SideAgent<R, L> {
-    /// The agent `config` describes, playing with `llm` through `referee`,
-    /// which must hold the key of that side, as must the client of `usage`.
+    /// The agent `config` describes, playing each round with the model
+    /// `models` gives for it through `referee`, which must hold the key of
+    /// that side, as must the client of `usage`.
     ///
     /// # Errors
     ///
@@ -55,13 +56,18 @@ impl<R: Referee, L: Llm> SideAgent<R, L> {
     pub fn new(
         config: &AgentConfig,
         referee: R,
-        llm: L,
+        models: impl Into<Models<L>>,
         usage: UsageReporter,
     ) -> Result<Self, BlueError> {
         match config {
-            AgentConfig::Red(red) => Ok(Self::Red(RedAgent::new(referee, llm, usage, red.clone()))),
+            AgentConfig::Red(red) => Ok(Self::Red(RedAgent::new(
+                referee,
+                models,
+                usage,
+                red.clone(),
+            ))),
             AgentConfig::Blue(blue) => {
-                BlueAgent::new(llm, referee, usage, blue.clone()).map(Self::Blue)
+                BlueAgent::new(models, referee, usage, blue.clone()).map(Self::Blue)
             }
         }
     }

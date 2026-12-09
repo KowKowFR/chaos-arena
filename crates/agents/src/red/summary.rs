@@ -36,6 +36,17 @@ pub enum RedFailure {
         /// The explanation the provider gave, if any.
         explanation: Option<String>,
     },
+    /// No model could play the round: the model the referee named cannot be
+    /// used by the agents (a connection they do not serve, a model the
+    /// connection does not offer, no key), or a baseline plays the side.
+    /// The model was never asked.
+    #[error("no model plays the round (`{model}`): {reason}")]
+    NoModel {
+        /// What was to play: the model asked for, or the baseline.
+        model: String,
+        /// Why it cannot.
+        reason: String,
+    },
     /// The model call failed, and another attempt was either not worth it
     /// or not allowed any more.
     #[error("the model call failed: {message}")]
@@ -280,6 +291,11 @@ mod tests {
                 message: "no credits".to_owned(),
             },
             RedFailure::Truncated,
+            RedFailure::NoModel {
+                model: "claude-opus-5-5".to_owned(),
+                reason: "the `claude_code_session` connection is not supported by the agents"
+                    .to_owned(),
+            },
             RedFailure::InvalidAnswers {
                 answers: 4,
                 last: InvalidAnswer::NoToolCall,
