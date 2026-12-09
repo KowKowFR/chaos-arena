@@ -3,6 +3,7 @@ import type { Attack } from "./Attack.ts";
 import type { GradedDiagnosis } from "./GradedDiagnosis.ts";
 import type { Round } from "./Round.ts";
 import type { RoundOutcome } from "./RoundOutcome.ts";
+import type { RoundPlayers } from "./RoundPlayers.ts";
 import type { UsageBySide } from "./UsageBySide.ts";
 
 /**
@@ -33,7 +34,8 @@ import type { UsageBySide } from "./UsageBySide.ts";
  *   "recovery_ms": null,
  *   "diagnoses": [],
  *   "useless_actions": 1,
- *   "usage": { "red": { "...": "..." }, "blue": { "...": "..." }, "total": { "...": "..." } }
+ *   "usage": { "red": { "...": "..." }, "blue": { "...": "..." }, "total": { "...": "..." } },
+ *   "players": { "red": { "kind": "ai", "...": "..." }, "blue": { "kind": "ai", "...": "..." } }
  * }
  * ```
  */
@@ -80,4 +82,13 @@ useless_actions: number,
 /**
  * The model calls made for the round.
  */
-usage: UsageBySide, };
+usage: UsageBySide, 
+/**
+ * Who played each side of the round, as the referee recorded it when
+ * it opened the round: in a tournament that
+ * [alternates roles](super::TournamentConfig::alternate_roles), the two
+ * models swap sides every round. `null` for a round recorded before the
+ * referee kept it; its players are then those of the configuration
+ * ([`TournamentConfig::players_in_round`](super::TournamentConfig::players_in_round)).
+ */
+players: RoundPlayers | null, };

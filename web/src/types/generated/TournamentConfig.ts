@@ -100,4 +100,17 @@ blue_budget: BlueBudget,
  * The kinds of fault Red may inject, in the order of [`FaultKind`]. All
  * eight when left out; never empty. A kind listed twice counts once.
  */
-faults: Array<FaultKind>, };
+faults: Array<FaultKind>, 
+/**
+ * Whether the two models swap sides every round, to compare them head
+ * to head: [`red`](Self::red)'s model attacks and
+ * [`blue`](Self::blue)'s defends in the odd rounds, and the reverse in
+ * the even rounds. Both players must be models and `rounds` even.
+ * `false` when left out.
+ *
+ * So that both orders face the same faults, each pair of rounds (1 and
+ * 2, 3 and 4, ...) is played with one kind of fault, the same for both
+ * attackers: the kinds of [`faults`](Self::faults) in turn, in their
+ * order ([`TournamentConfig::pair_fault`]).
+ */
+alternate_roles: boolean, };
