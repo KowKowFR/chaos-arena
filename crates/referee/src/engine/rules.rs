@@ -537,7 +537,7 @@ mod tests {
             imposed: None,
         };
 
-        let repeat = attack(FaultKind::PacketLoss, Service::Notifier, Some(30));
+        let repeat = attack(FaultKind::PacketLoss, Service::Notifier, Some(40));
 
         assert!(rules.judge(&repeat).is_ok());
         assert!(rules.entries()[2].available);
@@ -688,7 +688,7 @@ mod tests {
 
     #[test]
     fn grading_compares_the_service_and_the_kind() {
-        let answer = attack(FaultKind::PacketLoss, Service::Notifier, Some(30));
+        let answer = attack(FaultKind::PacketLoss, Service::Notifier, Some(40));
         let cases = [
             (
                 Service::Notifier,

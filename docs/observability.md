@@ -329,51 +329,67 @@ names the variable.
 
 ## What each fault looks like (M2-12, M2-13)
 
-Worked out from the code, not measured on a cluster. Assumptions: one replica
-per service, the load of M2-11 through the gateway Service, the probes
-recommended above (so the gateway stays in rotation). "ER" is the gateway
-error rate, "p95" the gateway latency.
+Measured on the staging cluster on 2026-12-08 and 2026-12-09 for the Chaos
+Mesh faults (the fault smoke test, M2-13), one fault at a time: one node with 4 CPUs, one replica per service, the
+load of M2-11 through the gateway Service (20 requests per second, a fifth
+of them creations), the probes of the manifests (the gateway readiness
+follows `tasks`). Each fault was the object the referee generates
+(`crates/referee/src/faults/`), created with its service account. "ER" is
+`slo:gateway_error_rate:30s`, "p95" `slo:gateway_latency_p95:30s`; red is ER
+above 0.01 or p95 above 0.15 s or absent. Without a fault: ER 0, p95 0.068 s.
+A cell without "measured" is still worked out from the code.
 
-| Fault             | On `tasks`                                                                                             | On `notifier`                                                                                    | On `gateway`                                                                                         |
-|-------------------|--------------------------------------------------------------------------------------------------------|--------------------------------------------------------------------------------------------------|------------------------------------------------------------------------------------------------------|
-| `pod_kill`        | fast `502` on everything until the pod is ready again: ER up, p95 down                                 | `502` on creates only: ER = share of creates, for the restart                                    | **blind**: the gateway counts nothing while it is down                                               |
-| `scale_to_zero`   | `502` on everything: ER = 1, p95 a few ms                                                              | `502` on every create: ER = share of creates                                                     | **blind**: the series stop                                                                           |
-| `network_latency` | every request slower: p95 up; `504` once a request passes 2 s                                          | creates slower: p95 up only if creates are well above 5 % of the load; `504` past 2 s            | upstream leg slower: p95 up; the client leg is not measured                                          |
-| `packet_loss`     | retransmissions: p95 tail, some `502`/`504`                                                            | same, on creates only                                                                            | same on the upstream leg; loss towards the client is not measured                                    |
-| `http_error`      | aborted calls: `502` at the gateway, ER up; `tasks` itself counts nothing                              | `502` on creates                                                                                 | **blind**: aborted requests never reach the process, only the request rate drops                     |
-| `cpu_stress`      | p95 up, only with a tight CPU limit; readiness may flap (bursts of `502`)                              | likely invisible: the handler is a timer                                                         | p95 up, only with a tight CPU limit                                                                  |
-| `memory_stress`   | nothing until the OOM kill, then as `pod_kill`                                                         | nothing until the OOM kill, then as `pod_kill`                                                   | **blind** after the OOM kill, as `pod_kill`                                                          |
-| `bad_config`      | depends on the variable, see below                                                                     | depends on the variable, see below                                                               | depends on the variable, see below                                                                   |
+| Fault             | On `tasks`                                                                       | On `notifier`                                                                          | On `gateway`                                                                               |
+|-------------------|----------------------------------------------------------------------------------|----------------------------------------------------------------------------------------|--------------------------------------------------------------------------------------------|
+| `pod_kill`        | measured: ER 1 from 7 s and for the whole fault (the gateway turns unready too)  | measured: ER 0.21 and p95 2.35 s from 9 s and for the whole fault (creates time out)   | measured: ER 1 from 7 s and for the whole fault (nothing served); green 9 s after the removal |
+| `scale_to_zero`   | `502` on everything: ER = 1, p95 a few ms                                        | `502` on every create: ER = share of creates                                           | nothing served: ER = 1                                                                     |
+| `network_latency` | every request slower: p95 up; `504` once a request passes 2 s                    | measured at 200 ms: p95 0.29 to 0.44 s from 9 s and for the whole fault                | measured at 600 ms: p95 0.74 to 1.28 s                                                     |
+| `packet_loss`     | retransmissions: p95 tail, some `502`/`504`                                      | measured: 10 % and 20 % never red; 30 % red from 25 s with short dips; 40 % p95 0.27 to 0.39 s from 18 s and for the whole fault | measured at 30 %: p95 0.47 to 0.61 s                                                       |
+| `http_error`      | aborted calls: `502` at the gateway, ER up; `tasks` itself counts nothing         | measured: ER about 0.2 (every create fails) from 5 s and for the whole fault            | measured: ER 1, open connections aborted too                                               |
+| `cpu_stress`      | measured: 1 worker p95 0.117 s, green; 4 workers p95 0.19 to 0.40 s and 8 workers 0.18 to 0.34 s, red within 20 s and for the whole fault | measured: 1 worker no change; 4 workers p95 0.19 to 0.23 s from 17 s and for the whole fault | not offered: 2 to 12 workers never held red (12 workers: p95 up to 0.150 s); 16 workers ER up to 1, p95 up to 8.2 s |
+| `memory_stress`   | measured at 256 MiB: one OOM kill, p95 0.40 to 0.52 s for about 25 s, then green with the object still in place | one OOM kill, then as a restart of `notifier`; not measured                            | measured: one OOM kill, about 3 s without answers, never red                               |
+| `bad_config`      | depends on the variable, see below                                               | depends on the variable, see below                                                     | depends on the variable, see below                                                         |
 
-Flags for the next issues:
+What the measurements showed:
 
-1. **Faults that stop the gateway are invisible to its own metrics**
-   (`pod_kill`, `scale_to_zero`, an OOM kill, `http_error` on the gateway).
-   The guarded recording rule above turns "no request recorded" into ER = 1,
-   which covers the first three after at most 30 s. `http_error` on the
-   gateway, and anything that fails between the client and the gateway, is
-   only seen from the client: exporting the k6 results to Prometheus (M2-11)
-   and reading the SLO there would close the gap.
-2. **`bad_config` only hurts when the broken pod receives traffic.** With the
-   default `RollingUpdate`, a pod that crashes at start-up (`DATABASE_URL`
-   unreachable or invalid, any unparsable value) or never gets ready keeps the
-   old pod serving: no SLO moves. Either the Deployments use `Recreate`, or
-   the fault catalogue (M3-05) picks variables that pass start-up and
-   readiness: `NOTIFIER_URL` or `NOTIFIER_TIMEOUT_MS` on `tasks` (creates fail),
-   `NOTIFY_DELAY_MS` on `notifier` (creates slow, `504` from 2000),
-   `TASKS_URL` or `UPSTREAM_TIMEOUT_MS` on `gateway` (everything fails; needs
-   the gateway readiness probe on `/healthz`).
-3. **Faults on `notifier` only touch creates.** The p95 moves only if creates
-   are clearly more than 5 % of the load, and ER tops at the share of creates:
-   the mix of M2-11 and the thresholds of M2-12 must be chosen together (for
-   example 30 % creates and an error threshold well below 0.3).
-4. **`cpu_stress` on `notifier` will probably not turn anything red**, and CPU
-   or memory stress is only visible with tight limits (already planned in
-   M2-10).
-5. **`tasks` exits when PostgreSQL is unreachable at start-up** (existing
+1. **A gateway that serves nothing is red for as long as it lasts.** The
+   guarded recording rule turns "no request counted" into ER = 1: `pod_kill`
+   (now a `pod-failure`) and `http_error` on the gateway stay red for the
+   whole fault. An outage of a few seconds is not seen at all: a killed pod
+   (the old `pod-kill`, 2 s red) or an OOM kill of the gateway (none) is
+   back before the guard of the rule trips. Anything that fails between the
+   client and the gateway is still only seen from the client: exporting the
+   k6 results to Prometheus (M2-11) would close that gap.
+2. **A fault does not follow new pods or restarted containers.** Chaos Mesh
+   picks its pods once and applies a stress once per container. A replaced
+   pod is healthy (31 s back to green after replacing the pod of a
+   `pod_kill` on `notifier`), and `memory_stress` ends with the first OOM
+   kill, which takes the stress with it: on `tasks`, 25 s of red out of 90.
+   A memory fault that lasts needs the stress applied again after each
+   restart; whether to build that is issue #195.
+3. **`cpu_stress` needs one worker per CPU of the node, and does not hold on
+   the gateway.** With fewer workers the container is throttled in every
+   period yet the service still finds CPU time; with 4 to 8 workers on the
+   4-CPU node `tasks` and `notifier` turned red and stayed red. The gateway,
+   which only forwards requests, went red for a few seconds to a minute at
+   best with 4, 8 or 12 workers and then settled just under the threshold;
+   with 16 every request failed. The catalogue offers `cpu_stress` on `tasks`
+   and `notifier` only.
+4. **Faults on `notifier` only touch creates**, a fifth of the load: ER tops
+   at about 0.2, and the p95 moves only once more than 5 % of all requests
+   are slowed. That was enough for `pod_kill`, `cpu_stress`, `http_error`
+   and `network_latency` at 200 ms, but not for `packet_loss` below 40 %:
+   its minimum is now 40 %.
+5. **`bad_config` only hurts when the broken pod receives traffic.** The
+   manifests use `maxUnavailable: 1`, so the broken pod replaces the old one
+   (arena-deploy, `arena/target-app/README.md`), and the catalogue picks
+   variables that pass start-up and readiness. Not measured: the smoke test
+   only creates Chaos Mesh objects, and `bad_config` and `scale_to_zero`
+   patch the deployments.
+6. **`tasks` exits when PostgreSQL is unreachable at start-up** (existing
    behaviour): a restart during a network fault ends in `CrashLoopBackOff`,
    whose back-off can outlast the fault. The fatal line names the database
    host.
-6. Not verified here: that a pod which is not ready stays a scrape target of
+7. Not verified here: that a pod which is not ready stays a scrape target of
    the `ServiceMonitor`. If it does not, its series go stale while it is not
    ready and a `PodMonitor` is the alternative.
