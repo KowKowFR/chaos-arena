@@ -900,7 +900,7 @@ mod tests {
     async fn apply_sends_exactly_the_mechanism() {
         for (kind, intensity) in EVERY_KIND {
             let cluster = FakeCluster::healthy();
-            let injection = planned(&cluster, kind, Service::Gateway, intensity).await;
+            let injection = planned(&cluster, kind, Service::Tasks, intensity).await;
 
             assert_eq!(injection.apply(&cluster).await, Ok(Applied::Injected));
 
@@ -923,8 +923,10 @@ mod tests {
 
     #[tokio::test]
     async fn apply_then_remove_leaves_the_cluster_as_it_was() {
+        let catalogue = Catalogue::standard();
         for (kind, intensity) in EVERY_KIND {
-            for target in Service::ALL {
+            let targets = &catalogue.spec(kind).unwrap().targets;
+            for &target in targets {
                 let cluster = FakeCluster::healthy();
                 let before = snapshot(&cluster);
                 let injection = planned(&cluster, kind, target, intensity).await;

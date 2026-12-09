@@ -324,6 +324,21 @@ fn every_service() -> Vec<Service> {
     Service::ALL.to_vec()
 }
 
+/// The services `cpu_stress` may target: not `gateway`.
+///
+/// Measured on the staging cluster, a CPU stress on the gateway does not
+/// last: with 4, 8 or 12 workers the gateway p95 passed 0.15 s for 20 to
+/// 70 s, then settled between 0.10 and 0.15 s for the rest of the fault
+/// (green), and 16 workers failed every request instead. The gateway does
+/// little more than forward requests, so the CPU it is left with is enough
+/// once the first queue has drained. On `tasks` and `notifier` 4 workers
+/// kept the SLOs red for the whole fault. A fault Blue cannot see is a free
+/// win for Red, so the gateway is left out rather than given a bound that
+/// only holds for a minute.
+fn cpu_stress_targets() -> Vec<Service> {
+    vec![Service::Tasks, Service::Notifier]
+}
+
 const CHAOS_REMOVAL: &str = "The referee deletes the Chaos Mesh object; Chaos Mesh then undoes \
     what it injected. Left alone, the object stops by itself a few minutes after the longest \
     possible round.";
@@ -485,7 +500,7 @@ fn cpu_stress() -> FaultSpec {
             the service, which waits for the next scheduling period at each step of a \
             request."
             .to_owned(),
-        targets: every_service(),
+        targets: cpu_stress_targets(),
         intensity: Some(Intensity::new(
             "Number of busy threads in each pod, each asking for a whole core.",
             Unit::Workers,
@@ -700,10 +715,32 @@ mod tests {
     }
 
     #[test]
-    fn every_kind_can_target_the_three_services() {
+    fn every_kind_but_cpu_stress_can_target_the_three_services() {
         for spec in Catalogue::standard().faults() {
-            assert_eq!(spec.targets, Service::ALL, "{}", spec.kind);
+            if spec.kind == FaultKind::CpuStress {
+                assert_eq!(spec.targets, [Service::Tasks, Service::Notifier]);
+            } else {
+                assert_eq!(spec.targets, Service::ALL, "{}", spec.kind);
+            }
         }
+    }
+
+    #[test]
+    fn cpu_stress_on_the_gateway_is_refused() {
+        let refused = Catalogue::standard().validate(&attack(
+            FaultKind::CpuStress,
+            Service::Gateway,
+            Some(4),
+        ));
+
+        assert_eq!(
+            refused,
+            Err(AttackError::TargetNotAllowed {
+                kind: FaultKind::CpuStress,
+                target: Service::Gateway,
+                allowed: vec![Service::Tasks, Service::Notifier],
+            })
+        );
     }
 
     #[test]
@@ -929,11 +966,11 @@ mod tests {
 
         for (kind, bounds, _) in PARAMETERS {
             let validated = catalogue
-                .validate(&attack(kind, Service::Gateway, None))
+                .validate(&attack(kind, Service::Tasks, None))
                 .unwrap();
 
             assert_eq!(validated.kind(), kind);
-            assert_eq!(validated.target(), Service::Gateway);
+            assert_eq!(validated.target(), Service::Tasks);
             assert_eq!(validated.intensity(), Some(bounds.default), "{kind}");
         }
     }

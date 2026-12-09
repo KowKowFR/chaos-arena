@@ -410,8 +410,10 @@ async fn outcomes(cluster: &FakeCluster, calls: &[ToolArgs]) -> Vec<ToolOutcome>
 
 #[tokio::test]
 async fn no_observation_tool_reveals_the_fault() {
+    let catalogue = Catalogue::standard();
     for kind in FaultKind::ALL {
-        for target in Service::ALL {
+        let targets = catalogue.spec(kind).unwrap().targets.clone();
+        for target in targets {
             let symptoms_only = application();
             symptoms(&symptoms_only, kind, target).await;
             let everything = application();
