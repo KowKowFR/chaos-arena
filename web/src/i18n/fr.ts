@@ -1227,6 +1227,35 @@ export const fr: Messages = {
       seriesSeparator: " ; ",
     },
 
+    rounds: {
+      title: "Manches",
+      caption:
+        "Toutes les manches de cet affrontement. Ouvrez-en une pour la revoir pas à pas, avec son déroulé.",
+      columns: {
+        round: "Manche",
+        fault: "Panne",
+        red: "Red",
+        blue: "Blue",
+        winner: "Vainqueur",
+        detection: "Détection",
+        recovery: "Retour au vert",
+        attempts: "Diagnostics",
+        useless: "Actions inutiles",
+        cost: "Coût",
+      },
+      number: (round: number) => `Manche ${round}`,
+      replay: (round: number) => `Revoir la manche ${round}`,
+      fault: (fault: string, target: string) => `${fault} · ${target}`,
+      winners: { red: "Red", blue: "Blue" },
+      noWinner: "Sans vainqueur",
+      running: "En jeu",
+      baselines: {
+        random: "aléatoire",
+        runbook: "runbook",
+        other: "référence",
+      },
+    },
+
     takeaways: {
       title: "À retenir",
       gaps: "Là où les deux taux de résolution diffèrent le plus, panne par panne.",
