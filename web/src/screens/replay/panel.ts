@@ -147,17 +147,27 @@ export function stepPanel(
       };
     case "attack": {
       const attack = objectOf(step.attack);
-      const intensity = attack.intensity;
       const why = block(attack.justification).trim();
+      const line = (fault: Json) =>
+        t.attackLine(
+          plain(fault.kind),
+          plain(fault.target),
+          typeof fault.intensity === "number" &&
+            Number.isFinite(fault.intensity)
+            ? fault.intensity
+            : null,
+        );
+      // A combined attack carries its second fault in `second`.
+      const second =
+        typeof attack.second === "object" && attack.second !== null
+          ? objectOf(attack.second)
+          : null;
       return {
         type: "attack",
-        command: t.attackLine(
-          plain(attack.kind),
-          plain(attack.target),
-          typeof intensity === "number" && Number.isFinite(intensity)
-            ? intensity
-            : null,
-        ),
+        command:
+          second === null
+            ? line(attack)
+            : t.attackLines(line(attack), line(second)),
         why: why === "" ? null : why,
       };
     }

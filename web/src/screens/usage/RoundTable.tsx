@@ -1,6 +1,10 @@
 import { useId } from "react";
 import { messages } from "../../i18n/index.ts";
-import type { RoundSummary, UsageReport } from "../../types/index.ts";
+import {
+  faultsOf,
+  type RoundSummary,
+  type UsageReport,
+} from "../../types/index.ts";
 import { Badge, type BadgeTone } from "../../ui/Badge.tsx";
 import { Card } from "../../ui/Card.tsx";
 import { classNames } from "../../ui/classNames.ts";
@@ -15,7 +19,10 @@ const t = messages.usage;
 /** Red's attack, served once the round is finished; until then, hidden. */
 function faultOf(summary: RoundSummary): { text: string; known: boolean } {
   if (summary.attack !== null) {
-    return { text: t.faults[summary.attack.kind], known: true };
+    const text = faultsOf(summary.attack)
+      .map((fault) => t.faults[fault.kind])
+      .join(" + ");
+    return { text, known: true };
   }
   return {
     text:

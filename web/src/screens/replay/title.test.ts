@@ -28,6 +28,20 @@ describe("stepTitle", () => {
     ).toBe("Attaque · CPU saturé sur gateway");
   });
 
+  it("names both faults of a combined attack", () => {
+    const second = { kind: "http_error", target: "tasks", intensity: null };
+
+    expect(
+      stepTitle(
+        attackStep(4, {
+          kind: "cpu_stress",
+          target: "notifier",
+          second: second as never,
+        }),
+      ),
+    ).toBe("Attaque · CPU saturé sur notifier + Réponses en erreur sur tasks");
+  });
+
   it("calls an attack it cannot read an attack", () => {
     const step = { ...attackStep(4), attack: { kind: "", target: null } };
 

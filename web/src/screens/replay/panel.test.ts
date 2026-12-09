@@ -63,6 +63,22 @@ describe("stepPanel", () => {
     });
   });
 
+  it("prints both lines of a combined attack", () => {
+    expect(
+      stepPanel(
+        attackStep(4, {
+          second: { kind: "http_error", target: "tasks", intensity: null },
+        }),
+        true,
+      ),
+    ).toEqual({
+      type: "attack",
+      command:
+        "type=packet_loss target=notifier intensity=30 + type=http_error target=tasks",
+      why: "Blue often blames the wrong service.",
+    });
+  });
+
   it("has no panel for the end of the round, which is no call", () => {
     expect(stepPanel(finishedStep(300, "recovered"), true)).toBeNull();
   });

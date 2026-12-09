@@ -819,6 +819,40 @@ describe("Red's activity, sealed while the round is played", () => {
       /Latence réseau · notifier.*Blue missed two network faults out of six\./,
     );
     expect(rows("red")[2].querySelector(`.${styles.revealed}`)).not.toBeNull();
+    expect(rows("red")[2].querySelector(`.${styles.combined}`)).toBeNull();
+  });
+
+  it("reveals both faults of a combined attack when the round is over", async () => {
+    await openLive();
+    connect();
+    receive(
+      opened(1),
+      attack(2, undefined, {
+        kind: "http_error",
+        target: "tasks",
+        intensity: null,
+      }),
+    );
+    // Masked while the round is played: neither fault is on the card.
+    const page = screen.getByRole("region", { name: CARD.red }).outerHTML;
+    expect(page).not.toContain("http_error");
+
+    receive(finished(3));
+
+    const commands = Array.from(
+      rows("red")[0].querySelectorAll(`.${styles.command}`),
+      (command) => command.textContent,
+    );
+    expect(commands).toEqual([
+      "type=network_latency target=notifier intensity=600",
+      "type=http_error target=tasks",
+    ]);
+    expect(part(rows("red")[0], styles.claim)).toBe(
+      "Latence réseau · notifier + Réponses en erreur · tasks",
+    );
+    expect(part(rows("red")[0], styles.combined)).toBe(
+      "Attaque combinée : deux pannes à la fois",
+    );
   });
 });
 

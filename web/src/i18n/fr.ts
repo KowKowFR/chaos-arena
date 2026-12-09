@@ -578,6 +578,8 @@ export const fr: Messages = {
       revealHint: "Dévoilé à la fin de la manche.",
       none: "aucune attaque enregistrée",
       attack: (fault: string, target: string) => `${fault} · ${target}`,
+      combined: (first: string, second: string) => `${first} + ${second}`,
+      combinedLabel: "Attaque combinée : deux pannes à la fois",
     },
     faults: { ...FAULTS },
 
@@ -1128,6 +1130,7 @@ export const fr: Messages = {
         detection: "Médiane de détection",
         recovery: "Médiane de rétablissement",
         cost: "Coût",
+        combined: "Attaques combinées",
       },
       count: (won: number, of: number) => `${won} / ${of}`,
       countSpoken: (won: number, of: number) => `${won} sur ${of}`,
@@ -1289,6 +1292,10 @@ export const fr: Messages = {
         attack:
           "Les chiffres de Blue IA face au Red aléatoire. Avantage : le Red qui a limité Blue à la plus faible part de manches résolues ; un tiret quand un type de panne n'a pas été joué dans les deux confrontations.",
       },
+      combined: (attacks: number) =>
+        attacks === 1
+          ? "1 attaque combinée compte dans la ligne de chacune de ses deux pannes."
+          : `${count(attacks)} attaques combinées comptent dans la ligne de chacune de leurs deux pannes.`,
       advantages: {
         defence: { subject: "Blue IA", reference: "Runbook", tie: "Égalité" },
         attack: { subject: "Red IA", reference: "Aléatoire", tie: "Égalité" },
@@ -1370,6 +1377,12 @@ export const fr: Messages = {
     titles: {
       attack: (fault: string, target: string) =>
         `Attaque · ${fault} sur ${target}`,
+      attackCombined: (
+        fault: string,
+        target: string,
+        second: string,
+        secondTarget: string,
+      ) => `Attaque · ${fault} sur ${target} + ${second} sur ${secondTarget}`,
       attackUnknown: "Attaque",
       about: (label: string, target: string) => `${label} · ${target}`,
       promql: "Requête Prometheus",
@@ -1446,6 +1459,7 @@ export const fr: Messages = {
         intensity === null
           ? `type=${kind} target=${target}`
           : `type=${kind} target=${target} intensity=${intensity}`,
+      attackLines: (first: string, second: string) => `${first} + ${second}`,
       why: (text: string) => `pourquoi : ${text}`,
       applied: "acceptée et appliquée",
       running: "en cours…",

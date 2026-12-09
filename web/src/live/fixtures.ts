@@ -1,6 +1,7 @@
 // Events for the tests of the live store. Not part of the app.
 import type {
   EventPayload,
+  Fault,
   Round,
   RoundId,
   Side,
@@ -82,7 +83,7 @@ export function text(
   );
 }
 
-export function attack(seq: number, envelope?: Envelope) {
+export function attack(seq: number, envelope?: Envelope, second?: Fault) {
   return event(
     seq,
     {
@@ -92,6 +93,7 @@ export function attack(seq: number, envelope?: Envelope) {
         target: "notifier",
         intensity: 600,
         justification: "Blue missed two network faults out of six.",
+        ...(second === undefined ? {} : { second }),
       },
     },
     envelope,

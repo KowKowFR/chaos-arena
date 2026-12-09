@@ -14,6 +14,7 @@ import { Badge } from "../../../ui/Badge.tsx";
 import { Card } from "../../../ui/Card.tsx";
 import { classNames } from "../../../ui/classNames.ts";
 import { VisuallyHidden } from "../../../ui/VisuallyHidden.tsx";
+import { faultsOf } from "../../../types/index.ts";
 import { ServiceCards } from "./ServiceCards.tsx";
 import { TrafficDiagram } from "./TrafficDiagram.tsx";
 import styles from "./TrafficMap.module.css";
@@ -101,7 +102,9 @@ export function TrafficMap() {
         <TrafficDiagram
           traffic={traffic}
           animated={traffic.sampled && !stale && !reducedMotion}
-          attacked={attack?.target ?? null}
+          attacked={
+            attack === null ? [] : faultsOf(attack).map((fault) => fault.target)
+          }
           label={describeTraffic(hasRound, traffic, stale, attack)}
         />
       </div>

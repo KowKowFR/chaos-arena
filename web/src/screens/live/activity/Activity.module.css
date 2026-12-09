@@ -338,6 +338,13 @@
   font-weight: 600;
 }
 
+/* Under the claim of a combined attack: two faults at once. */
+.combined {
+  margin: 0;
+  color: var(--mu);
+  font-size: 12px;
+}
+
 .evidence {
   display: grid;
   gap: 4px;

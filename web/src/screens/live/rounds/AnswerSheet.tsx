@@ -4,7 +4,7 @@ import {
   selectRevealedAttack,
   useLive,
 } from "../../../live/index.ts";
-import type { RoundId } from "../../../types/index.ts";
+import { faultsOf, type RoundId } from "../../../types/index.ts";
 import { classNames } from "../../../ui/classNames.ts";
 import { VisuallyHidden } from "../../../ui/VisuallyHidden.tsx";
 import styles from "./RoundsStrip.module.css";
@@ -17,7 +17,8 @@ const t = messages.live.answerSheet;
  * While the round is played the chip holds a fixed word under a blur: the
  * attack is read through `selectRevealedAttack`, which answers nothing until
  * the round is finished, so it is neither rendered nor in the DOM. When the
- * round finishes the chip shows the fault and its target, and the blur lifts.
+ * round finishes the chip shows the fault and its target (both faults of a
+ * combined attack), and the blur lifts.
  *
  * The "Reveal" button of the mockup lets a spectator look before the end.
  * The live store rules that out, so the button is shown disabled while the
@@ -29,7 +30,10 @@ export function AnswerSheet({ roundId }: { roundId: RoundId }) {
 
   let content: string = t.hidden;
   if (attack !== null) {
-    content = t.attack(messages.live.faults[attack.kind], attack.target);
+    const [first, second] = faultsOf(attack).map((fault) =>
+      t.attack(messages.live.faults[fault.kind], fault.target),
+    );
+    content = second === undefined ? first : t.combined(first, second);
   } else if (finished) {
     content = t.none;
   }

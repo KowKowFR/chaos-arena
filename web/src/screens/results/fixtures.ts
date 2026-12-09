@@ -235,6 +235,7 @@ export function matchup({
       attacks_by_target: {},
       favourite_target: null,
       ineffective_attacks: 0,
+      combined_attacks: 0,
       ...red_,
     },
     usage: { red: NO_USAGE, blue: NO_USAGE, total: NO_USAGE },
