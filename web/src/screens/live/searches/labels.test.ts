@@ -25,12 +25,12 @@ describe("inline", () => {
 
 describe("reasonLabel", () => {
   it.each([
-    ["tool_not_allowed", "tool not allowed"],
-    ["invalid_arguments", "invalid arguments"],
-    ["out_of_bounds", "out of bounds"],
-    ["call_budget_exhausted", "call budget exhausted"],
-    ["action_limit_reached", "action limit reached"],
-    ["attempts_exhausted", "no diagnosis attempt left"],
+    ["tool_not_allowed", "outil non autorisé"],
+    ["invalid_arguments", "arguments invalides"],
+    ["out_of_bounds", "hors limites"],
+    ["call_budget_exhausted", "budget d'appels épuisé"],
+    ["action_limit_reached", "limite d'actions atteinte"],
+    ["attempts_exhausted", "plus aucune tentative de diagnostic"],
   ])("words %s as %s", (reason, label) => {
     expect(reasonLabel(reason)).toBe(label);
   });
@@ -45,29 +45,29 @@ describe("reasonLabel", () => {
 describe("gradeLabel", () => {
   it("words the three grades, and reads an unknown one from its name", () => {
     expect(gradeLabel("correct")).toBe("correct");
-    expect(gradeLabel("partial")).toBe("partial");
-    expect(gradeLabel("wrong")).toBe("wrong");
+    expect(gradeLabel("partial")).toBe("partiel");
+    expect(gradeLabel("wrong")).toBe("faux");
     expect(gradeLabel("half_right")).toBe("half right");
   });
 });
 
 describe("faultLabel", () => {
   it("uses the label of the fault, or its name when it has none", () => {
-    expect(faultLabel("network_latency")).toBe("Network latency");
-    expect(faultLabel("scale_to_zero")).toBe("Service stopped");
+    expect(faultLabel("network_latency")).toBe("Latence réseau");
+    expect(faultLabel("scale_to_zero")).toBe("Service arrêté");
     expect(faultLabel("disk_full")).toBe("disk full");
   });
 });
 
 describe("attemptsLeftLabel", () => {
   it("counts the attempts left", () => {
-    expect(attemptsLeftLabel(2)).toBe("2 attempts left");
-    expect(attemptsLeftLabel(1)).toBe("1 attempt left");
-    expect(attemptsLeftLabel(0)).toBe("no attempt left");
+    expect(attemptsLeftLabel(2)).toBe("2 tentatives restantes");
+    expect(attemptsLeftLabel(1)).toBe("1 tentative restante");
+    expect(attemptsLeftLabel(0)).toBe("plus aucune tentative");
   });
 
   it("takes anything else as none", () => {
-    expect(attemptsLeftLabel(-1)).toBe("no attempt left");
-    expect(attemptsLeftLabel(undefined)).toBe("no attempt left");
+    expect(attemptsLeftLabel(-1)).toBe("plus aucune tentative");
+    expect(attemptsLeftLabel(undefined)).toBe("plus aucune tentative");
   });
 });

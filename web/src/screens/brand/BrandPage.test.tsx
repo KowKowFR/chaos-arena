@@ -7,13 +7,13 @@ describe("BrandPage", () => {
     render(<BrandPage />);
 
     expect(
-      screen.getByRole("heading", { level: 1, name: "Brand" }),
+      screen.getByRole("heading", { level: 1, name: "Charte" }),
     ).toBeInTheDocument();
-    expect(screen.getByRole("region", { name: "Colors" })).toHaveTextContent(
+    expect(screen.getByRole("region", { name: "Couleurs" })).toHaveTextContent(
       "--bg",
     );
     expect(
-      screen.getByRole("region", { name: "Typography" }),
+      screen.getByRole("region", { name: "Typographie" }),
     ).toHaveTextContent("Geist Mono");
   });
 });

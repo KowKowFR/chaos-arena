@@ -42,7 +42,8 @@ function after(values: Values): TrafficState {
 }
 
 const EMPTY = trafficState([], Infinity);
-const TOPOLOGY = "gateway calls tasks; tasks calls notifier and PostgreSQL.";
+const TOPOLOGY =
+  "gateway appelle tasks ; tasks appelle notifier et PostgreSQL.";
 
 describe("formats", () => {
   it("round milliseconds", () => {
@@ -58,11 +59,11 @@ describe("formats", () => {
   });
 
   it("write a ratio as a percentage with one decimal at most", () => {
-    expect(formatPercent(0.002)).toBe("0.2%");
-    expect(formatPercent(0.041)).toBe("4.1%");
-    expect(formatPercent(0.3)).toBe("30%");
-    expect(formatPercent(1)).toBe("100%");
-    expect(formatPercent(0)).toBe("0%");
+    expect(formatPercent(0.002)).toBe("0,2 %");
+    expect(formatPercent(0.041)).toBe("4,1 %");
+    expect(formatPercent(0.3)).toBe("30 %");
+    expect(formatPercent(1)).toBe("100 %");
+    expect(formatPercent(0)).toBe("0 %");
   });
 });
 
@@ -87,10 +88,10 @@ describe("trafficNote", () => {
 describe("describeTraffic", () => {
   it("names the calls and says there is no round or no reading", () => {
     expect(describeTraffic(false, EMPTY, false, null)).toBe(
-      `${TOPOLOGY} No round in progress.`,
+      `${TOPOLOGY} Aucune manche en cours.`,
     );
     expect(describeTraffic(true, EMPTY, false, null)).toBe(
-      `${TOPOLOGY} No reading yet.`,
+      `${TOPOLOGY} Aucune mesure pour l'instant.`,
     );
   });
 
@@ -98,11 +99,11 @@ describe("describeTraffic", () => {
     expect(describeTraffic(true, after(CALM), false, null)).toBe(
       [
         TOPOLOGY,
-        "gateway: p95 120 ms, normal.",
-        "tasks: p95 98 ms, normal.",
-        "notifier: p95 31 ms, normal.",
-        "Gateway error rate: 0.2%, normal.",
-        "PostgreSQL has no metrics in this stream.",
+        "gateway : p95 120 ms, normal.",
+        "tasks : p95 98 ms, normal.",
+        "notifier : p95 31 ms, normal.",
+        "Taux d'erreur de la gateway : 0,2 %, normal.",
+        "PostgreSQL n'a pas de métriques dans ce flux.",
       ].join(" "),
     );
   });
@@ -116,14 +117,14 @@ describe("describeTraffic", () => {
     );
 
     expect(text).toContain(
-      "gateway: p95 660 ms, slow, 540 ms above its calm median.",
+      "gateway : p95 660 ms, lent, 540 ms au-dessus de sa médiane au calme.",
     );
     expect(text).toContain(
-      "tasks: p95 640 ms, slow, 542 ms above its calm median.",
+      "tasks : p95 640 ms, lent, 542 ms au-dessus de sa médiane au calme.",
     );
-    expect(text).toContain("notifier: p95 31 ms, normal.");
+    expect(text).toContain("notifier : p95 31 ms, normal.");
     expect(text).toContain(
-      "Gateway error rate: 4.1%, high, its calm median was 0.2%.",
+      "Taux d'erreur de la gateway : 4,1 %, élevé, sa médiane au calme était de 0,2 %.",
     );
   });
 
@@ -134,9 +135,9 @@ describe("describeTraffic", () => {
       false,
       null,
     );
-    expect(silent).toContain("tasks: silent, it reports no latency.");
-    expect(silent).toContain("notifier: silent, it reports no latency.");
-    expect(silent).toContain("Gateway error rate: no value.");
+    expect(silent).toContain("tasks : muet, il ne remonte aucune latence.");
+    expect(silent).toContain("notifier : muet, il ne remonte aucune latence.");
+    expect(silent).toContain("Taux d'erreur de la gateway : aucune valeur.");
 
     const unrated = describeTraffic(
       true,
@@ -144,13 +145,15 @@ describe("describeTraffic", () => {
       false,
       null,
     );
-    expect(unrated).toContain("tasks: p95 98 ms, not rated.");
-    expect(unrated).toContain("Gateway error rate: 0.2%, not rated.");
+    expect(unrated).toContain("tasks : p95 98 ms, non évalué.");
+    expect(unrated).toContain(
+      "Taux d'erreur de la gateway : 0,2 %, non évalué.",
+    );
   });
 
   it("says first that a stale reading is the last one received", () => {
     expect(describeTraffic(true, after(CALM), true, null)).toContain(
-      `${TOPOLOGY} No new reading for 10 seconds; this is the last one. gateway:`,
+      `${TOPOLOGY} Aucune nouvelle mesure depuis 10 secondes ; voici la dernière. gateway :`,
     );
   });
 
@@ -163,7 +166,7 @@ describe("describeTraffic", () => {
         kind: "network_latency",
         target: "tasks",
       }),
-    ).toMatch(/Red attacked tasks: Network latency\.$/);
+    ).toMatch(/Red a attaqué tasks : Latence réseau\.$/);
   });
 });
 
@@ -176,7 +179,7 @@ describe("announceTraffic", () => {
     expect(
       announceTraffic(after({ gateway: 660, tasks: 640, errors: 0.3 })),
     ).toBe(
-      "gateway: slow. tasks: slow. notifier: silent. Gateway errors: high.",
+      "gateway : lent. tasks : lent. notifier : muet. Erreurs de la gateway : élevé.",
     );
   });
 
@@ -187,7 +190,7 @@ describe("announceTraffic", () => {
     );
 
     expect(first).toBe(
-      "gateway: normal. tasks: slow. notifier: normal. Gateway errors: normal.",
+      "gateway : normal. tasks : lent. notifier : normal. Erreurs de la gateway : normal.",
     );
     expect(second).toBe(first);
   });

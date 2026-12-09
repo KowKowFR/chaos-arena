@@ -34,7 +34,7 @@ import styles from "./TrafficMap.module.css";
 /** Opens the screen in the real shell, then hands the time to the test. */
 async function openLive() {
   renderApp("/live");
-  await screen.findByRole("heading", { level: 1, name: "Live" });
+  await screen.findByRole("heading", { level: 1, name: "En direct" });
   await act(async () => {});
   vi.useFakeTimers();
 }
@@ -128,7 +128,8 @@ function attacked(data?: Partial<Attack>): LiveEvent[] {
   ];
 }
 
-const block = () => screen.getByRole("region", { name: "Service traffic map" });
+const block = () =>
+  screen.getByRole("region", { name: "Carte du trafic des services" });
 const diagram = () => within(block()).getByRole("img");
 const note = () => block().querySelector("[data-note]") as HTMLElement;
 const announcement = () =>
@@ -169,30 +170,32 @@ describe("TrafficMap, with nothing to show", () => {
     expect(
       within(block()).getByRole("heading", {
         level: 2,
-        name: "Service traffic map",
+        name: "Carte du trafic des services",
       }),
     ).toBeInTheDocument();
     expect(block().tagName).toBe("SECTION");
-    expect(within(block()).queryByText("Not built yet.")).toBeNull();
+    expect(within(block()).queryByText("Pas encore construit.")).toBeNull();
   });
 
   it("draws the services without traffic or numbers when there is no round", async () => {
     await openLive();
 
     expect(diagram()).toHaveAccessibleName(
-      "gateway calls tasks; tasks calls notifier and PostgreSQL. No round in progress.",
+      "gateway appelle tasks ; tasks appelle notifier et PostgreSQL. Aucune manche en cours.",
     );
     expect(diagram()).toHaveAttribute("data-flow", "static");
     expect(diagram().querySelectorAll("circle")).toHaveLength(0);
     for (const name of ["gateway", "tasks", "notifier"] as const) {
       expect(node(name)).toHaveAttribute("data-status", "unknown");
-      expect(card(name)).toHaveTextContent(new RegExp(`^${name} p95–no value`));
+      expect(card(name)).toHaveTextContent(
+        new RegExp(`^${name} p95–aucune valeur`),
+      );
     }
     expect(within(diagram()).getByText("postgres")).toBeInTheDocument();
     expect(edgeLabel("gateway-tasks")).toBeNull();
     expect(edgeLabel("tasks-notifier")).toBeNull();
-    expect(errorRate()).toHaveTextContent(/^errors –$/);
-    expect(note()).toHaveTextContent(/^No round in progress\.$/);
+    expect(errorRate()).toHaveTextContent(/^erreurs –$/);
+    expect(note()).toHaveTextContent(/^Aucune manche en cours\.$/);
     expect(announcement()).toHaveTextContent(/^$/);
     // Nothing of the mockup's sample numbers.
     for (const text of ["req/s", "+600 ms", "12 ms", "660", "640"]) {
@@ -206,9 +209,9 @@ describe("TrafficMap, with nothing to show", () => {
     receive(opened(1));
 
     expect(note()).toHaveTextContent(
-      /^Waiting for the first reading of the round\.$/,
+      /^En attente de la première mesure de la manche\.$/,
     );
-    expect(diagram()).toHaveAccessibleName(/No reading yet\.$/);
+    expect(diagram()).toHaveAccessibleName(/Aucune mesure pour l'instant\.$/);
     expect(diagram().querySelectorAll("circle")).toHaveLength(0);
     expect(card("tasks")).toHaveAttribute("data-status", "unknown");
   });
@@ -218,7 +221,7 @@ describe("TrafficMap, with nothing to show", () => {
 
     act(() => FakeEventSource.latest.failWithHttpError());
 
-    expect(note()).toHaveTextContent(/^No round in progress\.$/);
+    expect(note()).toHaveTextContent(/^Aucune manche en cours\.$/);
     expect(diagram()).toHaveAttribute("data-flow", "static");
   });
 });
@@ -229,12 +232,12 @@ describe("TrafficMap, as slo.sample events arrive", () => {
 
     receive(opened(1), sample(2, 0));
 
-    expect(card("gateway")).toHaveTextContent(/^gateway p95120 msnot rated$/);
-    expect(card("tasks")).toHaveTextContent(/^tasks p9598 msnot rated$/);
-    expect(card("notifier")).toHaveTextContent(/^notifier p9531 msnot rated$/);
-    expect(errorRate()).toHaveTextContent(/^errors 0\.2%$/);
+    expect(card("gateway")).toHaveTextContent(/^gateway p95120 msnon évalué$/);
+    expect(card("tasks")).toHaveTextContent(/^tasks p9598 msnon évalué$/);
+    expect(card("notifier")).toHaveTextContent(/^notifier p9531 msnon évalué$/);
+    expect(errorRate()).toHaveTextContent(/^erreurs 0,2 %$/);
     expect(note()).toHaveTextContent(
-      /^No calm baseline yet: values are shown, not rated\.$/,
+      /^Pas encore de référence au calme : les valeurs sont affichées, pas évaluées\.$/,
     );
     // Traffic is reported: the dots flow, in blue, on both calls.
     expect(diagram()).toHaveAttribute("data-flow", "animated");
@@ -257,16 +260,16 @@ describe("TrafficMap, as slo.sample events arrive", () => {
     expect(edge("gateway-tasks")).not.toHaveClass(styles.slow);
     expect(edgeLabel("gateway-tasks")).toBeNull();
     expect(note()).toHaveTextContent(
-      /^EstimateSlow, in red: a p95 well above its median of the calm phase\.$/,
+      /^EstimationLent, en rouge : un p95 nettement au-dessus de sa médiane de la phase de calme\.$/,
     );
     expect(diagram()).toHaveAccessibleName(
       [
-        "gateway calls tasks; tasks calls notifier and PostgreSQL.",
-        "gateway: p95 120 ms, normal.",
-        "tasks: p95 98 ms, normal.",
-        "notifier: p95 31 ms, normal.",
-        "Gateway error rate: 0.2%, normal.",
-        "PostgreSQL has no metrics in this stream.",
+        "gateway appelle tasks ; tasks appelle notifier et PostgreSQL.",
+        "gateway : p95 120 ms, normal.",
+        "tasks : p95 98 ms, normal.",
+        "notifier : p95 31 ms, normal.",
+        "Taux d'erreur de la gateway : 0,2\u00a0%, normal.",
+        "PostgreSQL n'a pas de métriques dans ce flux.",
       ].join(" "),
     );
   });
@@ -296,12 +299,12 @@ describe("TrafficMap, as slo.sample events arrive", () => {
 
     expect(card("tasks")).toHaveClass(styles.statSlow);
     expect(card("tasks")).toHaveTextContent(
-      /^tasks p95640 msslow \+542 ms above its calm median$/,
+      /^tasks p95640 mslent \+542 ms au-dessus de sa médiane au calme$/,
     );
-    expect(card("gateway")).toHaveTextContent(/660 msslow \+540 ms/);
+    expect(card("gateway")).toHaveTextContent(/660 mslent \+540 ms/);
     expect(card("notifier")).toHaveTextContent(/31 msnormal$/);
     expect(diagram()).toHaveAccessibleName(
-      /tasks: p95 640 ms, slow, 542 ms above its calm median\./,
+      /tasks : p95 640 ms, lent, 542 ms au-dessus de sa médiane au calme\./,
     );
   });
 
@@ -345,10 +348,12 @@ describe("TrafficMap, as slo.sample events arrive", () => {
     expect(edge("tasks-notifier").querySelector(`.${styles.chevron}`)).not.toBe(
       null,
     );
-    expect(edgeLabel("tasks-notifier")).toHaveTextContent(/^no data$/);
-    expect(card("notifier")).toHaveTextContent(/^notifier p95–no valuesilent$/);
+    expect(edgeLabel("tasks-notifier")).toHaveTextContent(/^aucune donnée$/);
+    expect(card("notifier")).toHaveTextContent(
+      /^notifier p95–aucune valeurmuet$/,
+    );
     expect(diagram()).toHaveAccessibleName(
-      /notifier: silent, it reports no latency\./,
+      /notifier : muet, il ne remonte aucune latence\./,
     );
     // The other call still flows.
     expect(dots("gateway-tasks")).toHaveLength(3);
@@ -369,10 +374,10 @@ describe("TrafficMap, as slo.sample events arrive", () => {
 
     for (const name of ["gateway", "tasks", "notifier"] as const) {
       expect(node(name)).toHaveClass(styles.silent);
-      expect(card(name)).toHaveTextContent(/–no valuesilent$/);
+      expect(card(name)).toHaveTextContent(/–aucune valeurmuet$/);
     }
     expect(diagram().querySelectorAll("circle")).toHaveLength(0);
-    expect(errorRate()).toHaveTextContent(/^errors –$/);
+    expect(errorRate()).toHaveTextContent(/^erreurs –$/);
     expect(errorRate()).toHaveAttribute("data-errors", "silent");
   });
 
@@ -382,13 +387,13 @@ describe("TrafficMap, as slo.sample events arrive", () => {
 
     receive(sample(8, 8, { gateway: 4, tasks: null, errors: 1 }));
 
-    expect(errorRate()).toHaveTextContent(/^errors 100% · high$/);
+    expect(errorRate()).toHaveTextContent(/^erreurs 100 % · élevé$/);
     expect(errorRate()).toHaveClass(styles.readoutHigh);
     expect(node("gateway")).toHaveAttribute("data-status", "ok");
     expect(node("gateway")).toHaveAttribute("data-errors", "high");
     expect(node("gateway")).toHaveClass(styles.slow);
     expect(diagram()).toHaveAccessibleName(
-      /Gateway error rate: 100%, high, its calm median was 0\.2%\./,
+      /Taux d'erreur de la gateway : 100\u00a0%, élevé, sa médiane au calme était de 0,2\u00a0%\./,
     );
   });
 
@@ -399,8 +404,8 @@ describe("TrafficMap, as slo.sample events arrive", () => {
     receive(opened(10, ROUND_8, 8));
 
     expect(edge("gateway-tasks")).toHaveAttribute("data-status", "unknown");
-    expect(card("tasks")).toHaveTextContent(/^tasks p95–no value/);
-    expect(note()).toHaveTextContent(/^Waiting for the first reading/);
+    expect(card("tasks")).toHaveTextContent(/^tasks p95–aucune valeur/);
+    expect(note()).toHaveTextContent(/^En attente de la première mesure/);
   });
 });
 
@@ -409,7 +414,7 @@ describe("TrafficMap, for a screen reader", () => {
     await openLive();
     receive(...calm());
     const calmText =
-      "gateway: normal. tasks: normal. notifier: normal. Gateway errors: normal.";
+      "gateway : normal. tasks : normal. notifier : normal. Erreurs de la gateway : normal.";
     expect(announcement()).toHaveAttribute("aria-live", "polite");
     expect(announcement()).toHaveTextContent(calmText);
     const said = announcement().querySelector("span")?.firstChild;
@@ -422,7 +427,7 @@ describe("TrafficMap, for a screen reader", () => {
 
     receive(attack(6, 7), sample(7, 8, { tasks: 640 }));
     expect(announcement()).toHaveTextContent(
-      "gateway: normal. tasks: slow. notifier: normal. Gateway errors: normal.",
+      "gateway : normal. tasks : lent. notifier : normal. Erreurs de la gateway : normal.",
     );
   });
 
@@ -448,11 +453,13 @@ describe("TrafficMap, when readings stop", () => {
     expect(diagram().querySelectorAll("circle")).toHaveLength(0);
     expect(chevrons()).toHaveLength(2);
     expect(note()).toHaveTextContent(
-      /^No new reading for 10 s\. This is the last one\.$/,
+      /^Aucune nouvelle mesure depuis 10 s\. Voici la dernière\.$/,
     );
-    expect(announcement()).toHaveTextContent(/^No new reading for 10 s\./);
+    expect(announcement()).toHaveTextContent(
+      /^Aucune nouvelle mesure depuis 10 s\./,
+    );
     expect(diagram()).toHaveAccessibleName(
-      /No new reading for 10 seconds; this is the last one\. gateway:/,
+      /Aucune nouvelle mesure depuis 10 secondes ; voici la dernière\. gateway :/,
     );
     // The last state stays readable.
     expect(edge("gateway-tasks")).toHaveClass(styles.slow);
@@ -470,7 +477,7 @@ describe("TrafficMap, when readings stop", () => {
 
     expect(diagram()).toHaveAttribute("data-flow", "animated");
     expect(dots("gateway-tasks")).toHaveLength(3);
-    expect(note()).toHaveTextContent(/^Estimate/);
+    expect(note()).toHaveTextContent(/^Estimation/);
   });
 
   it("does not freeze while samples keep coming", async () => {
@@ -490,12 +497,12 @@ describe("TrafficMap, Red's attack", () => {
   /** What an attack could be recognized by, the names of services aside. */
   const SECRETS = [
     "network_latency",
-    "Network latency",
+    "Latence réseau",
     "pod_kill",
-    "Pod killed",
+    "Pod tué",
     "600",
     "Blue missed",
-    "attacked",
+    "attaqué",
     "Red",
   ];
 
@@ -538,11 +545,11 @@ describe("TrafficMap, Red's attack", () => {
     receive(finished(9));
 
     expect(node("tasks")).toHaveAttribute("data-attacked", "true");
-    expect(node("tasks")).toHaveTextContent(/^tasksattacked$/);
+    expect(node("tasks")).toHaveTextContent(/^tasksattaqué$/);
     expect(node("gateway")).not.toHaveAttribute("data-attacked");
     expect(node("notifier")).not.toHaveAttribute("data-attacked");
     expect(diagram()).toHaveAccessibleName(
-      /Red attacked tasks: Network latency\.$/,
+      /Red a attaqué tasks : Latence réseau\.$/,
     );
     // What the samples said is not rewritten by the answer.
     expect(edge("gateway-tasks")).toHaveClass(styles.slow);
@@ -585,8 +592,8 @@ describe("TrafficMap, motion", () => {
     expect(edge("gateway-tasks")).toHaveClass(styles.slow);
     expect(edgeLabel("gateway-tasks")).toHaveTextContent(/^\+542 ms$/);
     expect(node("tasks")).toHaveClass(styles.slow);
-    expect(card("tasks")).toHaveTextContent(/640 msslow \+542 ms/);
-    expect(note()).toHaveTextContent(/^Estimate/);
+    expect(card("tasks")).toHaveTextContent(/640 mslent \+542 ms/);
+    expect(note()).toHaveTextContent(/^Estimation/);
   });
 
   it("follows the system setting while the page is open", async () => {

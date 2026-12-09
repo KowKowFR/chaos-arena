@@ -11,6 +11,12 @@ export const en = {
     tagline: "Red injects faults, Blue fixes them, the referee keeps score.",
   },
 
+  // Punctuation that components put between two pieces of text, where the
+  // languages differ: French puts a space before a colon.
+  punctuation: {
+    colon: ": ",
+  },
+
   theme: {
     // Accessible name of the icon-only toggle; its pressed state says whether dark is on.
     darkToggle: "Dark theme",

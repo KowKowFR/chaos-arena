@@ -53,7 +53,7 @@ function Result({ result }: { result: PanelResult }) {
         <>
           <span className={classNames(styles.line, GRADE_CLASS[result.tone])}>
             <span className={styles.label}>{result.grade}</span>
-            {": "}
+            {messages.punctuation.colon}
             {result.detail}
           </span>
           {result.output !== "" && (
