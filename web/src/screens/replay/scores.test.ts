@@ -53,7 +53,7 @@ describe("barWidth", () => {
 describe("formatPoints", () => {
   it("prints points with a sign and thousands separators", () => {
     expect(formatPoints(135)).toBe("135");
-    expect(formatPoints(1250)).toBe("1,250");
+    expect(formatPoints(1250)).toBe("1\u202f250");
     expect(formatPoints(-10)).toBe("-10");
   });
 });

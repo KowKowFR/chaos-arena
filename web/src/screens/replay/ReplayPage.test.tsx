@@ -47,7 +47,7 @@ async function openReplay(log: RoundLog = LOST, search = "") {
   const router = renderApp(`${replayPath(log.summary.round.id)}${search}`, {
     api,
   });
-  await screen.findByRole("region", { name: "Round playback" }, OPEN);
+  await screen.findByRole("region", { name: "Lecture de la manche" }, OPEN);
   return { api, router };
 }
 
@@ -60,22 +60,23 @@ async function openWith(given: Answer) {
 }
 
 const title = () => screen.getByRole("heading", { level: 1 });
-const player = () => screen.getByRole("region", { name: "Round playback" });
+const player = () =>
+  screen.getByRole("region", { name: "Lecture de la manche" });
 const button = (name: string) => within(player()).getByRole("button", { name });
-const playButton = () => button("Play");
+const playButton = () => button("Lecture");
 const stepList = () =>
-  within(player()).getByRole("list", { name: "Steps of the round" });
+  within(player()).getByRole("list", { name: "Étapes de la manche" });
 const pills = () => within(stepList()).getAllByRole("button");
 const pillNames = () =>
   pills().map((pill) => pill.getAttribute("aria-label") ?? "");
 const currentPills = () =>
   pills().filter((pill) => pill.getAttribute("aria-current") === "step");
-/** "Step 3 of 6", as the player prints it. */
+/** "Étape 3 sur 6", as the player prints it. */
 const counter = () =>
   within(player()).getByText(
     (_, element) =>
       element?.tagName === "SPAN" &&
-      /^Step \d+ of \d+$/.test(element.textContent ?? ""),
+      /^Étape \d+ sur \d+$/.test(element.textContent ?? ""),
   ).textContent;
 const announced = () => within(player()).getByRole("status").textContent;
 /** The step card: the region titled by the step, before the side cards. */
@@ -93,14 +94,14 @@ const stepTitle = () =>
 const panel = () =>
   Array.from(stepCard().querySelectorAll("pre"), (pre) => pre.textContent);
 const points = () =>
-  within(screen.getByRole("region", { name: "Points at this step" }))
+  within(screen.getByRole("region", { name: "Points à cette étape" }))
     .getAllByRole("listitem")
     .map((item) => [
       item.textContent,
       item.querySelector<HTMLElement>('[aria-hidden="true"] > div')?.style
         .width,
     ]);
-const analysis = () => screen.getByRole("region", { name: "Analysis" });
+const analysis = () => screen.getByRole("region", { name: "Analyse" });
 
 /** Runs the clock of fake timers by `ms`, and what it sets off. */
 async function advance(ms: number) {
@@ -108,12 +109,12 @@ async function advance(ms: number) {
 }
 
 const LOST_PILLS = [
-  "01:04, Red: Attack · Packet loss on notifier",
-  "01:41, Blue: Prometheus query",
-  "02:32, Blue: Restart · tasks",
-  "03:10, Blue: Diagnosis 1 · Packet loss on tasks",
-  "05:20, Blue: Diagnosis 2 · Network latency on tasks",
-  "06:04, Referee: Round finished · No correct diagnosis in time",
+  "01:04, Red : Attaque · Perte de paquets sur notifier",
+  "01:41, Blue : Requête Prometheus",
+  "02:32, Blue : Redémarrage · tasks",
+  "03:10, Blue : Diagnostic 1 · Perte de paquets sur tasks",
+  "05:20, Blue : Diagnostic 2 · Latence réseau sur tasks",
+  "06:04, Arbitre : Manche terminée · Pas de diagnostic correct à temps",
 ];
 
 describe("ReplayPage, a finished round", () => {
@@ -128,10 +129,10 @@ describe("ReplayPage, a finished round", () => {
   it("titles the round by how it ended, with the winner and the fault", async () => {
     await openReplay();
 
-    expect(title()).toHaveTextContent("Why Blue lost this round");
-    expect(screen.getByText("Replay · Round 02")).toBeInTheDocument();
-    expect(screen.getByText("Won by Red")).toBeInTheDocument();
-    expect(screen.getByText("Packet loss · notifier")).toBeInTheDocument();
+    expect(title()).toHaveTextContent("Pourquoi Blue a perdu cette manche");
+    expect(screen.getByText("Replay · Manche 02")).toBeInTheDocument();
+    expect(screen.getByText("Gagnée par Red")).toBeInTheDocument();
+    expect(screen.getByText("Perte de paquets · notifier")).toBeInTheDocument();
     expect(document.title).toBe("Replay · Chaos Arena");
   });
 
@@ -139,19 +140,19 @@ describe("ReplayPage, a finished round", () => {
     await openReplay();
 
     expect(
-      screen.getByRole("link", { name: "Tournament results" }),
+      screen.getByRole("link", { name: "Résultats du tournoi" }),
     ).toHaveAttribute("href", resultsPath(TOURNAMENT_ID));
   });
 
   it("opens paused on the first step of six", async () => {
     await openReplay();
 
-    expect(counter()).toBe("Step 1 of 6");
+    expect(counter()).toBe("Étape 1 sur 6");
     expect(player()).toHaveTextContent("01:04 / 10:00");
-    expect(player()).toHaveTextContent("Round clock 01:04 of 10:00");
+    expect(player()).toHaveTextContent("Chrono de la manche 01:04 sur 10:00");
     expect(playButton()).toHaveAttribute("aria-pressed", "false");
-    expect(button("Previous step")).toHaveAttribute("aria-disabled", "true");
-    expect(button("Next step")).not.toHaveAttribute("aria-disabled");
+    expect(button("Étape précédente")).toHaveAttribute("aria-disabled", "true");
+    expect(button("Étape suivante")).not.toHaveAttribute("aria-disabled");
   });
 
   it("lists the steps, each named by its time, its actor and its title", async () => {
@@ -174,71 +175,73 @@ describe("ReplayPage, a finished round", () => {
 
     const card = within(stepCard());
     expect(card.getByText("Red")).toBeInTheDocument();
-    expect(card.getByText("Applied")).toBeInTheDocument();
-    expect(stepTitle()).toBe("Attack · Packet loss on notifier");
+    expect(card.getByText("Appliquée")).toBeInTheDocument();
+    expect(stepTitle()).toBe("Attaque · Perte de paquets sur notifier");
     expect(
       card.getByText(
         "Blue often blames the wrong service. I aim between two services.",
       ),
     ).toBeInTheDocument();
-    expect(card.getByText("Attack sent to the referee")).toBeInTheDocument();
+    expect(card.getByText("Attaque envoyée à l'arbitre")).toBeInTheDocument();
     expect(panel()).toEqual([
-      "attack type=packet_loss target=notifier intensity=30why: Blue often blames the wrong service.",
-      "Result: accepted and applied",
+      "attaque type=packet_loss target=notifier intensity=30pourquoi : Blue often blames the wrong service.",
+      "Résultat : acceptée et appliquée",
     ]);
   });
 
   it("shows every kind of step, one after the other", async () => {
     await openReplay();
-    const next = () => fireEvent.click(button("Next step"));
+    const next = () => fireEvent.click(button("Étape suivante"));
 
     next();
-    expect(counter()).toBe("Step 2 of 6");
-    expect(stepTitle()).toBe("Prometheus query");
-    expect(within(stepCard()).getByText("Allowed")).toBeInTheDocument();
+    expect(counter()).toBe("Étape 2 sur 6");
+    expect(stepTitle()).toBe("Requête Prometheus");
+    expect(within(stepCard()).getByText("Autorisé")).toBeInTheDocument();
     expect(
-      within(stepCard()).getByText("Call sent to the referee"),
+      within(stepCard()).getByText("Appel envoyé à l'arbitre"),
     ).toBeInTheDocument();
     expect(panel()).toEqual([
       "promql sum by (service) (rate(http_errors[30s]))",
-      "Result: gateway 4.1 %   tasks 6.8 %",
+      "Résultat : gateway 4.1 %   tasks 6.8 %",
     ]);
 
     next();
-    expect(stepTitle()).toBe("Restart · tasks");
-    expect(within(stepCard()).getByText("Useless action")).toBeInTheDocument();
+    expect(stepTitle()).toBe("Redémarrage · tasks");
+    expect(within(stepCard()).getByText("Action inutile")).toBeInTheDocument();
     expect(panel()).toEqual([
       "action restart tasks",
-      "Result: restarted; error rate unchanged",
+      "Résultat : restarted; error rate unchanged",
     ]);
 
     next();
-    expect(stepTitle()).toBe("Diagnosis 1 · Packet loss on tasks");
+    expect(stepTitle()).toBe("Diagnostic 1 · Perte de paquets sur tasks");
     expect(
-      within(stepCard()).getByText("Partial diagnosis"),
+      within(stepCard()).getByText("Diagnostic partiel"),
     ).toBeInTheDocument();
     expect(panel()).toEqual([
       "declare declare(service=tasks, kind=packet_loss)",
-      "Result: partial: Packet loss on tasks · attempt 1 · 2 attempts leftpartial: right kind, wrong service",
+      "Résultat : partiel : Perte de paquets sur tasks · tentative 1 · 2 tentatives restantespartial: right kind, wrong service",
     ]);
 
     next();
-    expect(stepTitle()).toBe("Diagnosis 2 · Network latency on tasks");
-    expect(within(stepCard()).getByText("Wrong diagnosis")).toBeInTheDocument();
+    expect(stepTitle()).toBe("Diagnostic 2 · Latence réseau sur tasks");
+    expect(within(stepCard()).getByText("Diagnostic faux")).toBeInTheDocument();
 
     next();
-    expect(counter()).toBe("Step 6 of 6");
-    expect(stepTitle()).toBe("Round finished · No correct diagnosis in time");
-    expect(within(stepCard()).getByText("Referee")).toBeInTheDocument();
-    expect(within(stepCard()).getByText("Lost by Blue")).toBeInTheDocument();
+    expect(counter()).toBe("Étape 6 sur 6");
+    expect(stepTitle()).toBe(
+      "Manche terminée · Pas de diagnostic correct à temps",
+    );
+    expect(within(stepCard()).getByText("Arbitre")).toBeInTheDocument();
+    expect(within(stepCard()).getByText("Perdue par Blue")).toBeInTheDocument();
     expect(
       within(stepCard()).getByText(
-        "Time ran out before Blue gave a correct diagnosis. Red's answer sheet: Packet loss on notifier.",
+        "Le temps s'est écoulé avant que Blue ne rende un diagnostic correct. Le corrigé de Red : Perte de paquets sur notifier.",
       ),
     ).toBeInTheDocument();
     // The end of the round is no call: no code panel.
     expect(panel()).toEqual([]);
-    expect(button("Next step")).toHaveAttribute("aria-disabled", "true");
+    expect(button("Étape suivante")).toHaveAttribute("aria-disabled", "true");
   });
 
   it("shows the analysis of the round, the fix last", async () => {
@@ -256,7 +259,7 @@ describe("ReplayPage, a finished round", () => {
     await openReplay(logOf({ analysis: null }));
 
     expect(analysis()).toHaveTextContent(
-      "AnalysisNo analysis has been recorded for this round.",
+      "AnalyseAucune analyse n'a été enregistrée pour cette manche.",
     );
   });
 });
@@ -265,17 +268,17 @@ describe("ReplayPage, stepping", () => {
   it("goes to the next and the previous step, and no further", async () => {
     await openReplay();
 
-    fireEvent.click(button("Previous step"));
-    expect(counter()).toBe("Step 1 of 6");
+    fireEvent.click(button("Étape précédente"));
+    expect(counter()).toBe("Étape 1 sur 6");
 
-    fireEvent.click(button("Next step"));
-    fireEvent.click(button("Next step"));
-    expect(counter()).toBe("Step 3 of 6");
+    fireEvent.click(button("Étape suivante"));
+    fireEvent.click(button("Étape suivante"));
+    expect(counter()).toBe("Étape 3 sur 6");
     expect(player()).toHaveTextContent("02:32 / 10:00");
     expect(currentPills()).toEqual([pills()[2]]);
 
-    fireEvent.click(button("Previous step"));
-    expect(counter()).toBe("Step 2 of 6");
+    fireEvent.click(button("Étape précédente"));
+    expect(counter()).toBe("Étape 2 sur 6");
   });
 
   it("goes to a step by its pill", async () => {
@@ -283,8 +286,8 @@ describe("ReplayPage, stepping", () => {
 
     fireEvent.click(screen.getByRole("button", { name: LOST_PILLS[4] }));
 
-    expect(counter()).toBe("Step 5 of 6");
-    expect(stepTitle()).toBe("Diagnosis 2 · Network latency on tasks");
+    expect(counter()).toBe("Étape 5 sur 6");
+    expect(stepTitle()).toBe("Diagnostic 2 · Latence réseau sur tasks");
     expect(currentPills()[0]).toHaveAccessibleName(LOST_PILLS[4]);
   });
 
@@ -292,7 +295,7 @@ describe("ReplayPage, stepping", () => {
     await openReplay();
     expect(pills()[0]).toHaveClass(playerStyles.current, playerStyles.red);
 
-    fireEvent.click(button("Next step"));
+    fireEvent.click(button("Étape suivante"));
 
     const [attack, promql, restart] = pills();
     // The attack was played; the call on screen is Blue's; the rest is ahead.
@@ -315,26 +318,26 @@ describe("ReplayPage, stepping", () => {
     playButton().focus();
 
     await user.keyboard("{ArrowRight}");
-    expect(counter()).toBe("Step 2 of 6");
+    expect(counter()).toBe("Étape 2 sur 6");
     await user.keyboard("{End}");
-    expect(counter()).toBe("Step 6 of 6");
+    expect(counter()).toBe("Étape 6 sur 6");
     await user.keyboard("{ArrowRight}");
-    expect(counter()).toBe("Step 6 of 6");
+    expect(counter()).toBe("Étape 6 sur 6");
     await user.keyboard("{ArrowLeft}");
-    expect(counter()).toBe("Step 5 of 6");
+    expect(counter()).toBe("Étape 5 sur 6");
     await user.keyboard("{Home}");
-    expect(counter()).toBe("Step 1 of 6");
+    expect(counter()).toBe("Étape 1 sur 6");
     // The focus stays on the button.
     expect(playButton()).toHaveFocus();
     // Keys with a modifier are left to the browser.
     await user.keyboard("{Shift>}{ArrowRight}{/Shift}");
-    expect(counter()).toBe("Step 1 of 6");
+    expect(counter()).toBe("Étape 1 sur 6");
   });
 
   it("makes the step list one stop of the Tab order, moved by the arrows", async () => {
     const user = userEvent.setup();
     await openReplay();
-    button("Next step").focus();
+    button("Étape suivante").focus();
 
     await user.tab();
     expect(pills()[0]).toHaveFocus();
@@ -345,7 +348,7 @@ describe("ReplayPage, stepping", () => {
     await user.keyboard("{ArrowRight}");
     expect(pills()[1]).toHaveFocus();
     expect(currentPills()).toEqual([pills()[1]]);
-    expect(counter()).toBe("Step 2 of 6");
+    expect(counter()).toBe("Étape 2 sur 6");
 
     await user.keyboard("{End}");
     expect(pills()[5]).toHaveFocus();
@@ -356,25 +359,25 @@ describe("ReplayPage, stepping", () => {
     // Enter on a pill puts its step on screen.
     pills()[2]?.focus();
     await user.keyboard("{Enter}");
-    expect(counter()).toBe("Step 3 of 6");
+    expect(counter()).toBe("Étape 3 sur 6");
   });
 
   it("says the step the reader moved to, once", async () => {
     await openReplay();
     expect(announced()).toBe("");
 
-    fireEvent.click(button("Next step"));
-    expect(announced()).toBe("Step 2 of 6, 01:41, Blue: Prometheus query");
+    fireEvent.click(button("Étape suivante"));
+    expect(announced()).toBe("Étape 2 sur 6, 01:41, Blue : Requête Prometheus");
 
-    fireEvent.keyDown(button("Next step"), { key: "End" });
+    fireEvent.keyDown(button("Étape suivante"), { key: "End" });
     expect(announced()).toBe(
-      "Step 6 of 6, 06:04, Referee: Round finished · No correct diagnosis in time",
+      "Étape 6 sur 6, 06:04, Arbitre : Manche terminée · Pas de diagnostic correct à temps",
     );
 
     // Nothing moved, nothing new to say.
-    fireEvent.click(button("Next step"));
+    fireEvent.click(button("Étape suivante"));
     expect(announced()).toBe(
-      "Step 6 of 6, 06:04, Referee: Round finished · No correct diagnosis in time",
+      "Étape 6 sur 6, 06:04, Arbitre : Manche terminée · Pas de diagnostic correct à temps",
     );
   });
 
@@ -397,18 +400,18 @@ describe("ReplayPage, playing", () => {
     expect(playButton()).toHaveAttribute("aria-pressed", "true");
 
     await advance(PLAY_INTERVAL_MS - 1);
-    expect(counter()).toBe("Step 1 of 6");
+    expect(counter()).toBe("Étape 1 sur 6");
     await advance(1);
-    expect(counter()).toBe("Step 2 of 6");
+    expect(counter()).toBe("Étape 2 sur 6");
 
     for (const step of [3, 4, 5, 6]) {
       await advance(PLAY_INTERVAL_MS);
-      expect(counter()).toBe(`Step ${step} of 6`);
+      expect(counter()).toBe(`Étape ${step} sur 6`);
     }
     expect(playButton()).toHaveAttribute("aria-pressed", "false");
 
     await advance(10 * PLAY_INTERVAL_MS);
-    expect(counter()).toBe("Step 6 of 6");
+    expect(counter()).toBe("Étape 6 sur 6");
   });
 
   it("pauses, and starts over when played from the end", async () => {
@@ -416,14 +419,14 @@ describe("ReplayPage, playing", () => {
     vi.useFakeTimers();
 
     fireEvent.click(playButton());
-    expect(counter()).toBe("Step 1 of 6");
+    expect(counter()).toBe("Étape 1 sur 6");
     await advance(PLAY_INTERVAL_MS);
-    expect(counter()).toBe("Step 2 of 6");
+    expect(counter()).toBe("Étape 2 sur 6");
 
     fireEvent.click(playButton());
     expect(playButton()).toHaveAttribute("aria-pressed", "false");
     await advance(5 * PLAY_INTERVAL_MS);
-    expect(counter()).toBe("Step 2 of 6");
+    expect(counter()).toBe("Étape 2 sur 6");
   });
 
   it("goes on from a step chosen while it plays", async () => {
@@ -434,22 +437,22 @@ describe("ReplayPage, playing", () => {
 
     fireEvent.click(screen.getByRole("button", { name: LOST_PILLS[3] }));
     await advance(1_000);
-    expect(counter()).toBe("Step 4 of 6");
+    expect(counter()).toBe("Étape 4 sur 6");
     await advance(PLAY_INTERVAL_MS - 1_000);
-    expect(counter()).toBe("Step 5 of 6");
+    expect(counter()).toBe("Étape 5 sur 6");
     expect(playButton()).toHaveAttribute("aria-pressed", "true");
   });
 
   it("says nothing while it plays", async () => {
     await openReplay();
     vi.useFakeTimers();
-    fireEvent.click(button("Next step"));
+    fireEvent.click(button("Étape suivante"));
     expect(announced()).not.toBe("");
 
     fireEvent.click(playButton());
     await advance(PLAY_INTERVAL_MS);
 
-    expect(counter()).toBe("Step 3 of 6");
+    expect(counter()).toBe("Étape 3 sur 6");
     expect(announced()).toBe("");
   });
 
@@ -460,12 +463,12 @@ describe("ReplayPage, playing", () => {
 
     hidePage();
     await advance(10 * PLAY_INTERVAL_MS);
-    expect(counter()).toBe("Step 1 of 6");
+    expect(counter()).toBe("Étape 1 sur 6");
     expect(playButton()).toHaveAttribute("aria-pressed", "true");
 
     showPage();
     await advance(PLAY_INTERVAL_MS);
-    expect(counter()).toBe("Step 2 of 6");
+    expect(counter()).toBe("Étape 2 sur 6");
   });
 
   it("still steps and plays under reduced motion", async () => {
@@ -473,12 +476,12 @@ describe("ReplayPage, playing", () => {
     await openReplay();
     vi.useFakeTimers();
 
-    fireEvent.click(button("Next step"));
-    expect(counter()).toBe("Step 2 of 6");
+    fireEvent.click(button("Étape suivante"));
+    expect(counter()).toBe("Étape 2 sur 6");
 
     fireEvent.click(playButton());
     await advance(PLAY_INTERVAL_MS);
-    expect(counter()).toBe("Step 3 of 6");
+    expect(counter()).toBe("Étape 3 sur 6");
     // The bars are where the step puts them, without waiting for motion.
     expect(points()[0]?.[1]).toBe("7.4%");
   });
@@ -529,21 +532,21 @@ describe("ReplayPage, links to a step", () => {
   it("opens the step of the URL", async () => {
     await openReplay(LOST, "?step=4");
 
-    expect(counter()).toBe("Step 4 of 6");
-    expect(stepTitle()).toBe("Diagnosis 1 · Packet loss on tasks");
+    expect(counter()).toBe("Étape 4 sur 6");
+    expect(stepTitle()).toBe("Diagnostic 1 · Perte de paquets sur tasks");
   });
 
   it("opens the last step for a step past the end, and says so in the URL", async () => {
     const { router } = await openReplay(LOST, "?step=99");
 
-    expect(counter()).toBe("Step 6 of 6");
+    expect(counter()).toBe("Étape 6 sur 6");
     await waitFor(() => expect(router.state.location.search).toBe("?step=6"));
   });
 
   it("opens the first step for a step it cannot read", async () => {
     const { router } = await openReplay(LOST, "?step=two");
 
-    expect(counter()).toBe("Step 1 of 6");
+    expect(counter()).toBe("Étape 1 sur 6");
     expect(router.state.location.search).toBe("?step=two");
   });
 
@@ -557,9 +560,9 @@ describe("ReplayPage, links to a step", () => {
       }
     });
 
-    fireEvent.click(button("Next step"));
-    fireEvent.click(button("Next step"));
-    fireEvent.click(button("Next step"));
+    fireEvent.click(button("Étape suivante"));
+    fireEvent.click(button("Étape suivante"));
+    fireEvent.click(button("Étape suivante"));
     await advance(URL_DELAY_MS);
 
     expect(router.state.location.search).toBe("?step=4");
@@ -583,25 +586,28 @@ describe("ReplayPage, a round being played", () => {
   it("shows Blue's steps as in progress, without anything of Red", async () => {
     await openReplay(RUNNING);
 
-    expect(title()).toHaveTextContent("This round is still being played");
-    expect(screen.getByText("Replay · Round 03")).toBeInTheDocument();
-    expect(screen.getByText("In progress")).toBeInTheDocument();
-    expect(screen.getByText("Fault hidden until the end")).toBeInTheDocument();
+    expect(title()).toHaveTextContent("Cette manche est encore en cours");
+    expect(screen.getByText("Replay · Manche 03")).toBeInTheDocument();
+    expect(screen.getByText("En cours")).toBeInTheDocument();
     expect(
-      screen.getByText(/Only Blue's steps are shown while the round is played/),
+      screen.getByText("Panne masquée jusqu'à la fin"),
     ).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "Watch it live" })).toHaveAttribute(
-      "href",
-      paths.live,
-    );
+    expect(
+      screen.getByText(
+        /Seules les étapes de Blue s'affichent pendant la manche/,
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("link", { name: "Suivre en direct" }),
+    ).toHaveAttribute("href", paths.live);
 
     expect(pillNames()).toEqual([
-      "01:17, Blue: Prometheus query",
-      "01:40, Blue: Pods",
+      "01:17, Blue : Requête Prometheus",
+      "01:40, Blue : Pods",
     ]);
     expect(
       within(analysis()).getByText(
-        "No analysis while the round is being played.",
+        "Pas d'analyse pendant que la manche se joue.",
       ),
     ).toBeInTheDocument();
   });
@@ -610,12 +616,12 @@ describe("ReplayPage, a round being played", () => {
     await openReplay(RUNNING, "?step=2");
 
     expect(
-      within(stepCard()).getByText("Waiting for the result"),
+      within(stepCard()).getByText("En attente du résultat"),
     ).toBeInTheDocument();
     expect(
-      within(stepCard()).getByText("Nothing was written before this step."),
+      within(stepCard()).getByText("Rien n'a été écrit avant cette étape."),
     ).toBeInTheDocument();
-    expect(panel()).toEqual(["k8s get pods -n arena", "Result: running…"]);
+    expect(panel()).toEqual(["k8s get pods -n arena", "Résultat : en cours…"]);
   });
 
   it("refreshes, and keeps the step on screen when the round ends", async () => {
@@ -629,22 +635,22 @@ describe("ReplayPage, a round being played", () => {
     const first = answer.held();
     const api = fakeApi({ log: [first, answer.json(LOST)] });
     const router = renderApp(replayPath(ROUND_ID), { api });
-    await screen.findByText("Loading the round…", {}, OPEN);
+    await screen.findByText("Chargement de la manche…", {}, OPEN);
     vi.useFakeTimers();
     first.release(answer.json(playing));
     await advance(0);
 
-    expect(counter()).toBe("Step 1 of 4");
-    fireEvent.click(button("Next step"));
-    expect(stepTitle()).toBe("Restart · tasks");
+    expect(counter()).toBe("Étape 1 sur 4");
+    fireEvent.click(button("Étape suivante"));
+    expect(stepTitle()).toBe("Redémarrage · tasks");
 
     await advance(LIVE_POLL_MS);
 
     expect(api.requestsTo("log")).toHaveLength(2);
-    expect(title()).toHaveTextContent("Why Blue lost this round");
+    expect(title()).toHaveTextContent("Pourquoi Blue a perdu cette manche");
     // Red's attack came first: the same step is now the third.
-    expect(counter()).toBe("Step 3 of 6");
-    expect(stepTitle()).toBe("Restart · tasks");
+    expect(counter()).toBe("Étape 3 sur 6");
+    expect(stepTitle()).toBe("Redémarrage · tasks");
     await advance(URL_DELAY_MS);
     expect(router.state.location.search).toBe("?step=3");
 
@@ -657,7 +663,7 @@ describe("ReplayPage, a round being played", () => {
     const first = answer.held();
     const api = fakeApi({ log: [first, answer.unreachable()] });
     renderApp(replayPath(ROUND_ID), { api });
-    await screen.findByText("Loading the round…", {}, OPEN);
+    await screen.findByText("Chargement de la manche…", {}, OPEN);
     vi.useFakeTimers();
     first.release(answer.json(RUNNING));
     await advance(0);
@@ -667,17 +673,17 @@ describe("ReplayPage, a round being played", () => {
 
     expect(
       screen.getByText(
-        /^The referee is not reachable\. Showing what was loaded at/,
+        /^L'arbitre est injoignable\. Affichage des données chargées à/,
       ),
     ).toBeInTheDocument();
-    expect(counter()).toBe("Step 1 of 2");
+    expect(counter()).toBe("Étape 1 sur 2");
   });
 
   it("waits for Blue's first step", async () => {
     await openReplay(logOf({ ...runningParts(), steps: [] }));
 
     expect(player()).toHaveTextContent(
-      "Blue has not called a tool yet. Its steps appear here as the round goes on.",
+      "Blue n'a encore appelé aucun outil. Ses étapes s'affichent ici au fil de la manche.",
     );
     expect(within(player()).queryByRole("button")).not.toBeInTheDocument();
   });
@@ -694,11 +700,36 @@ function runningParts() {
 
 describe("ReplayPage, every outcome", () => {
   it.each<[RoundOutcome, Side | null, string, string]>([
-    ["recovered", "blue", "How Blue won this round", "Won by Blue"],
-    ["open_timed_out", null, "Why this round had no winner", "No winner"],
-    ["attack_timed_out", "blue", "Why Red forfeited this round", "Won by Blue"],
-    ["in_progress_timed_out", "red", "Why Blue lost this round", "Won by Red"],
-    ["recovering_timed_out", "red", "Why Blue lost this round", "Won by Red"],
+    [
+      "recovered",
+      "blue",
+      "Comment Blue a gagné cette manche",
+      "Gagnée par Blue",
+    ],
+    [
+      "open_timed_out",
+      null,
+      "Pourquoi cette manche n'a pas de vainqueur",
+      "Sans vainqueur",
+    ],
+    [
+      "attack_timed_out",
+      "blue",
+      "Pourquoi Red a déclaré forfait sur cette manche",
+      "Gagnée par Blue",
+    ],
+    [
+      "in_progress_timed_out",
+      "red",
+      "Pourquoi Blue a perdu cette manche",
+      "Gagnée par Red",
+    ],
+    [
+      "recovering_timed_out",
+      "red",
+      "Pourquoi Blue a perdu cette manche",
+      "Gagnée par Red",
+    ],
   ])("titles a round that ended %s", async (outcome, winner, heading, pill) => {
     const hadAttack =
       outcome !== "open_timed_out" && outcome !== "attack_timed_out";
@@ -710,7 +741,7 @@ describe("ReplayPage, every outcome", () => {
     expect(screen.getByText(pill)).toBeInTheDocument();
     expect(
       screen.getByText(
-        hadAttack ? "Packet loss · notifier" : "No attack applied",
+        hadAttack ? "Perte de paquets · notifier" : "Aucune attaque appliquée",
       ),
     ).toBeInTheDocument();
   });
@@ -718,10 +749,12 @@ describe("ReplayPage, every outcome", () => {
   it("says how a round with no step ended", async () => {
     await openReplay(logOf({ steps: [], analysis: null }));
 
-    expect(title()).toHaveTextContent("Why Blue lost this round");
-    expect(player()).toHaveTextContent("This round has no step to replay.");
+    expect(title()).toHaveTextContent("Pourquoi Blue a perdu cette manche");
+    expect(player()).toHaveTextContent(
+      "Cette manche n'a aucune étape à revoir.",
+    );
     expect(analysis()).toHaveTextContent(
-      "No analysis has been recorded for this round.",
+      "Aucune analyse n'a été enregistrée pour cette manche.",
     );
   });
 });
@@ -748,7 +781,10 @@ describe("ReplayPage, text from the players", () => {
     step.result = { ...step.result!, output: "<h1>pwned</h1>" };
     await openReplay(logOf({ steps: [step] }));
 
-    expect(panel()).toEqual(['logs "<i>tasks</i>"', "Result: <h1>pwned</h1>"]);
+    expect(panel()).toEqual([
+      'logs "<i>tasks</i>"',
+      "Résultat : <h1>pwned</h1>",
+    ]);
     expect(stepCard().querySelector("h1, i")).toBeNull();
   });
 
@@ -773,14 +809,14 @@ describe("ReplayPage, without a round", () => {
     expect(
       screen.getByRole("heading", {
         level: 2,
-        name: "Choose a round to replay",
+        name: "Choisissez une manche à revoir",
       }),
     ).toBeInTheDocument();
     expect(
-      screen.getByRole("link", { name: "Go to the results" }),
+      screen.getByRole("link", { name: "Aller aux résultats" }),
     ).toHaveAttribute("href", paths.results);
     expect(
-      screen.getByRole("link", { name: "Tournament results" }),
+      screen.getByRole("link", { name: "Résultats du tournoi" }),
     ).toHaveAttribute("href", paths.results);
     expect(api.requests).toEqual([]);
   });
@@ -792,9 +828,9 @@ describe("ReplayPage, loading and failures", () => {
 
     expect(
       within(screen.getByRole("main")).getByRole("status"),
-    ).toHaveTextContent("Loading the round…");
+    ).toHaveTextContent("Chargement de la manche…");
     expect(
-      screen.getByRole("link", { name: "Tournament results" }),
+      screen.getByRole("link", { name: "Résultats du tournoi" }),
     ).toHaveAttribute("href", paths.results);
   });
 
@@ -802,47 +838,49 @@ describe("ReplayPage, loading and failures", () => {
     [
       "an unknown round",
       answer.refereeError("round_not_found"),
-      "This round does not exist",
+      "Cette manche n'existe pas",
       false,
     ],
     [
       "a malformed id",
       answer.refereeError("invalid_request"),
-      "The referee refused the request",
+      "L'arbitre a refusé la requête",
       false,
     ],
     [
       "a referee that is not running",
       answer.unreachable(),
-      "The referee is not reachable",
+      "L'arbitre est injoignable",
       true,
     ],
     [
       "a failure of the referee",
       answer.refereeError("internal"),
-      "The referee failed",
+      "L'arbitre a échoué",
       true,
     ],
     [
       "another server",
       answer.text("<html></html>", { contentType: "text/html" }),
-      "Unexpected answer",
+      "Réponse inattendue",
       true,
     ],
     [
       "a log of another shape",
       answer.json({ summary: {}, steps: "none" }),
-      "Unexpected answer",
+      "Réponse inattendue",
       true,
     ],
   ])("says what went wrong for %s", async (_, given, message, canRetry) => {
     await openWith(given);
 
     expect(await screen.findByRole("alert")).toHaveTextContent(message);
-    expect(screen.queryByRole("button", { name: "Try again" }) !== null).toBe(
+    expect(screen.queryByRole("button", { name: "Réessayer" }) !== null).toBe(
       canRetry,
     );
-    expect(screen.queryByRole("region", { name: "Round playback" })).toBeNull();
+    expect(
+      screen.queryByRole("region", { name: "Lecture de la manche" }),
+    ).toBeNull();
   });
 
   it("says the referee did not answer in time", async () => {
@@ -853,7 +891,7 @@ describe("ReplayPage, loading and failures", () => {
     await advance(3 * READ_TIMEOUT_MS + 1_000);
 
     expect(screen.getByRole("alert")).toHaveTextContent(
-      "The referee did not answer in time",
+      "L'arbitre n'a pas répondu à temps",
     );
   });
 
@@ -868,12 +906,12 @@ describe("ReplayPage, loading and failures", () => {
     renderApp(replayPath(ROUND_ID), { api });
     await screen.findByRole("alert", {}, OPEN);
 
-    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    fireEvent.click(screen.getByRole("button", { name: "Réessayer" }));
 
     expect(
       await screen.findByRole("heading", {
         level: 1,
-        name: "Why Blue lost this round",
+        name: "Pourquoi Blue a perdu cette manche",
       }),
     ).toBeInTheDocument();
   });

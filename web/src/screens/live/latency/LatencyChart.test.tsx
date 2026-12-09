@@ -100,10 +100,10 @@ function declared(
 
 const chart = () =>
   screen.getByRole("img", {
-    name: "p95 latency of the gateway over the round",
+    name: "Latence p95 de la gateway au fil de la manche",
   });
 const card = () =>
-  within(screen.getByRole("region", { name: "p95 latency · gateway" }));
+  within(screen.getByRole("region", { name: "Latence p95 · gateway" }));
 const plot = () => document.querySelector(`.${styles.plot}`) as HTMLElement;
 const motion = (name: string) => plot().style.getPropertyValue(name);
 const line = () => document.querySelector(`.${styles.line}`);
@@ -138,9 +138,9 @@ describe("LatencyChart, before there is anything to draw", () => {
   it("says there is no round, and draws nothing", () => {
     render(<LatencyChart />);
 
-    expect(chart()).toHaveAccessibleDescription("No round in progress.");
+    expect(chart()).toHaveAccessibleDescription("Aucune manche en cours.");
     expect(document.querySelector(`.${styles.note}`)).toHaveTextContent(
-      "No round in progress.",
+      "Aucune manche en cours.",
     );
     expect(line()).toBeNull();
     expect(head()).toBeNull();
@@ -153,10 +153,10 @@ describe("LatencyChart, before there is anything to draw", () => {
     receive(opened(1));
 
     expect(document.querySelector(`.${styles.note}`)).toHaveTextContent(
-      "Waiting for the first sample.",
+      "En attente de la première mesure.",
     );
     expect(chart()).toHaveAccessibleDescription(
-      "No latency sample received yet. No attack yet. No diagnosis yet.",
+      "Aucune mesure de latence reçue pour l'instant. Pas encore d'attaque. Pas encore de diagnostic.",
     );
     expect(card().getByText("–")).toBeInTheDocument();
     expect(line()).toBeNull();
@@ -167,7 +167,7 @@ describe("LatencyChart, before there is anything to draw", () => {
     receive(opened(1));
 
     const axis = document.querySelector(`.${styles.time}`);
-    expect(axis).toHaveTextContent("00:00round time02:00");
+    expect(axis).toHaveTextContent("00:00temps de manche02:00");
     expect(axis).toHaveClass("tabular-nums");
   });
 });
@@ -217,10 +217,10 @@ describe("LatencyChart, while the round is played", () => {
 
     receive(sample(4, 6, null));
     expect(head()).toBeNull();
-    expect(card().getByText("no value")).toBeInTheDocument();
+    expect(card().getByText("aucune valeur")).toBeInTheDocument();
     expect(chart()).toHaveAccessibleDescription(
       expect.stringContaining(
-        "The latest sample has no value: the gateway reported none. Last value: 100 ms at 00:04.",
+        "La dernière mesure n'a pas de valeur : la gateway n'en a remonté aucune. Dernière valeur : 100 ms à 00:04.",
       ),
     );
 
@@ -238,11 +238,11 @@ describe("LatencyChart, while the round is played", () => {
 
     const value = card().getByText("124 ms");
     expect(value).toHaveClass("tabular-nums");
-    expect(card().getByText("steady")).toBeInTheDocument();
+    expect(card().getByText("stable")).toBeInTheDocument();
 
     receive(sample(4, 6, 660));
     expect(card().getByText("660 ms")).toBeInTheDocument();
-    expect(card().getByText("rising")).toBeInTheDocument();
+    expect(card().getByText("en hausse")).toBeInTheDocument();
   });
 
   it("marks the attack and each diagnosis at their time, told apart by shape and grade", () => {
@@ -285,16 +285,16 @@ describe("LatencyChart, while the round is played", () => {
     render(<LatencyChart />);
     receive(opened(1), sample(2, 2, 120), sample(3, 4, 124));
     expect(chart()).toHaveAccessibleDescription(
-      "Latest p95: 124 ms, steady over the last 2 s. No attack yet. No diagnosis yet. Logarithmic scale from 1 ms to 10 s.",
+      "Dernier p95 : 124 ms, stable depuis 2 s. Pas encore d'attaque. Pas encore de diagnostic. Échelle logarithmique de 1 ms à 10 s.",
     );
 
     receive(attack(4, { at: clock(8) }), sample(5, 10, 660));
     receive(...declared(6, 30, "correct"));
 
     expect(chart()).toHaveAccessibleDescription(
-      "Latest p95: 660 ms, rising from 120 ms 8 s earlier. " +
-        "Attack applied at 00:08. Diagnosis 1 at 00:30: correct. " +
-        "Logarithmic scale from 1 ms to 10 s.",
+      "Dernier p95 : 660 ms, en hausse par rapport aux 120 ms d'il y a 8 s. " +
+        "Attaque appliquée à 00:08. Diagnostic 1 à 00:30 : correct. " +
+        "Échelle logarithmique de 1 ms à 10 s.",
     );
   });
 
@@ -309,13 +309,13 @@ describe("LatencyChart, while the round is played", () => {
     expect(announcement()).toBe("");
 
     receive(attack(5, { at: clock(8) }));
-    expect(announcement()).toBe("Attack applied at 00:08.");
+    expect(announcement()).toBe("Attaque appliquée à 00:08.");
 
     receive(sample(6, 10, 640));
-    expect(announcement()).toBe("Attack applied at 00:08.");
+    expect(announcement()).toBe("Attaque appliquée à 00:08.");
 
     receive(...declared(7, 30, "wrong"));
-    expect(announcement()).toBe("Diagnosis 1 at 00:30: wrong.");
+    expect(announcement()).toBe("Diagnostic 1 à 00:30 : faux.");
     // The value next to the title is not a live region either.
     expect(card().getByText("640 ms").closest("[aria-live]")).toBeNull();
   });
@@ -345,10 +345,10 @@ describe("LatencyChart, while the round is played", () => {
 
     act(() => FakeEventSource.latest.drop());
 
-    expect(card().getByText("last received")).toBeInTheDocument();
+    expect(card().getByText("dernière reçue")).toBeInTheDocument();
     expect(chart()).toHaveAccessibleDescription(
       expect.stringContaining(
-        "No connection to the referee: this is the last state received.",
+        "Pas de connexion à l'arbitre : voici le dernier état reçu.",
       ),
     );
     expect(line()).toHaveAttribute("d", "M10.7 81.6h0");
@@ -365,7 +365,7 @@ describe("LatencyChart, when the round is over", () => {
     expect(line()).toHaveAttribute("d", "M10.7 81.6h0 L21.3 81");
     expect(card().getByText("124 ms")).toBeInTheDocument();
     expect(chart()).toHaveAccessibleDescription(
-      expect.stringContaining("The round is over."),
+      expect.stringContaining("La manche est terminée."),
     );
   });
 
@@ -449,7 +449,7 @@ describe("LatencyChart, the SLO threshold", () => {
 
     expect(document.querySelector(`.${styles.threshold}`)).toBeNull();
     expect(
-      screen.getByRole("region", { name: "p95 latency · gateway" }),
+      screen.getByRole("region", { name: "Latence p95 · gateway" }),
     ).not.toHaveTextContent(/threshold/i);
     expect(chart()).not.toHaveAccessibleDescription(/threshold/i);
   });
@@ -461,10 +461,10 @@ describe("LatencyChart, the SLO threshold", () => {
     const threshold = document.querySelector(`.${styles.threshold}`);
     // 300 ms on the logarithmic axis.
     expect(threshold).toHaveAttribute("y1", expect.stringMatching(/^64\.72/));
-    expect(card().getByText("threshold 300 ms")).toBeInTheDocument();
-    expect(card().getByText("SLO threshold")).toBeInTheDocument();
+    expect(card().getByText("seuil 300 ms")).toBeInTheDocument();
+    expect(card().getByText("seuil SLO")).toBeInTheDocument();
     expect(chart()).toHaveAccessibleDescription(
-      expect.stringContaining("Above the SLO threshold of 300 ms."),
+      expect.stringContaining("Au-dessus du seuil SLO de 300 ms."),
     );
   });
 });

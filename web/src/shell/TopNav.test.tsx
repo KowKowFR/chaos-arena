@@ -24,7 +24,7 @@ describe("TopNav", () => {
 
   it("holds the items of the design in order: links, theme toggle, primary action", () => {
     const header = renderTopNav();
-    const nav = header.getByRole("navigation", { name: "Main" });
+    const nav = header.getByRole("navigation", { name: "Principale" });
 
     const controls = Array.from(nav.querySelectorAll("a, button")).map(
       (control) => [
@@ -34,12 +34,12 @@ describe("TopNav", () => {
     );
 
     expect(controls).toEqual([
-      ["Live", "/live"],
-      ["Tournaments", "/results"],
-      ["Usage", "/usage"],
-      ["Brand", "/brand"],
-      ["Dark theme", null],
-      ["Start a match", "/new-match"],
+      ["En direct", "/live"],
+      ["Tournois", "/results"],
+      ["Consommation", "/usage"],
+      ["Charte", "/brand"],
+      ["Thème sombre", null],
+      ["Lancer un match", "/new-match"],
     ]);
   });
 
@@ -47,11 +47,13 @@ describe("TopNav", () => {
     const header = renderTopNav();
 
     const dot = header
-      .getByRole("link", { name: "Live" })
+      .getByRole("link", { name: "En direct" })
       .querySelector(".ca-live");
     expect(dot).toHaveAttribute("aria-hidden", "true");
     expect(
-      header.getByRole("link", { name: "Usage" }).querySelector(".ca-live"),
+      header
+        .getByRole("link", { name: "Consommation" })
+        .querySelector(".ca-live"),
     ).toBeNull();
   });
 
@@ -66,7 +68,7 @@ describe("TopNav", () => {
   it("marks Brand on the Brand page", () => {
     const header = renderTopNav("/brand");
 
-    expect(header.getByRole("link", { name: "Brand" })).toHaveAttribute(
+    expect(header.getByRole("link", { name: "Charte" })).toHaveAttribute(
       "aria-current",
       "page",
     );

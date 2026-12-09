@@ -34,17 +34,17 @@ async function openNewMatch({
     createTournament: create,
   });
   const router = renderApp("/new-match", { api });
-  await screen.findByRole("region", { name: "Match summary" });
+  await screen.findByRole("region", { name: "Récapitulatif du match" });
   return { api, router };
 }
 
 const region = (name: string) => within(screen.getByRole("region", { name }));
-const summary = () => region("Match summary");
-const red = () => region("Red · attack");
-const blue = () => region("Blue · defence");
+const summary = () => region("Récapitulatif du match");
+const red = () => region("Red · attaque");
+const blue = () => region("Blue · défense");
 const launchButton = () => summary().getByRole("button");
 const estimateText = () =>
-  summary().getByText(/ rounds? · /, { selector: "span" });
+  summary().getByText(/ manches? · /, { selector: "span" });
 /** The configurations the fake referee received, oldest first. */
 const sent = (api: FakeApi) =>
   api.requestsTo("createTournament").map(({ body }) => body);
@@ -56,20 +56,22 @@ describe("summary bar", () => {
     await openNewMatch();
 
     expect(summary().getByText("Sonnet 5.5")).toHaveTextContent(
-      "Red: Sonnet 5.5",
+      "Red : Sonnet 5.5",
     );
-    expect(summary().getByText("Opus 5.5")).toHaveTextContent("Blue: Opus 5.5");
-    expect(summary().getByText("vs")).toBeInTheDocument();
+    expect(summary().getByText("Opus 5.5")).toHaveTextContent(
+      "Blue : Opus 5.5",
+    );
+    expect(summary().getByText("contre")).toBeInTheDocument();
   });
 
   it("gives the rounds and what they are expected to take, under the amber Estimate badge", async () => {
     await openNewMatch();
 
     expect(estimateText()).toHaveTextContent(
-      "20 rounds · about 6 h · about $10.20 in credits",
+      "20 manches · environ 6 h · environ 10,20 $ de crédits",
     );
     const details = estimateText().parentElement;
-    expect(details).toHaveTextContent("Estimate");
+    expect(details).toHaveTextContent("Estimation");
     expect(details).toHaveAttribute("aria-live", "polite");
   });
 
@@ -79,30 +81,30 @@ describe("summary bar", () => {
 
     await user.click(screen.getByRole("button", { name: "10" }));
     expect(estimateText()).toHaveTextContent(
-      "10 rounds · about 3 h · about $5.10 in credits",
+      "10 manches · environ 3 h · environ 5,10 $ de crédits",
     );
 
-    await user.click(blue().getByRole("button", { name: "Baseline" }));
+    await user.click(blue().getByRole("button", { name: "Référence" }));
     expect(summary().getByText("Blue runbook")).toBeInTheDocument();
     expect(estimateText()).toHaveTextContent(
-      "10 rounds · about 3 h · about $0.80 in credits",
+      "10 manches · environ 3 h · environ 0,80 $ de crédits",
     );
 
     await user.click(red().getByRole("radio", { name: "Claude Haiku 5.5" }));
     expect(summary().getByText("Haiku 5.5")).toBeInTheDocument();
     expect(estimateText()).toHaveTextContent(
-      "10 rounds · about 3 h · about $0.30 in credits",
+      "10 manches · environ 3 h · environ 0,30 $ de crédits",
     );
 
     await user.click(
-      screen.getByRole("radio", { name: "Claude Code session (claude -p)" }),
+      screen.getByRole("radio", { name: "Session Claude Code (claude -p)" }),
     );
     expect(estimateText()).toHaveTextContent(
-      "10 rounds · about 3 h · no credits consumed",
+      "10 manches · environ 3 h · aucun crédit consommé",
     );
 
-    await user.click(red().getByRole("button", { name: "Baseline" }));
-    expect(summary().getByText("Random Red")).toBeInTheDocument();
+    await user.click(red().getByRole("button", { name: "Référence" }));
+    expect(summary().getByText("Red aléatoire")).toBeInTheDocument();
   });
 
   it("says what the catalogue does not estimate, without the Estimate badge", async () => {
@@ -120,9 +122,9 @@ describe("summary bar", () => {
     });
 
     expect(estimateText()).toHaveTextContent(
-      "20 rounds · duration not estimated · credits not estimated",
+      "20 manches · durée non estimée · crédits non estimés",
     );
-    expect(summary().queryByText("Estimate")).not.toBeInTheDocument();
+    expect(summary().queryByText("Estimation")).not.toBeInTheDocument();
   });
 });
 
@@ -133,7 +135,7 @@ describe("launch", () => {
     await userEvent.click(launchButton());
 
     expect(
-      await screen.findByRole("heading", { level: 1, name: "Live" }),
+      await screen.findByRole("heading", { level: 1, name: "En direct" }),
     ).toBeInTheDocument();
     expect(router.state.location.pathname).toBe("/live");
     expect(sent(api)).toEqual([DEFAULT_CONFIG]);
@@ -147,7 +149,7 @@ describe("launch", () => {
     blue: TournamentConfig["blue"];
   }>([
     {
-      matchup: "Red AI vs Blue AI",
+      matchup: "Red IA contre Blue IA",
       choose: async () => {},
       red: DEFAULT_CONFIG.red,
       blue: DEFAULT_CONFIG.blue,
@@ -155,14 +157,14 @@ describe("launch", () => {
     {
       matchup: "Red AI vs Blue runbook",
       choose: () =>
-        userEvent.click(blue().getByRole("button", { name: "Baseline" })),
+        userEvent.click(blue().getByRole("button", { name: "Référence" })),
       red: DEFAULT_CONFIG.red,
       blue: { kind: "runbook" },
     },
     {
       matchup: "random Red vs Blue AI",
       choose: () =>
-        userEvent.click(red().getByRole("button", { name: "Baseline" })),
+        userEvent.click(red().getByRole("button", { name: "Référence" })),
       red: { kind: "random", seed: null },
       blue: DEFAULT_CONFIG.blue,
     },
@@ -181,8 +183,10 @@ describe("launch", () => {
     const { api, router } = await openNewMatch();
 
     await user.click(screen.getByRole("button", { name: "5" }));
-    await user.click(screen.getByRole("button", { name: "Pod killed" }));
-    await user.click(screen.getByRole("button", { name: "Bad configuration" }));
+    await user.click(screen.getByRole("button", { name: "Pod tué" }));
+    await user.click(
+      screen.getByRole("button", { name: "Mauvaise configuration" }),
+    );
     await user.click(launchButton());
 
     await waitFor(() => expect(router.state.location.pathname).toBe("/live"));
@@ -209,7 +213,7 @@ describe("launch", () => {
 
     await user.click(launchButton());
 
-    expect(launchButton()).toHaveAccessibleName("Starting the match…");
+    expect(launchButton()).toHaveAccessibleName("Lancement du match…");
     expect(launchButton()).toHaveAttribute("aria-disabled", "true");
     expect(launchButton()).toHaveFocus();
 
@@ -254,26 +258,26 @@ describe("launch", () => {
     await user.click(launchButton());
 
     const alert = await screen.findByRole("alert");
-    expect(alert).toHaveTextContent("A match is already running");
+    expect(alert).toHaveTextContent("Un match est déjà en cours");
     expect(alert).toHaveTextContent(
-      "The referee plays one match at a time. Follow the current one on the Live screen, or start this one once it is over.",
+      "L'arbitre joue un match à la fois. Suivez le match en cours sur l'écran En direct, ou lancez celui-ci une fois qu'il sera terminé.",
     );
     expect(alert).toHaveTextContent(
-      "The referee says: a tournament is running",
+      "L'arbitre indique : a tournament is running",
     );
     expect(
       screen.getByText("POST /api/tournaments · HTTP 409 · tournament_running"),
     ).toBeInTheDocument();
     expect(router.state.location.pathname).toBe("/new-match");
-    expect(launchButton()).toHaveAccessibleName("Start the match");
+    expect(launchButton()).toHaveAccessibleName("Lancer le match");
     expect(launchButton()).not.toHaveAttribute("aria-disabled");
 
     await user.click(
-      screen.getByRole("link", { name: "Go to the Live screen" }),
+      screen.getByRole("link", { name: "Aller à l'écran En direct" }),
     );
 
     expect(
-      await screen.findByRole("heading", { level: 1, name: "Live" }),
+      await screen.findByRole("heading", { level: 1, name: "En direct" }),
     ).toBeInTheDocument();
     expect(sent(api)).toHaveLength(1);
   });
@@ -292,15 +296,15 @@ describe("launch", () => {
     await user.click(launchButton());
 
     const alert = await screen.findByRole("alert");
-    expect(alert).toHaveTextContent("The configuration was refused");
+    expect(alert).toHaveTextContent("La configuration a été refusée");
     expect(alert).toHaveTextContent(
-      "It breaks a rule of the referee, named below.",
+      "Elle enfreint une règle de l'arbitre, indiquée ci-dessous.",
     );
     expect(alert).toHaveTextContent(
-      "The referee says: faults must allow at least one kind of fault",
+      "L'arbitre indique : faults must allow at least one kind of fault",
     );
     expect(
-      screen.queryByRole("link", { name: /Live screen/ }),
+      screen.queryByRole("link", { name: /écran En direct/ }),
     ).not.toBeInTheDocument();
     expect(router.state.location.pathname).toBe("/new-match");
 
@@ -318,15 +322,15 @@ describe("launch", () => {
     await user.click(launchButton());
 
     const alert = await screen.findByRole("alert");
-    expect(alert).toHaveTextContent("No answer from the referee");
+    expect(alert).toHaveTextContent("Pas de réponse de l'arbitre");
     expect(alert).toHaveTextContent(
-      "The request may have gone through all the same: check the Live screen before sending it again.",
+      "La requête est peut-être passée malgré tout : vérifiez l'écran En direct avant de la renvoyer.",
     );
     expect(
-      screen.getByRole("link", { name: "Check the Live screen" }),
+      screen.getByRole("link", { name: "Vérifier l'écran En direct" }),
     ).toHaveAttribute("href", "/live");
     expect(
-      screen.queryByRole("button", { name: "Try again" }),
+      screen.queryByRole("button", { name: "Réessayer" }),
     ).not.toBeInTheDocument();
     // A creation is never retried behind the user's back.
     expect(sent(api)).toHaveLength(1);
@@ -339,10 +343,10 @@ describe("launch", () => {
     await user.click(launchButton());
 
     expect(await screen.findByRole("alert")).toHaveTextContent(
-      "The referee failed",
+      "L'arbitre a échoué",
     );
     expect(
-      screen.queryByRole("link", { name: /Live screen/ }),
+      screen.queryByRole("link", { name: /écran En direct/ }),
     ).not.toBeInTheDocument();
   });
 });
@@ -354,7 +358,7 @@ describe("launch of a configuration the referee would refuse", () => {
       catalogue: catalogueWith({ available: { api_credits: false } }),
     });
     const reason =
-      "Plan API credits is not available on the referee: pick another connection.";
+      "La connexion « Crédits API du forfait » est indisponible sur l'arbitre : choisissez-en une autre.";
 
     expect(
       summary()
@@ -368,7 +372,7 @@ describe("launch of a configuration the referee would refuse", () => {
     expect(sent(api)).toEqual([]);
 
     await user.click(
-      screen.getByRole("radio", { name: "Claude Code session (claude -p)" }),
+      screen.getByRole("radio", { name: "Session Claude Code (claude -p)" }),
     );
 
     expect(summary().queryByRole("listitem")).not.toBeInTheDocument();
@@ -393,12 +397,12 @@ describe("launch of a configuration the referee would refuse", () => {
     });
 
     expect(launchButton()).toHaveAccessibleDescription(
-      "Allow at least one fault.",
+      "Autorisez au moins une panne.",
     );
     await user.click(launchButton());
     expect(sent(api)).toEqual([]);
 
-    await user.click(screen.getByRole("button", { name: "Packet loss" }));
+    await user.click(screen.getByRole("button", { name: "Perte de paquets" }));
 
     expect(launchButton()).not.toHaveAttribute("aria-disabled");
   });
@@ -410,7 +414,7 @@ describe("launch of a configuration the referee would refuse", () => {
     });
 
     expect(launchButton()).toHaveAccessibleDescription(
-      "A match has 1 to 20 rounds, not 40.",
+      "Un match compte de 1 à 20 manches, pas 40.",
     );
 
     await user.click(screen.getByRole("button", { name: "20" }));

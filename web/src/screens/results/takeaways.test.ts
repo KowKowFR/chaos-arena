@@ -114,15 +114,15 @@ describe("takeaways of Blue AI vs runbook", () => {
     ).toEqual([
       {
         tone: "blue",
-        text: "Blue AI's largest lead: Network latency, 4 of 5 resolved against 0 of 5 for the runbook.",
+        text: "Plus grande avance de Blue IA : Latence réseau, 4 sur 5 résolues contre 0 sur 5 pour le runbook.",
       },
       {
         tone: "muted",
-        text: "The runbook's largest lead: Bad configuration, 4 of 4 resolved against 1 of 4 for Blue AI.",
+        text: "Plus grande avance du runbook : Mauvaise configuration, 4 sur 4 résolues contre 1 sur 4 pour Blue IA.",
       },
       {
         tone: "muted",
-        text: "2 fault types are tied. 2 fault types were not played in both matchups.",
+        text: "2 types de pannes sont à égalité. 2 types de pannes n'ont pas été joués dans les deux confrontations.",
       },
     ]);
   });
@@ -134,14 +134,14 @@ describe("takeaways of Blue AI vs runbook", () => {
         { network_latency: stats(1, 2), packet_loss: stats(2, 4) },
         { network_latency: stats(0, 2), packet_loss: stats(0, 4) },
       )[0]?.text,
-    ).toContain("Packet loss, 2 of 4");
+    ).toContain("Perte de paquets, 2 sur 4");
     // Same gap, same rounds: the first in the catalogue.
     expect(
       defence(
         { http_error: stats(1, 1), network_latency: stats(1, 1) },
         { http_error: stats(0, 1), network_latency: stats(0, 1) },
       )[0]?.text,
-    ).toContain("Network latency");
+    ).toContain("Latence réseau");
   });
 
   it("say so when a side is ahead nowhere", () => {
@@ -150,15 +150,15 @@ describe("takeaways of Blue AI vs runbook", () => {
     ).toEqual([
       {
         tone: "muted",
-        text: "Blue AI is ahead of the runbook on no fault type.",
+        text: "Blue IA ne devance le runbook sur aucun type de panne.",
       },
       {
         tone: "muted",
-        text: "The runbook is ahead of Blue AI on no fault type.",
+        text: "Le runbook ne devance Blue IA sur aucun type de panne.",
       },
       {
         tone: "muted",
-        text: "1 fault type is tied. 7 fault types were not played in both matchups.",
+        text: "1 type de panne est à égalité. 7 types de pannes n'ont pas été joués dans les deux confrontations.",
       },
     ]);
   });
@@ -167,7 +167,7 @@ describe("takeaways of Blue AI vs runbook", () => {
     expect(defence({ pod_kill: stats(1, 1) }, {})).toEqual([
       {
         tone: "muted",
-        text: "No fault type was played in both matchups yet.",
+        text: "Aucun type de panne n'a encore été joué dans les deux confrontations.",
       },
     ]);
   });
@@ -177,9 +177,9 @@ describe("takeaways of Blue AI vs runbook", () => {
     const tab = tabOf(tabs, SAMPLE_RUNBOOK);
 
     expect(takeawaysOf(tab, faultRows(tab)).map((item) => item.text)).toEqual([
-      "Blue AI's largest lead: Pod killed, 1 of 1 resolved against 1 of 2 for the runbook.",
-      "The runbook is ahead of Blue AI on no fault type.",
-      "7 fault types were not played in both matchups.",
+      "Plus grande avance de Blue IA : Pod tué, 1 sur 1 résolues contre 1 sur 2 pour le runbook.",
+      "Le runbook ne devance Blue IA sur aucun type de panne.",
+      "7 types de pannes n'ont pas été joués dans les deux confrontations.",
     ]);
   });
 });
@@ -194,15 +194,15 @@ describe("takeaways of Red AI vs random", () => {
     ).toEqual([
       {
         tone: "red",
-        text: "Red AI's largest lead: Network latency, Blue resolved 1 of 4 against it and 4 of 4 against random Red.",
+        text: "Plus grande avance de Red IA : Latence réseau, Blue en a résolu 1 sur 4 face à lui et 4 sur 4 face au Red aléatoire.",
       },
       {
         tone: "muted",
-        text: "Random Red's largest lead: Pod killed, Blue resolved 3 of 5 against it and 5 of 5 against Red AI.",
+        text: "Plus grande avance du Red aléatoire : Pod tué, Blue en a résolu 3 sur 5 face à lui et 5 sur 5 face à Red IA.",
       },
       {
         tone: "muted",
-        text: "6 fault types were not played in both matchups.",
+        text: "6 types de pannes n'ont pas été joués dans les deux confrontations.",
       },
     ]);
   });
@@ -213,9 +213,9 @@ describe("takeaways of Red AI vs random", () => {
         (item) => item.text,
       ),
     ).toEqual([
-      "Red AI does more damage than random Red on no fault type.",
-      "Random Red's largest lead: Pod killed, Blue resolved 4 of 5 against it and 5 of 5 against Red AI.",
-      "7 fault types were not played in both matchups.",
+      "Red IA ne fait plus de dégâts que le Red aléatoire sur aucun type de panne.",
+      "Plus grande avance du Red aléatoire : Pod tué, Blue en a résolu 4 sur 5 face à lui et 5 sur 5 face à Red IA.",
+      "7 types de pannes n'ont pas été joués dans les deux confrontations.",
     ]);
   });
 });
@@ -232,13 +232,13 @@ describe("takeaways of a matchup alone", () => {
     ).toEqual([
       {
         tone: "blue",
-        text: "Blue's best result: Pod killed, 5 of 5 resolved.",
+        text: "Meilleur résultat de Blue : Pod tué, 5 sur 5 résolues.",
       },
       {
         tone: "red",
-        text: "Blue's weakest result: Packet loss, 1 of 4 resolved.",
+        text: "Résultat le plus faible de Blue : Perte de paquets, 1 sur 4 résolues.",
       },
-      { tone: "muted", text: "4 fault types were not played." },
+      { tone: "muted", text: "4 types de pannes n'ont pas été joués." },
     ]);
   });
 
@@ -251,7 +251,9 @@ describe("takeaways of a matchup alone", () => {
         packet_loss: stats(0, 4),
         pod_kill: stats(1, 1),
       })[1]?.text,
-    ).toBe("Blue's weakest result: Packet loss, 0 of 4 resolved.");
+    ).toBe(
+      "Résultat le plus faible de Blue : Perte de paquets, 0 sur 4 résolues.",
+    );
   });
 
   it("have no weakest result when every rate is the same", () => {
@@ -264,7 +266,7 @@ describe("takeaways of a matchup alone", () => {
 
   it("wait for a counted round", () => {
     expect(single({})).toEqual([
-      { tone: "muted", text: "No finished round to read yet." },
+      { tone: "muted", text: "Aucune manche terminée à lire pour l'instant." },
     ]);
   });
 });

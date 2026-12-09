@@ -104,8 +104,8 @@ describe("formatLatency", () => {
   it("reads whole milliseconds, with a decimal below 10 ms", () => {
     expect(formatLatency(660)).toBe("660");
     expect(formatLatency(119.6)).toBe("120");
-    expect(formatLatency(4.84)).toBe("4.8");
+    expect(formatLatency(4.84)).toBe("4,8");
     expect(formatLatency(9.96)).toBe("10");
-    expect(formatLatency(2034.4)).toBe("2,034");
+    expect(formatLatency(2034.4)).toBe("2\u202f034");
   });
 });
