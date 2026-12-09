@@ -26,6 +26,9 @@ function call(tool: string, refused = false): ToolCallLive {
     },
     result: null,
     resultAt: null,
+    reason: "",
+    spentMicroUsd: 0,
+    scoreDelta: null,
   };
 }
 

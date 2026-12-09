@@ -19,12 +19,12 @@ import type { RoundId, Side, Tournament } from "../../../types/index.ts";
 import { Card } from "../../../ui/Card.tsx";
 import { classNames } from "../../../ui/classNames.ts";
 import { VisuallyHidden } from "../../../ui/VisuallyHidden.tsx";
+import { ActivityTimeline } from "../activity/ActivityTimeline.tsx";
 import { repairStarted } from "../header/phaseTimeline.ts";
 import { SideScore } from "../scoreboard/SideScore.tsx";
 import styles from "./AgentCard.module.css";
 import { agentState, type AgentState } from "./agentState.ts";
 import { AgentStats } from "./AgentStats.tsx";
-import { ReasoningTerminal } from "./ReasoningTerminal.tsx";
 import { useIsWriting } from "./writing.ts";
 
 const t = messages.live.agents;
@@ -179,11 +179,12 @@ function ModelId({ roundId, side, tournament }: ModelIdProps) {
 
 /**
  * Card of one agent (design/DESIGN.md §6.4, item 2): its name and state, its
- * score and model, its reasoning typed as it arrives (Red's, like its
- * attack, masked until the round is over) and its numbers.
+ * score and model, its activity timeline (every step with its command,
+ * reason, verdict, result, points and cost; Red's, like its attack, masked
+ * until the round is over) and its numbers.
  *
- * Each part subscribes to what it shows: a text delta renders the terminal
- * of its side and nothing else, and nothing of the other card.
+ * Each part subscribes to what it shows: a text delta renders the latest
+ * thought of its side and nothing else, and nothing of the other card.
  */
 export function AgentCard({
   side,
@@ -215,7 +216,7 @@ export function AgentCard({
           <ModelId roundId={roundId} side={side} tournament={tournament} />
         </div>
       </div>
-      <ReasoningTerminal roundId={roundId} side={side} />
+      <ActivityTimeline roundId={roundId} side={side} />
       <AgentStats roundId={roundId} side={side} />
     </Card>
   );

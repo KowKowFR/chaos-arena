@@ -9,6 +9,7 @@ import {
   event,
   finished,
   opened,
+  pricedUsage,
   round,
   score,
   slo,
@@ -19,6 +20,7 @@ import {
 } from "./fixtures.ts";
 import {
   MAX_GAPS,
+  MAX_REASON_CHARS,
   MAX_RECENT_CALLS,
   MAX_ROUNDS,
   MAX_SLO_POINTS,
@@ -86,6 +88,9 @@ describe("the samples written by the Rust serializer", () => {
         call: samples.ToolCall[0],
         result: samples.ToolResult[0],
         resultAt: "2026-12-07T14:45:08.250Z",
+        reason: "The p95 is above 300 ms. Which service is slow?",
+        spentMicroUsd: 0,
+        scoreDelta: null,
       },
     ]);
     expect(live.agents.blue.toolCounts).toEqual({ allowed: 1, refused: 0 });
@@ -446,6 +451,79 @@ describe("tool calls", () => {
     expect(data.rounds[ROUND_7].diagnoses).toEqual([
       { seq: 3, at: clock(3), callId: CALL_1, graded },
     ]);
+  });
+});
+
+describe("what led to a tool call and what it caused", () => {
+  it("keeps what the side wrote since its previous call as the reason of the next", () => {
+    const data = apply([
+      opened(1),
+      text(2, "blue", "\nThe p95 is high. "),
+      text(3, "red", "Red thinks."),
+      text(4, "blue", "Which service?\n"),
+      toolCall(5, CALL_1),
+      toolCall(6, CALL_2),
+      text(7, "blue", "tasks waits for notifier."),
+    ]);
+
+    const { blue, red } = data.rounds[ROUND_7].agents;
+    expect(blue.tools.map((entry) => entry.reason)).toEqual([
+      "The p95 is high. Which service?",
+      "",
+    ]);
+    expect(blue.sinceCall).toBe("tasks waits for notifier.");
+    expect(red.sinceCall).toBe("Red thinks.");
+  });
+
+  it("keeps the end of a long reason only", () => {
+    const data = apply([
+      opened(1),
+      text(2, "blue", `${"a".repeat(MAX_REASON_CHARS)}end`),
+      toolCall(3, CALL_1),
+    ]);
+
+    const [entry] = data.rounds[ROUND_7].agents.blue.tools;
+    expect(entry.reason).toHaveLength(MAX_REASON_CHARS);
+    expect(entry.reason.endsWith("end")).toBe(true);
+  });
+
+  it("charges each call with what the side's model calls cost since the previous one", () => {
+    const data = apply([
+      opened(1),
+      pricedUsage(2, "blue", 1000),
+      pricedUsage(3, "blue", 500),
+      toolCall(4, CALL_1),
+      toolCall(5, CALL_2),
+      pricedUsage(6, "blue", 250),
+    ]);
+
+    const { blue } = data.rounds[ROUND_7].agents;
+    expect(blue.tools.map((entry) => entry.spentMicroUsd)).toEqual([1500, 0]);
+    expect(blue.costAtCall).toBe(1500);
+  });
+
+  it("puts a score change down to the call or result just before it", () => {
+    const data = apply([
+      opened(1),
+      score(2, 0, 100),
+      toolCall(3, CALL_1),
+      score(4, 20, 120),
+      toolResult(5, CALL_1),
+      score(6, 30, 130),
+      slo(7, 120),
+      score(8, 35, 135),
+    ]);
+
+    const [entry] = data.rounds[ROUND_7].agents.blue.tools;
+    expect(entry.scoreDelta).toEqual({ red: 0, blue: 30 });
+    expect(data.rounds[ROUND_7].scoring).toBeNull();
+    expect(data.rounds[ROUND_7].score).toEqual({ red: 0, blue: 35 });
+  });
+
+  it("leaves a call without a score change when the score did not move", () => {
+    const data = apply([opened(1), toolCall(2, CALL_1), score(3, 0, 100)]);
+
+    expect(data.rounds[ROUND_7].agents.blue.tools[0].scoreDelta).toBeNull();
   });
 });
 

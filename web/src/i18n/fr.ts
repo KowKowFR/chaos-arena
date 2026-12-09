@@ -673,6 +673,90 @@ export const fr: Messages = {
       },
     },
 
+    activity: {
+      title: "Activité",
+      log: {
+        red: "Étapes de Red, les plus récentes en bas",
+        blue: "Étapes de Blue, les plus récentes en bas",
+      },
+      steps: (steps: number) =>
+        `${count(steps)} ${plural(steps, "étape", "étapes")}`,
+      verdicts: {
+        running: "en cours",
+        allowed: "autorisé",
+        refused: "refusé",
+        failed: "échoué",
+        missing: "sans résultat",
+      },
+      reasonLabel: "Pourquoi",
+      commandLabel: "Commande",
+      resultLabel: "Résultat",
+      points: (side: string, points: string) => `${side} ${points}`,
+      pointsLabel: "Points",
+      costLabel: "Coût du modèle depuis l'étape précédente, estimé",
+      declaration: {
+        title: "Diagnostic déclaré",
+        claim: (fault: string, service: string) => `${fault} sur ${service}`,
+        evidence: "Indices",
+        noReason: "Aucune raison écrite avant la déclaration.",
+        basedOn: "D'après",
+        noObservation: "Aucune observation depuis la déclaration précédente.",
+        more: (more: number) =>
+          more === 1
+            ? "et 1 observation antérieure"
+            : `et ${count(more)} observations antérieures`,
+        grade: "Note",
+        awaiting: "en attente de l'arbitre",
+      },
+      thought: {
+        label: "Réflexion",
+        latest: "Derniers mots",
+      },
+      sealed: {
+        observe: "Observe le cluster",
+        act: "Agit sur le cluster",
+        status: {
+          running: "en cours",
+          done: "terminé",
+          refused: "refusé",
+        },
+        thinking: "Réflexion",
+        hidden:
+          "Commandes, raisons et résultats sont révélés à la fin de la manche.",
+        masked: "████████ ██████ ███ ███████",
+        maskedLabel: "masqué jusqu'à la fin de la manche",
+      },
+      attack: {
+        title: "Attaque lancée",
+        pending: "Choisit son attaque",
+        masked: "type=███████ target=██████",
+        maskedLabel: "panne et cible masquées jusqu'à la fin de la manche",
+        why: "Pourquoi",
+      },
+      empty: {
+        noRound: "En attente d'une manche.",
+        notYet: (side: string) => `${side} n'a encore rien fait.`,
+        none: (side: string) =>
+          `${side} n'a fait aucune étape pendant cette manche.`,
+      },
+      trimmed: (trimmed: number) =>
+        trimmed === 1
+          ? "1 étape précédente n'est pas affichée."
+          : `${count(trimmed)} étapes précédentes ne sont pas affichées.`,
+      incomplete:
+        "Une partie de cette manche n'a pas été reçue : des étapes peuvent manquer ici.",
+      disconnected:
+        "Flux déconnecté : rien de nouveau ne s'affiche tant qu'il n'est pas rétabli.",
+      roundOver: "Manche terminée.",
+      jump: "Aller au plus récent",
+      jumpWithNew: (fresh: number) =>
+        `Aller au plus récent · ${fresh} ${plural(fresh, "nouveau", "nouveaux")}`,
+      announce: {
+        redObserves: "Red observe le cluster.",
+        redAttacked: "Red a lancé son attaque.",
+      },
+    },
+
     searches: {
       title: "Recherches de Blue, en direct",
       source: "via l'arbitre",

@@ -169,6 +169,16 @@ export const selectAgentCost =
   (state) =>
     roundOf(state, id)?.agents[side].usage.costMicroUsd ?? null;
 
+/**
+ * What the side wrote since its latest tool call: the reason of its next
+ * call, or its latest thought. Not sealed here: read Red's through the
+ * secrecy rules of the screen.
+ */
+export const selectSinceCall =
+  (id: RoundId | null, side: Side): Selector<string> =>
+  (state) =>
+    roundOf(state, id)?.agents[side].sinceCall ?? "";
+
 /** The side's tool calls with their results, oldest first. */
 export const selectToolCalls =
   (id: RoundId | null, side: Side): Selector<readonly ToolCallLive[]> =>

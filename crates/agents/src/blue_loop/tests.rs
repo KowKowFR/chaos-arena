@@ -1759,26 +1759,21 @@ async fn a_round_whose_model_cannot_be_served_is_not_played_and_the_next_one_is(
     )
     .unwrap();
 
-    for player in [
-        ai_player(MODEL, Connection::ClaudeCodeSession),
-        common::agent_api::Player::Runbook,
-    ] {
-        referee.set_player(Side::Blue, Some(player));
-        referee.start_round_with_fault(fault(FaultKind::ScaleToZero, Service::Notifier));
-        let skipped = blue.play_next_round().await.unwrap();
-        let RoundEnd::NoModel { reason } = &skipped.end else {
-            panic!("expected no model, got {:?}", skipped.end);
-        };
-        assert!(
-            reason.contains("claude_code_session") || reason.contains("runbook"),
-            "{reason}"
-        );
-        assert_eq!(skipped.end.as_str(), "no_model");
-        assert_eq!((skipped.turns, skipped.calls.requested), (0, 0));
-        assert!(table.model.requests().is_empty());
-        assert!(table.tool_requests().is_empty());
-        referee.finish_round();
-    }
+    referee.set_player(
+        Side::Blue,
+        Some(ai_player(MODEL, Connection::ClaudeCodeSession)),
+    );
+    referee.start_round_with_fault(fault(FaultKind::ScaleToZero, Service::Notifier));
+    let skipped = blue.play_next_round().await.unwrap();
+    let RoundEnd::NoModel { reason } = &skipped.end else {
+        panic!("expected no model, got {:?}", skipped.end);
+    };
+    assert!(reason.contains("claude_code_session"), "{reason}");
+    assert_eq!(skipped.end.as_str(), "no_model");
+    assert_eq!((skipped.turns, skipped.calls.requested), (0, 0));
+    assert!(table.model.requests().is_empty());
+    assert!(table.tool_requests().is_empty());
+    referee.finish_round();
 
     // The next round names nobody: the configured model plays it.
     referee.set_player(Side::Blue, None);
@@ -1786,5 +1781,67 @@ async fn a_round_whose_model_cannot_be_served_is_not_played_and_the_next_one_is(
     let summary = table.play(&mut blue).await;
     assert_eq!(summary.end, RoundEnd::Solved);
     assert_eq!(summary.model, MODEL);
+    table.assert_fair();
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_round_whose_player_is_the_runbook_is_played_by_the_runbook_and_the_next_by_the_model() {
+    let table = Table::new(Rules::default());
+    let referee = &table.referee;
+    solves(&table.model);
+    let mut blue = BlueAgent::new(
+        models(&table.model, &[]),
+        referee.client(Side::Blue),
+        table.usage.clone(),
+        config(),
+    )
+    .unwrap();
+
+    referee.set_player(Side::Blue, Some(common::agent_api::Player::Runbook));
+    referee.start_round_with_fault(fault(FaultKind::ScaleToZero, Service::Notifier));
+    referee.set_tool_output(
+        ToolName::Pods,
+        "SERVICE   DESIRED  PODS  READY\n\
+         gateway   1        1     1\n\
+         tasks     1        1     1\n\
+         notifier  0        0     0\n\
+         no pod",
+    );
+    let runbook = table.play(&mut blue).await;
+
+    assert_eq!(runbook.end, RoundEnd::Solved);
+    assert_eq!(runbook.model, "runbook");
+    assert_eq!(runbook.calls.requested, 3);
+    assert_eq!(runbook.outcome(), Some(DiagnosisOutcome::Correct));
+    assert_eq!(
+        table.ruled(),
+        [
+            ("pods".to_owned(), json!({ "service": null })),
+            (
+                "scale".to_owned(),
+                json!({ "service": "notifier", "replicas": 1 })
+            ),
+            (
+                "declare".to_owned(),
+                json!({ "service": "notifier", "kind": "scale_to_zero" })
+            ),
+        ]
+    );
+    assert!(
+        table.model.requests().is_empty(),
+        "the runbook asks no model"
+    );
+    assert!(referee.usages().is_empty(), "the runbook reports no usage");
+    assert!(referee
+        .text(Side::Blue)
+        .contains("Finding: notifier asks for zero replicas."));
+    referee.finish_round();
+
+    referee.set_player(Side::Blue, None);
+    referee.start_round_with_fault(fault(FaultKind::ScaleToZero, Service::Notifier));
+    let summary = table.play(&mut blue).await;
+    assert_eq!(summary.end, RoundEnd::Solved);
+    assert_eq!(summary.model, MODEL);
+    assert_eq!(referee.usages().len(), 2);
     table.assert_fair();
 }
