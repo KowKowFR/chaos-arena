@@ -1,0 +1,25 @@
+# Comparison of two models, tournament 2 of 3 (docs/model-comparison.md):
+# the qualification of model A as Blue, against the random Red with a fixed
+# seed. File 3 is the same with model B, so both defenders face exactly the
+# same faults, in the same order.
+
+name = "Qualification of Opus as Blue (random Red, seed 42)"
+series = "opus-vs-haiku"
+
+red = { kind = "random", seed = 42 }
+blue = { kind = "ai", model = "claude-opus-5-5", connection = "api_credits" }
+
+# The rules: the same in the three files, those of the main evaluation.
+rounds = 20                     # 1 to 20; a dry run passes --rounds 2
+max_round_duration_ms = 600000  # 10 minutes at most per round
+blue_budget = { tool_calls = 30, actions = 4 }  # per round
+faults = [
+  "pod_kill",
+  "network_latency",
+  "packet_loss",
+  "http_error",
+  "cpu_stress",
+  "memory_stress",
+  "bad_config",
+  "scale_to_zero",
+]
