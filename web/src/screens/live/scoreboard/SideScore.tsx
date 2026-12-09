@@ -27,7 +27,10 @@ export function SideScore({ side }: { side: Side }) {
         points === null && styles.empty,
       )}
     >
-      <VisuallyHidden>{t.label[side]}: </VisuallyHidden>
+      <VisuallyHidden>
+        {t.label[side]}
+        {messages.punctuation.colon}
+      </VisuallyHidden>
       {points === null ? (
         <>
           <span aria-hidden="true">{t.empty}</span>

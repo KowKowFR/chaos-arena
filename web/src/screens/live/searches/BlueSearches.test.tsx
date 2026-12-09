@@ -12,6 +12,7 @@ import {
   opened,
   toolCall,
 } from "../../../live/fixtures.ts";
+import { messages } from "../../../i18n/index.ts";
 import { ingest, liveStore, type LiveEvent } from "../../../live/index.ts";
 import { MAX_TOOL_CALLS } from "../../../live/state.ts";
 import { initialLiveState } from "../../../live/store.ts";
@@ -29,7 +30,7 @@ import styles from "./BlueSearches.module.css";
 
 async function openLive(path = "/live") {
   renderApp(path);
-  await screen.findByRole("heading", { level: 1, name: "Live" });
+  await screen.findByRole("heading", { level: 1, name: "En direct" });
   await act(async () => {});
   vi.useFakeTimers();
 }
@@ -86,10 +87,10 @@ function result(
 }
 
 const block = () =>
-  within(screen.getByRole("region", { name: "Blue's searches, live" }));
+  within(screen.getByRole("region", { name: "Recherches de Blue, en direct" }));
 const log = () =>
   block().getByRole("log", {
-    name: "Blue's tool calls, newest at the bottom",
+    name: "Appels d'outils de Blue, les plus récents en bas",
   });
 const rows = () => within(log()).queryAllByRole("listitem");
 const part = (row: HTMLElement, className: string) =>
@@ -107,11 +108,11 @@ const resultOf = (row: HTMLElement) =>
 const caret = () => log().querySelector(".ca-caret");
 const liveDot = () =>
   screen
-    .getByRole("region", { name: "Blue's searches, live" })
+    .getByRole("region", { name: "Recherches de Blue, en direct" })
     .querySelector(".ca-live");
 const said = () =>
   screen
-    .getByRole("region", { name: "Blue's searches, live" })
+    .getByRole("region", { name: "Recherches de Blue, en direct" })
     .querySelector("[aria-live='polite']");
 
 beforeEach(() => {
@@ -129,18 +130,21 @@ describe("Blue's searches, with nothing to list", () => {
     await openLive();
 
     expect(
-      block().getByRole("heading", { level: 2, name: "Blue's searches, live" }),
+      block().getByRole("heading", {
+        level: 2,
+        name: "Recherches de Blue, en direct",
+      }),
     ).toBeInTheDocument();
-    expect(block().getByText("via the referee")).toBeInTheDocument();
+    expect(block().getByText("via l'arbitre")).toBeInTheDocument();
     expect(log()).toHaveTextContent(
-      /^Waiting for a round\. Blue's tool calls will be listed here\.$/,
+      /^En attente d'une manche\. Les appels d'outils de Blue s'afficheront ici\.$/,
     );
     expect(rows()).toHaveLength(0);
     expect(caret()).not.toBeInTheDocument();
     expect(liveDot()).not.toBeInTheDocument();
 
     connect();
-    expect(log()).toHaveTextContent(/^Waiting for a round\./);
+    expect(log()).toHaveTextContent(/^En attente d'une manche\./);
   });
 
   it("says Blue has called nothing yet, above the cursor line", async () => {
@@ -151,7 +155,7 @@ describe("Blue's searches, with nothing to list", () => {
     receive(opened(1));
 
     expect(
-      within(log()).getByText("Blue has not called a tool yet."),
+      within(log()).getByText("Blue n'a encore appelé aucun outil."),
     ).toBeInTheDocument();
     expect(rows()).toHaveLength(0);
     expect(caret()).toHaveClass(styles.caret);
@@ -171,7 +175,7 @@ describe("Blue's searches, with nothing to list", () => {
     receive(opened(1), finished(2));
 
     expect(log()).toHaveTextContent(
-      /^Blue called no tool in this round\.Round over\.$/,
+      /^Blue n'a appelé aucun outil pendant cette manche\.Manche terminée\.$/,
     );
     expect(caret()).not.toBeInTheDocument();
     expect(liveDot()).not.toBeInTheDocument();
@@ -185,7 +189,7 @@ describe("Blue's searches, with nothing to list", () => {
 
     expect(rows()).toHaveLength(0);
     expect(
-      within(log()).getByText("Blue has not called a tool yet."),
+      within(log()).getByText("Blue n'a encore appelé aucun outil."),
     ).toBeInTheDocument();
   });
 });
@@ -221,7 +225,7 @@ describe("Blue's searches, one line per call", () => {
       ],
     ]);
     expect(
-      within(log()).queryByText("Blue has not called a tool yet."),
+      within(log()).queryByText("Blue n'a encore appelé aucun outil."),
     ).not.toBeInTheDocument();
     // The time of a line is the time of the event, on the round clock.
     expect(rows()[0].querySelector("time")).toHaveAttribute(
@@ -255,7 +259,7 @@ describe("Blue's searches, one line per call", () => {
       "logs",
       "action",
       "declare",
-      "unknown",
+      "inconnu",
     ]);
     expect(tags[0]).toHaveClass(styles.promql);
     expect(tags[1]).toHaveClass(styles.k8s);
@@ -270,13 +274,16 @@ describe("Blue's searches, one line per call", () => {
     connect();
     receive(opened(1), call(2, "pods"), call(3, "events"));
 
-    expect(lines().map((line) => line[3])).toEqual(["→running…", "→running…"]);
+    expect(lines().map((line) => line[3])).toEqual([
+      "→en cours…",
+      "→en cours…",
+    ]);
     const [first, second] = rows();
 
     // Results are joined by call id, in whatever order they arrive.
     receive(result(4, 3, "no abnormal event"));
     expect(lines().map((line) => line[3])).toEqual([
-      "→running…",
+      "→en cours…",
       "→no abnormal event",
     ]);
 
@@ -295,7 +302,7 @@ describe("Blue's searches, one line per call", () => {
 
     receive(opened(1), call(2, "events"), result(3, 2, "\n"));
 
-    expect(lines()[0][3]).toBe("→(no output)");
+    expect(lines()[0][3]).toBe("→(aucune sortie)");
   });
 
   it("shows a result that is an error in red, with the word", async () => {
@@ -310,7 +317,7 @@ describe("Blue's searches, one line per call", () => {
       result(5, 4, "5/5 Running"),
     );
 
-    expect(lines()[0][3]).toBe("→error: prometheus unreachable");
+    expect(lines()[0][3]).toBe("→erreur : prometheus unreachable");
     expect(resultOf(rows()[0])).toHaveClass(styles.error);
     // An ordinary output is never colored, whatever it says.
     expect(resultOf(rows()[1]).className).toBe(styles.result);
@@ -350,18 +357,18 @@ describe("Blue's searches, one line per call", () => {
         "00:02",
         "action",
         "scale tasks --replicas 40",
-        "refused out of bounds: replicas must be between 1 and 5",
+        "refusé hors limites : replicas must be between 1 and 5",
       ],
-      ["00:03", "k8s", "get pods -n arena", "refused call budget exhausted"],
+      ["00:03", "k8s", "get pods -n arena", "refusé budget d'appels épuisé"],
       [
         "00:04",
         "k8s",
         "get pods -n arena",
-        "refused quota of the future: new rule",
+        "refusé quota of the future : new rule",
       ],
     ]);
     const [refused] = rows();
-    expect(within(refused).getByText("refused")).toHaveClass(
+    expect(within(refused).getByText("refusé")).toHaveClass(
       styles.tag,
       styles.refusedTag,
     );
@@ -374,13 +381,13 @@ describe("Blue's searches, one line per call", () => {
 
     // A refused call never gets a result: it does not wait for one.
     receive(finished(5));
-    expect(lines()[0][3]).toMatch(/^refused out of bounds/);
+    expect(lines()[0][3]).toMatch(/^refusé hors limites/);
   });
 
   it.each<[DiagnosisOutcome, number, string, string]>([
-    ["correct", 1, "1 attempt left", styles.correct],
-    ["partial", 2, "2 attempts left", styles.partial],
-    ["wrong", 0, "no attempt left", styles.wrong],
+    ["correct", 1, "1 tentative restante", styles.correct],
+    ["partial", 2, "2 tentatives restantes", styles.partial],
+    ["wrong", 0, "plus aucune tentative", styles.wrong],
   ])(
     "shows a diagnosis graded %s with what was declared and the attempts left",
     async (outcome, left, attempts, tone) => {
@@ -406,7 +413,7 @@ describe("Blue's searches, one line per call", () => {
           "00:30",
           "declare",
           "declare(service=tasks, kind=network_latency)",
-          `→${outcome}: Network latency on tasks · attempt ${3 - left} · ${attempts}${outcome}: as graded by the referee`,
+          `→${messages.live.searches.grades[outcome]}${messages.punctuation.colon}Latence réseau sur tasks · tentative ${3 - left} · ${attempts}${outcome}: as graded by the referee`,
         ],
       ]);
       expect(resultOf(rows()[0])).toHaveClass(tone);
@@ -421,13 +428,13 @@ describe("Blue's searches, one line per call", () => {
     receive(call(40, "pods"));
 
     const time = rows()[0].querySelector("time");
-    expect(time).toHaveTextContent("--:--time not known");
+    expect(time).toHaveTextContent("--:--heure inconnue");
     expect(time?.querySelector("[aria-hidden='true']")).toHaveTextContent(
       "--:--",
     );
     expect(
       within(log()).getByText(
-        "Part of this round was not received: calls may be missing here.",
+        "Une partie de cette manche n'a pas été reçue : des appels peuvent manquer ici.",
       ),
     ).toBeInTheDocument();
   });
@@ -479,9 +486,9 @@ describe("Blue's searches, outputs", () => {
     receive(opened(1), call(2, "pods"), result(3, 2, output));
 
     const shown = () => rows()[0].querySelector("samp");
-    const hidden = (output.length - start.length).toLocaleString("en-US");
+    const hidden = (output.length - start.length).toLocaleString("fr-FR");
     const more = within(rows()[0]).getByRole("button", {
-      name: `Show all (${hidden} more characters)`,
+      name: `Tout afficher (${hidden} caractères de plus)`,
     });
     expect(shown()).toHaveTextContent(`${start}…`, {
       normalizeWhitespace: false,
@@ -492,7 +499,9 @@ describe("Blue's searches, outputs", () => {
     act(() => more.click());
 
     expect(shown()).toHaveTextContent(output, { normalizeWhitespace: false });
-    const less = within(rows()[0]).getByRole("button", { name: "Show less" });
+    const less = within(rows()[0]).getByRole("button", {
+      name: "Afficher moins",
+    });
     expect(less).toHaveAttribute("aria-expanded", "true");
 
     act(() => less.click());
@@ -526,7 +535,7 @@ describe("Blue's searches, the state of the round", () => {
     ]);
     expect(
       within(log()).getByText(
-        "Stream disconnected: nothing new is shown until it is back.",
+        "Flux déconnecté : rien de nouveau ne s'affiche tant qu'il n'est pas rétabli.",
       ),
     ).toBeInTheDocument();
     expect(caret()).not.toBeInTheDocument();
@@ -542,16 +551,16 @@ describe("Blue's searches, the state of the round", () => {
       result(3, 2, "5/5 Running"),
       call(4, "logs", { service: "tasks" }),
     );
-    expect(lines()[1][3]).toBe("→running…");
+    expect(lines()[1][3]).toBe("→en cours…");
 
     receive(finished(5));
 
     // The call the round ended on never got its result.
     expect(lines().map((line) => line[3])).toEqual([
       "→5/5 Running",
-      "→no result received",
+      "→aucun résultat reçu",
     ]);
-    expect(within(log()).getByText("Round over.")).toBeInTheDocument();
+    expect(within(log()).getByText("Manche terminée.")).toBeInTheDocument();
     expect(caret()).not.toBeInTheDocument();
     expect(liveDot()).not.toBeInTheDocument();
   });
@@ -572,7 +581,7 @@ describe("Blue's searches, the state of the round", () => {
 
     expect(rows()).toHaveLength(0);
     expect(
-      within(log()).getByText("Blue has not called a tool yet."),
+      within(log()).getByText("Blue n'a encore appelé aucun outil."),
     ).toBeInTheDocument();
     expect(caret()).toBeInTheDocument();
   });
@@ -588,7 +597,7 @@ describe("Blue's searches, the state of the round", () => {
 
     expect(rows()).toHaveLength(MAX_TOOL_CALLS);
     expect(
-      within(log()).getByText("2 earlier calls are not shown."),
+      within(log()).getByText("2 appels précédents ne sont pas affichés."),
     ).toBeInTheDocument();
     // The oldest line kept is the third call, the newest is the last one.
     expect(rows()[0].querySelector("time")).toHaveAttribute(
@@ -603,14 +612,14 @@ describe("Blue's searches, the state of the round", () => {
 
   it("shows the sample round as live without a referee", async () => {
     renderApp("/live?demo=1");
-    await screen.findByRole("heading", { level: 1, name: "Live" });
-    await screen.findByText("Round 07");
+    await screen.findByRole("heading", { level: 1, name: "En direct" });
+    await screen.findByText("Manche 07");
 
     // The connection never opened: the sample round does not need it.
     expect(liveStore.getState().connection.status).not.toBe("open");
     expect(caret()).toBeInTheDocument();
     expect(liveDot()).toBeInTheDocument();
-    expect(log()).not.toHaveTextContent("Stream disconnected");
+    expect(log()).not.toHaveTextContent("Flux déconnecté");
   });
 });
 
@@ -651,7 +660,8 @@ describe("Blue's searches, scrolling", () => {
     };
   }
 
-  const jump = () => block().queryByRole("button", { name: /^Jump to latest/ });
+  const jump = () =>
+    block().queryByRole("button", { name: /^Aller au plus récent/ });
 
   async function openWithCalls() {
     await openLive();
@@ -690,7 +700,7 @@ describe("Blue's searches, scrolling", () => {
     const { geometry, scrollTo } = await openWithCalls();
 
     scrollTo(40);
-    expect(jump()).toHaveTextContent(/^Jump to latest$/);
+    expect(jump()).toHaveTextContent(/^Aller au plus récent$/);
 
     geometry.scrollHeight = 460;
     receive(call(4, "events"));
@@ -698,11 +708,11 @@ describe("Blue's searches, scrolling", () => {
     receive(result(5, 4, "no abnormal event"), call(6, "pods"));
 
     expect(geometry.scrollTop).toBe(40);
-    expect(jump()).toHaveTextContent(/^Jump to latest · 2 new$/);
+    expect(jump()).toHaveTextContent(/^Aller au plus récent · 2 nouveaux$/);
     // The reader keeps scrolling up there: still not moved.
     scrollTo(20);
     expect(geometry.scrollTop).toBe(20);
-    expect(jump()).toHaveTextContent(/^Jump to latest · 2 new$/);
+    expect(jump()).toHaveTextContent(/^Aller au plus récent · 2 nouveaux$/);
   });
 
   it("returns to the end with the button, and follows again", async () => {
@@ -745,14 +755,14 @@ describe("Blue's searches, scrolling", () => {
 
     act(() =>
       within(rows()[0])
-        .getByRole("button", { name: /^Show all/ })
+        .getByRole("button", { name: /^Tout afficher/ })
         .click(),
     );
     geometry.scrollHeight = 1400;
     receive(call(4, "events"));
 
     expect(geometry.scrollTop).toBe(178);
-    expect(jump()).toHaveTextContent(/^Jump to latest · 1 new$/);
+    expect(jump()).toHaveTextContent(/^Aller au plus récent · 1 nouveau$/);
   });
 
   it("follows the next round from its start, wherever the reader was", async () => {
@@ -799,10 +809,10 @@ describe("Blue's searches, for a screen reader", () => {
     expect(said()).toHaveTextContent(/^$/);
 
     receive(call(2, "promql", { query: "up" }));
-    expect(said()).toHaveTextContent(/^Blue called promql\.$/);
+    expect(said()).toHaveTextContent(/^Blue a appelé promql\.$/);
 
     receive(result(3, 2, "x".repeat(2000)));
-    expect(said()).toHaveTextContent(/^Blue called promql\.$/);
+    expect(said()).toHaveTextContent(/^Blue a appelé promql\.$/);
 
     receive(
       call(
@@ -813,7 +823,7 @@ describe("Blue's searches, for a screen reader", () => {
       ),
     );
     expect(said()).toHaveTextContent(
-      /^Blue's call to scale was refused: out of bounds\.$/,
+      /^L'appel de Blue à scale a été refusé : hors limites\.$/,
     );
   });
 
@@ -823,7 +833,7 @@ describe("Blue's searches, for a screen reader", () => {
     receive(opened(1), call(2, "promql", { query: "up" }));
 
     receive(result(3, 2, "prometheus unreachable", { is_error: true }));
-    expect(said()).toHaveTextContent(/^promql failed\.$/);
+    expect(said()).toHaveTextContent(/^promql a échoué\.$/);
 
     const diagnosis = { service: "tasks", kind: "packet_loss" } as const;
     receive(
@@ -838,7 +848,7 @@ describe("Blue's searches, for a screen reader", () => {
       }),
     );
     expect(said()).toHaveTextContent(
-      /^Blue called declare\. Diagnosis graded partial, 2 attempts left\.$/,
+      /^Blue a appelé declare\. Diagnostic noté partiel, 2 tentatives restantes\.$/,
     );
   });
 
@@ -851,7 +861,7 @@ describe("Blue's searches, for a screen reader", () => {
     receive(call(3, "pods"));
 
     // A new node: a live region only announces what changes.
-    expect(said()).toHaveTextContent(/^Blue called pods\.$/);
+    expect(said()).toHaveTextContent(/^Blue a appelé pods\.$/);
     expect(said()?.firstElementChild).not.toBe(first);
   });
 

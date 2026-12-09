@@ -30,7 +30,7 @@ describe("the API layer in the app", () => {
         name: "Usage of the month",
       }),
     ).toBeInTheDocument();
-    expect(screen.getByText("Cluster ready")).toBeInTheDocument();
+    expect(screen.getByText("Cluster prêt")).toBeInTheDocument();
     expect(api.requests.map((request) => request.url)).toEqual([
       "/api/usage?period=month",
     ]);
@@ -40,9 +40,9 @@ describe("the API layer in the app", () => {
     renderApp("/usage", { api: fakeApi({ usage: answer.unreachable() }) });
 
     expect(await screen.findByRole("alert")).toHaveTextContent(
-      "The referee is not reachable",
+      "L'arbitre est injoignable",
     );
-    expect(screen.getByText("Cluster ready")).toBeInTheDocument();
+    expect(screen.getByText("Cluster prêt")).toBeInTheDocument();
   });
 
   it("names the missing answer when a test gives none", async () => {
@@ -65,7 +65,7 @@ describe("the API layer in the app", () => {
     renderApp("/usage", { api });
 
     expect(await screen.findByRole("alert")).toHaveTextContent(
-      "The referee failed",
+      "L'arbitre a échoué",
     );
     expect(api.requests.length).toBeGreaterThan(0);
   });

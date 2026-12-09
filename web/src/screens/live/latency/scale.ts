@@ -17,6 +17,7 @@
  *   in a frame that stands still, and is redrawn tighter only when it
  *   reaches the edge: a few times per round.
  */
+import { locale } from "../../../i18n/index.ts";
 
 export const WIDTH = 640;
 export const HEIGHT = 170;
@@ -60,8 +61,8 @@ export function timeX(elapsedMs: number, horizonMs: number): number {
   return WIDTH * share;
 }
 
-const WHOLE = new Intl.NumberFormat("en-US", { maximumFractionDigits: 0 });
-const ONE_DECIMAL = new Intl.NumberFormat("en-US", {
+const WHOLE = new Intl.NumberFormat(locale, { maximumFractionDigits: 0 });
+const ONE_DECIMAL = new Intl.NumberFormat(locale, {
   minimumFractionDigits: 1,
   maximumFractionDigits: 1,
 });

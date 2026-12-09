@@ -46,14 +46,14 @@ describe("labels", () => {
         "scale_to_zero",
       ].map(faultLabel),
     ).toEqual([
-      "Pod killed",
-      "Network latency",
-      "Packet loss",
-      "Error responses",
-      "CPU saturated",
-      "Memory saturated",
-      "Bad configuration",
-      "Service stopped",
+      "Pod tué",
+      "Latence réseau",
+      "Perte de paquets",
+      "Réponses en erreur",
+      "CPU saturé",
+      "Mémoire saturée",
+      "Mauvaise configuration",
+      "Service arrêté",
     ]);
   });
 
@@ -68,20 +68,22 @@ describe("labels", () => {
         "stopped",
       ].map(outcomeLabel),
     ).toEqual([
-      "Back to green",
-      "Target never calm",
-      "No attack in time",
-      "No correct diagnosis in time",
-      "SLOs stayed red",
-      "Stopped",
+      "Retour au vert",
+      "Cible jamais calme",
+      "Pas d'attaque à temps",
+      "Pas de diagnostic correct à temps",
+      "SLO restés au rouge",
+      "Arrêtée",
     ]);
   });
 
   it("names refusals, grades and actors", () => {
-    expect(reasonLabel("out_of_bounds")).toBe("out of bounds");
-    expect(reasonLabel("attempts_exhausted")).toBe("no diagnosis attempt left");
-    expect(gradeLabel("partial")).toBe("partial");
-    expect(actorLabel("referee")).toBe("Referee");
+    expect(reasonLabel("out_of_bounds")).toBe("hors limites");
+    expect(reasonLabel("attempts_exhausted")).toBe(
+      "plus aucune tentative de diagnostic",
+    );
+    expect(gradeLabel("partial")).toBe("partiel");
+    expect(actorLabel("referee")).toBe("Arbitre");
   });
 
   it("shows a value it has no label for from its own name", () => {

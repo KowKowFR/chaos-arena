@@ -7,6 +7,7 @@ use referee::argocd::{ArgoCdSync, KubeApplications};
 use referee::bus::{EventBus, PgEventStore, Settings};
 use referee::cluster::{Cluster, KubeCluster, UnavailableCluster, ARENA_NAMESPACE};
 use referee::config::ArenaSyncConfig;
+use referee::db::engine_lock::{self, EngineLock};
 use referee::engine::{
     self, slo, ArenaSync, Clock, Deps, Engine, LogOnlySync, PgGameStore, PrometheusSlo,
 };
@@ -45,6 +46,21 @@ async fn main() -> anyhow::Result<()> {
         .await
         .context("cannot apply the database migrations")?;
     tracing::info!("database migrations applied");
+
+    // One engine per database: while the pod being replaced still plays, this
+    // one waits for its lock before it resumes the game.
+    let mut shutdown = Box::pin(shutdown);
+    let engine_lock = tokio::select! {
+        lock = EngineLock::acquire(&pool, engine_lock::RETRY_DELAY) => {
+            lock.context("cannot take the lock of the engine")?
+        }
+        () = &mut shutdown => {
+            pool.close().await;
+            tracing::info!("stopped before the engine started");
+            return Ok(());
+        }
+    };
+    tracing::info!("engine lock taken");
 
     let events = EventBus::start(
         Arc::new(PgEventStore::new(pool.clone())),
@@ -147,6 +163,10 @@ async fn main() -> anyhow::Result<()> {
     // before the database is let go.
     engine.shutdown().await;
     events.shutdown().await;
+    // Only once everything is stored may the next referee resume the game.
+    if let Err(error) = engine_lock.release().await {
+        tracing::warn!(%error, "cannot release the lock of the engine cleanly");
+    }
     pool.close().await;
     tracing::info!("stopped");
 

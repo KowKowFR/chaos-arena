@@ -14,7 +14,7 @@ import {
 describe("the shapes of the responses", () => {
   it.each<[string, ResponseShape<unknown>, readonly unknown[]]>([
     ["ModelCatalogue", modelCatalogueShape, samples.ModelCatalogue],
-    ["Tournament", tournamentShape, samples.Tournament],
+    ["Tournoi", tournamentShape, samples.Tournament],
     ["TournamentResults", tournamentResultsShape, samples.TournamentResults],
     ["RoundLog", roundLogShape, samples.RoundLog],
     ["UsageReport", usageReportShape, samples.UsageReport],

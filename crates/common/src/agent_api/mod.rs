@@ -60,7 +60,7 @@ pub use attack::{
 };
 pub use error::{ErrorBody, ErrorCode, ErrorDetail};
 pub use idempotency::IdempotencyKey;
-pub use round::{side_to_move, Budget, CurrentRound, Cursor, Quota, RoundStatus};
+pub use round::{side_to_move, Budget, CurrentRound, Cursor, Player, Quota, RoundStatus};
 pub use text::{TextAck, TextChunk};
 pub use tool::{
     DescribeArgs, EventsArgs, LogsArgs, ObjectKind, PodsArgs, PromqlArgs, RestartArgs,

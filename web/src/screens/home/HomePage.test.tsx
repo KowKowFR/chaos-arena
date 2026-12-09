@@ -9,7 +9,7 @@ import {
 } from "../../motion/testing.ts";
 import { renderApp } from "../../test/renderApp.tsx";
 
-const TITLE = "A model breaks it. Another one repairs.";
+const TITLE = "Un modèle casse tout. Un autre répare.";
 
 /** Opens Home inside the real shell and waits for the screen to load. */
 async function openHome() {
@@ -51,19 +51,21 @@ const onScreen = (element: Element) =>
   element.querySelector('[aria-hidden="true"]')?.textContent;
 const typedVerb = () => onScreen(title());
 
-const banner = () => screen.getByRole("link", { name: /Round 07/ });
+const banner = () => screen.getByRole("link", { name: /Manche 07/ });
 const preview = () =>
-  screen.getByRole("region", { name: "Live match preview" });
+  screen.getByRole("region", { name: "Aperçu d'un match en direct" });
 const stats = () =>
   within(
-    screen.getByRole("region", { name: "Chaos Arena in numbers" }),
+    screen.getByRole("region", { name: "Chaos Arena en chiffres" }),
   ).getAllByRole("listitem");
 const statNumbers = () =>
   stats().map((stat) => onScreen(stat.firstElementChild as Element));
 const steps = () =>
-  screen.getByRole("region", { name: "Ten minutes. Six phases. One winner." });
+  screen.getByRole("region", {
+    name: "Dix minutes. Six phases. Un vainqueur.",
+  });
 const security = () =>
-  screen.getByRole("region", { name: "No AI touches the cluster." });
+  screen.getByRole("region", { name: "Aucune IA ne touche au cluster." });
 const activeItems = (region: HTMLElement) =>
   within(region)
     .getAllByRole("listitem")
@@ -93,16 +95,16 @@ describe("Home page: structure and copy", () => {
 
     expect(title()).toHaveAccessibleName(TITLE);
     expect(outline.slice(1)).toEqual([
-      "H2 Ten minutes. Six phases. One winner.",
-      "H3 Calm",
-      "H3 Attack",
-      "H3 Detection",
-      "H3 Repair",
-      "H3 Back to green",
-      "H3 Reveal",
-      "H2 No AI touches the cluster.",
-      "H2 Built with",
-      "H2 Does your agent hold up against chaos?",
+      "H2 Dix minutes. Six phases. Un vainqueur.",
+      "H3 Calme",
+      "H3 Attaque",
+      "H3 Détection",
+      "H3 Réparation",
+      "H3 Retour au vert",
+      "H3 Révélation",
+      "H2 Aucune IA ne touche au cluster.",
+      "H2 Construit avec",
+      "H2 Votre agent tient-il face au chaos ?",
     ]);
   });
 
@@ -111,7 +113,7 @@ describe("Home page: structure and copy", () => {
 
     expect(screen.getByRole("main")).toContainElement(title());
     expect(
-      screen.getByRole("link", { name: "Start a match" }),
+      screen.getByRole("link", { name: "Lancer un match" }),
     ).toBeInTheDocument();
   });
 
@@ -123,18 +125,22 @@ describe("Home page: structure and copy", () => {
       .map((link) => [link.textContent, link.getAttribute("href")]);
 
     expect(links).toEqual([
-      ["Live Round 07 · Blue 538 – Red 412", "/live"],
-      ["Set up a match", "/new-match"],
-      ["Watch the live match", "/live"],
-      ["Replay a round", "/replay"],
-      ["Set up a match", "/new-match"],
+      ["En direct Manche 07 · Blue 538 – Red 412", "/live"],
+      ["Préparer un match", "/new-match"],
+      ["Suivre le match en direct", "/live"],
+      ["Revoir une manche", "/replay"],
+      ["Préparer un match", "/new-match"],
     ]);
   });
 
   it.each([
-    { link: /Round 07/, path: "/live", screenTitle: "Live" },
-    { link: "Watch the live match", path: "/live", screenTitle: "Live" },
-    { link: "Replay a round", path: "/replay", screenTitle: "Replay" },
+    { link: /Manche 07/, path: "/live", screenTitle: "En direct" },
+    {
+      link: "Suivre le match en direct",
+      path: "/live",
+      screenTitle: "En direct",
+    },
+    { link: "Revoir une manche", path: "/replay", screenTitle: "Replay" },
   ])("goes to $path through $link", async ({ link, path, screenTitle }) => {
     const router = await openHome();
 
@@ -150,14 +156,14 @@ describe("Home page: structure and copy", () => {
     for (const index of [0, 1]) {
       const router = await openHome();
       const actions = within(screen.getByRole("main")).getAllByRole("link", {
-        name: "Set up a match",
+        name: "Préparer un match",
       });
       expect(actions).toHaveLength(2);
 
       await userEvent.click(actions[index]);
 
       expect(
-        await screen.findByRole("heading", { level: 1, name: "New match" }),
+        await screen.findByRole("heading", { level: 1, name: "Nouveau match" }),
       ).toBeInTheDocument();
       expect(router.state.location.pathname).toBe("/new-match");
       cleanup();
@@ -167,12 +173,14 @@ describe("Home page: structure and copy", () => {
   it("shows the hero: logo, live score banner, subtitle", async () => {
     await openHome();
 
-    const logo = screen.getByRole("img", { name: "Chaos Arena logo" });
+    const logo = screen.getByRole("img", { name: "Logo Chaos Arena" });
     expect(logo).toHaveAttribute("width", "96");
-    expect(banner()).toHaveAccessibleName("Live Round 07 · Blue 538 – Red 412");
+    expect(banner()).toHaveAccessibleName(
+      "En direct Manche 07 · Blue 538 – Red 412",
+    );
     expect(
       screen.getByText(
-        "Red injects faults into a real Kubernetes infrastructure. Blue, an on-call agent powered by Claude, has to detect and fix them. A referee written in Rust keeps score.",
+        "Red injecte des pannes dans une vraie infrastructure Kubernetes. Blue, un agent d'astreinte propulsé par Claude, doit les détecter et les corriger. Un arbitre écrit en Rust compte les points.",
       ),
     ).toBeInTheDocument();
   });
@@ -181,7 +189,7 @@ describe("Home page: structure and copy", () => {
     await openHome();
     const card = within(preview());
 
-    expect(card.getByText(/arena · round 07/)).toBeInTheDocument();
+    expect(card.getByText(/arena · manche 07/)).toBeInTheDocument();
     expect(card.getByText("00:00")).toBeInTheDocument();
     expect(card.getByText("Sonnet 5.5").parentElement).toHaveTextContent(
       "Red Sonnet 5.5",
@@ -191,25 +199,27 @@ describe("Home page: structure and copy", () => {
     );
     expect(card.getByText("412")).toBeInTheDocument();
     expect(card.getByText("538")).toBeInTheDocument();
-    expect(card.getByText("p95 latency · gateway")).toBeInTheDocument();
+    expect(card.getByText("latence p95 · gateway")).toBeInTheDocument();
     expect(card.getByText("120 ms")).toBeInTheDocument();
     expect(
       card.getByRole("img", {
-        name: "Latency rises during the attack, then comes back down",
+        name: "La latence monte pendant l'attaque, puis redescend",
       }),
     ).toBeInTheDocument();
     // The whole line for assistive technology, whatever is typed so far.
-    expect(card.getByText("watching p95 and errors…")).toBeInTheDocument();
+    expect(
+      card.getByText("surveille le p95 et les erreurs…"),
+    ).toBeInTheDocument();
   });
 
   it("shows the four stats, the last one static", async () => {
     await openHome();
 
     expect(stats().map((stat) => stat.lastElementChild?.textContent)).toEqual([
-      "fault types in the catalogue",
-      "rounds per tournament",
-      "models to choose from, 4 of them Claude",
-      "direct cluster access for any AI",
+      "types de pannes au catalogue",
+      "manches par tournoi",
+      "modèles au choix, dont 4 Claude",
+      "accès direct au cluster pour une IA",
     ]);
     // What assistive technology reads: the final values, from the start.
     expect(
@@ -223,16 +233,16 @@ describe("Home page: structure and copy", () => {
     await openHome();
     const block = within(steps());
 
-    expect(block.getByText("How a round unfolds")).toBeInTheDocument();
+    expect(block.getByText("Déroulé d'une manche")).toBeInTheDocument();
     expect(
       block.getAllByRole("listitem").map((step) => step.textContent),
     ).toEqual([
-      "01CalmSteady k6 traffic, every SLO green.",
-      "02AttackRed picks a fault and justifies it.",
-      "03DetectionBlue has to notice on its own that something is off.",
-      "04RepairInvestigation, minimal action, diagnosis.",
-      "05Back to greenCorrect diagnosis and green SLOs, or 10 minutes.",
-      "06RevealRed's secret answer sheet is shown.",
+      "01CalmeTrafic k6 régulier, tous les SLO au vert.",
+      "02AttaqueRed choisit une panne et la justifie.",
+      "03DétectionBlue doit remarquer seul que quelque chose cloche.",
+      "04RéparationInvestigation, action minimale, diagnostic.",
+      "05Retour au vertDiagnostic correct et SLO au vert, ou 10 minutes.",
+      "06RévélationLe corrigé secret de Red est dévoilé.",
     ]);
   });
 
@@ -240,30 +250,30 @@ describe("Home page: structure and copy", () => {
     await openHome();
     const block = within(security());
 
-    expect(block.getByText("Security")).toBeInTheDocument();
+    expect(block.getByText("Sécurité")).toBeInTheDocument();
     expect(
       block.getByText(
-        "Red and Blue can only ask. The referee checks the tool, the bounds and the budget, then executes or refuses. Everything is logged.",
+        "Red et Blue ne peuvent que demander. L'arbitre vérifie l'outil, les limites et le budget, puis exécute ou refuse. Tout est journalisé.",
       ),
     ).toBeInTheDocument();
     const verdicts = block.getByRole("list", {
-      name: "Examples of referee verdicts",
+      name: "Exemples de verdicts de l'arbitre",
     });
     expect(
       within(verdicts)
         .getAllByRole("listitem")
         .map((row) => Array.from(row.children, (cell) => cell.textContent)),
     ).toEqual([
-      ["allowed", "promql(p95 by service)", "read-only"],
-      ["allowed", "restart(deployment=tasks)", "1 action of 4"],
-      ["refused", 'exec(pod=tasks, cmd="rm -rf /")', "forbidden tool"],
-      ["refused", "scale(notifier, replicas=40)", "out of bounds (1 to 5)"],
+      ["autorisé", "promql(p95 by service)", "lecture seule"],
+      ["autorisé", "restart(deployment=tasks)", "1 action sur 4"],
+      ["refusé", 'exec(pod=tasks, cmd="rm -rf /")', "outil interdit"],
+      ["refusé", "scale(notifier, replicas=40)", "hors limites (1 à 5)"],
     ]);
   });
 
   it("lists what the project is built with, once for assistive technology", async () => {
     await openHome();
-    const block = screen.getByRole("region", { name: "Built with" });
+    const block = screen.getByRole("region", { name: "Construit avec" });
 
     const [list, ...others] = within(block).getAllByRole("list");
     expect(others).toEqual([]);
@@ -293,21 +303,20 @@ describe("Home page: structure and copy", () => {
     await openHome();
     const band = within(
       screen.getByRole("region", {
-        name: "Does your agent hold up against chaos?",
+        name: "Votre agent tient-il face au chaos ?",
       }),
     );
 
     expect(
       band.getByText(
-        "Pick the Claude models and the rules, and let the arena decide.",
+        "Choisissez les modèles Claude et les règles, et laissez l'arène trancher.",
       ),
     ).toBeInTheDocument();
-    expect(band.getByRole("link", { name: "Set up a match" })).toHaveAttribute(
-      "href",
-      "/new-match",
-    );
     expect(
-      screen.getByText("Chaos Arena · a DevOps and AI learning project"),
+      band.getByRole("link", { name: "Préparer un match" }),
+    ).toHaveAttribute("href", "/new-match");
+    expect(
+      screen.getByText("Chaos Arena · un projet d'apprentissage DevOps et IA"),
     ).toBeInTheDocument();
     expect(screen.getByText("v1")).toBeInTheDocument();
   });
@@ -315,12 +324,12 @@ describe("Home page: structure and copy", () => {
   it("marks the sample match as sample data, and nothing else", async () => {
     await openHome();
 
-    const badges = screen.getAllByText("Sample data");
+    const badges = screen.getAllByText("Données d'exemple");
     expect(badges).toHaveLength(2);
     // Next to the live score banner, and in the title of the preview window.
     expect(badges[0].parentElement).toContainElement(banner());
     expect(preview()).toContainElement(badges[1]);
-    expect(badges[1].parentElement).toHaveTextContent("arena · round 07");
+    expect(badges[1].parentElement).toHaveTextContent("arena · manche 07");
   });
 
   it("hides decorative graphics and announces nothing on its own", async () => {
@@ -352,24 +361,24 @@ describe("Home page: motion", () => {
     expect(typedVerb()).toBe("|");
 
     advance(100);
-    expect(typedVerb()).toBe("re|");
+    expect(typedVerb()).toBe("ré|");
     advance(300);
-    expect(typedVerb()).toBe("repairs.|");
+    expect(typedVerb()).toBe("répare.|");
     advance(2500);
-    expect(typedVerb()).toBe("repairs.|");
+    expect(typedVerb()).toBe("répare.|");
 
     advance(100);
     expect(typedVerb()).toBe("|");
-    advance(500);
-    expect(typedVerb()).toBe("diagnoses.|");
-
-    advance(2500 + 3000);
-    expect(typedVerb()).toBe("|");
     advance(700);
-    expect(typedVerb()).toBe("holds on.|");
+    expect(typedVerb()).toBe("diagnostique.|");
 
-    advance(2300 + 400);
-    expect(typedVerb()).toBe("repairs.|");
+    advance(2300 + 3000);
+    expect(typedVerb()).toBe("|");
+    advance(500);
+    expect(typedVerb()).toBe("tient bon.|");
+
+    advance(2500 + 400);
+    expect(typedVerb()).toBe("répare.|");
     // Screen readers keep the same title all along.
     expect(title()).toHaveAccessibleName(TITLE);
   });
@@ -394,7 +403,9 @@ describe("Home page: motion", () => {
     await openHome();
 
     advance(8000);
-    expect(banner()).toHaveAccessibleName("Live Round 07 · Blue 558 – Red 412");
+    expect(banner()).toHaveAccessibleName(
+      "En direct Manche 07 · Blue 558 – Red 412",
+    );
     expect(within(preview()).getByText("558")).toBeInTheDocument();
     expect(within(preview()).getByText("00:08")).toBeInTheDocument();
     expect(within(preview()).getByText("248 ms")).toBeInTheDocument();
@@ -405,7 +416,9 @@ describe("Home page: motion", () => {
     ]);
 
     advance(37_700);
-    expect(banner()).toHaveAccessibleName("Live Round 07 · Blue 628 – Red 419");
+    expect(banner()).toHaveAccessibleName(
+      "En direct Manche 07 · Blue 628 – Red 419",
+    );
     expect(within(preview()).getByText("628")).toBeInTheDocument();
     expect(within(preview()).getByText("419")).toBeInTheDocument();
     expect(terminalLines()).toHaveLength(4);
@@ -433,19 +446,19 @@ describe("Home page: motion", () => {
   it("walks through the round steps every 1.5 s, filling the bar", async () => {
     fakeAnimationClock();
     await openHome();
-    expect(activeItems(steps())).toEqual(["Calm"]);
+    expect(activeItems(steps())).toEqual(["Calme"]);
     expect(stepBar()).toBe("16.7%");
 
     advance(1500);
-    expect(activeItems(steps())).toEqual(["Attack"]);
+    expect(activeItems(steps())).toEqual(["Attaque"]);
     expect(stepBar()).toBe("33.3%");
 
     advance(1500 * 4);
-    expect(activeItems(steps())).toEqual(["Reveal"]);
+    expect(activeItems(steps())).toEqual(["Révélation"]);
     expect(stepBar()).toBe("100%");
 
     advance(1500);
-    expect(activeItems(steps())).toEqual(["Calm"]);
+    expect(activeItems(steps())).toEqual(["Calme"]);
   });
 
   it("highlights the referee verdicts one after another, every 2 s", async () => {
@@ -482,7 +495,7 @@ describe("Home page: off-screen and hidden tab", () => {
     advance(10_000);
     expect(typedVerb()).toBe("|");
     expect(statNumbers()).toEqual(["0", "0", "0", "0"]);
-    expect(activeItems(steps())).toEqual(["Calm"]);
+    expect(activeItems(steps())).toEqual(["Calme"]);
     expect(within(preview()).getByText("00:00")).toBeInTheDocument();
   });
 
@@ -495,9 +508,9 @@ describe("Home page: off-screen and hidden tab", () => {
     viewport.show(hero);
     expect(hero).toHaveAttribute("data-motion", "running");
     advance(400);
-    expect(typedVerb()).toBe("repairs.|");
+    expect(typedVerb()).toBe("répare.|");
     // The other blocks did not move.
-    expect(activeItems(steps())).toEqual(["Calm"]);
+    expect(activeItems(steps())).toEqual(["Calme"]);
     expect(statNumbers()).toEqual(["0", "0", "0", "0"]);
 
     viewport.hide(hero);
@@ -506,8 +519,8 @@ describe("Home page: off-screen and hidden tab", () => {
 
     viewport.show(steps());
     advance(1500);
-    expect(activeItems(steps())).toEqual(["Attack"]);
-    expect(typedVerb()).toBe("repairs.|");
+    expect(activeItems(steps())).toEqual(["Attaque"]);
+    expect(typedVerb()).toBe("répare.|");
   });
 
   it("keeps the banner and the preview on the same round when one is off-screen", async () => {
@@ -519,7 +532,9 @@ describe("Home page: off-screen and hidden tab", () => {
     // Only the hero is on screen: the round advances, the preview sleeps.
     viewport.show(hero);
     advance(8000);
-    expect(banner()).toHaveAccessibleName("Live Round 07 · Blue 558 – Red 412");
+    expect(banner()).toHaveAccessibleName(
+      "En direct Manche 07 · Blue 558 – Red 412",
+    );
     expect(within(preview()).getByText("00:00")).toBeInTheDocument();
 
     // The preview scrolls into view: it joins the round where it is.
@@ -549,17 +564,17 @@ describe("Home page: off-screen and hidden tab", () => {
     fakeAnimationClock();
     await openHome();
     advance(1500);
-    expect(activeItems(steps())).toEqual(["Attack"]);
+    expect(activeItems(steps())).toEqual(["Attaque"]);
 
     hidePage();
     expect(vi.getTimerCount()).toBe(0);
     advance(60_000);
-    expect(activeItems(steps())).toEqual(["Attack"]);
+    expect(activeItems(steps())).toEqual(["Attaque"]);
     expect(within(preview()).getByText("00:01")).toBeInTheDocument();
 
     showPage();
     advance(1500);
-    expect(activeItems(steps())).toEqual(["Detection"]);
+    expect(activeItems(steps())).toEqual(["Détection"]);
   });
 
   it("leaves no timer and no observer behind when the user leaves the page", async () => {
@@ -601,19 +616,19 @@ describe("Home page: reduced motion", () => {
       verdict: activeItems(security()),
     });
     const expected = {
-      verb: "repairs.|",
-      banner: "Live Round 07 · Blue 628 – Red 419",
+      verb: "répare.|",
+      banner: "En direct Manche 07 · Blue 628 – Red 419",
       clock: "00:59",
       terminal: [
         "blue pods(arena) → 5/5 Running",
         "blue logs tasks | grep notifier → timeouts",
         "blue declare(tasks, network_latency) → correct",
-        "blue SLO green · round wonSLO green · round won",
+        "blue SLO au vert · manche gagnéeSLO au vert · manche gagnée",
       ],
       latency: "128 ms",
       chartPoints: 60,
       stats: ["8", "20", "5", "0"],
-      step: ["Reveal"],
+      step: ["Révélation"],
       stepBar: "100%",
       verdict: [],
     };
@@ -635,7 +650,7 @@ describe("Home page: reduced motion", () => {
     expect(within(screen.getByRole("main")).getAllByRole("link")).toHaveLength(
       5,
     );
-    expect(screen.getAllByText("Sample data")).toHaveLength(2);
+    expect(screen.getAllByText("Données d'exemple")).toHaveLength(2);
     expect(stats()).toHaveLength(4);
     expect(within(steps()).getAllByRole("listitem")).toHaveLength(6);
     expect(within(security()).getAllByRole("listitem")).toHaveLength(4);
@@ -646,16 +661,16 @@ describe("Home page: reduced motion", () => {
     const system = fakeReducedMotion(false);
     await openHome();
     advance(1500);
-    expect(activeItems(steps())).toEqual(["Attack"]);
+    expect(activeItems(steps())).toEqual(["Attaque"]);
 
     system.change(true);
     expect(vi.getTimerCount()).toBe(0);
-    expect(activeItems(steps())).toEqual(["Reveal"]);
-    expect(typedVerb()).toBe("repairs.|");
+    expect(activeItems(steps())).toEqual(["Révélation"]);
+    expect(typedVerb()).toBe("répare.|");
 
     system.change(false);
     advance(1500);
-    expect(activeItems(steps())).toEqual(["Detection"]);
+    expect(activeItems(steps())).toEqual(["Détection"]);
 
     cleanup();
     expect(system.listenerCount).toBe(0);
