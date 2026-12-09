@@ -57,6 +57,7 @@ Project board fields: `Status` (Todo, In progress, In review, Done), `Milestone`
 | M5 — Web UI | The six screens, light and dark, live data | Thu | P2 |
 | M6 — Tournament & demo | Full tournament, results, replay, consumption, demo | Fri | P3 + all |
 | M7 — V2 | Learning agents, resilience gate, human mode | Later | all |
+| M8 — On-call Blue | Blue answers the demo app's real alerts; two models compared on the same incidents | Later | all |
 
 Wednesday evening checkpoint: one Red vs Blue round, driven by Claude, on the real cluster, visible on the Live screen.
 
@@ -642,3 +643,81 @@ Argo Rollouts canary; Red may push a bad version, Blue may abort it.
 Labels: `area:agents` `type:feature` `priority:p1`
 Third agent commenting the match live on the Live screen.
 - [ ] Comments streamed as a separate event type
+
+## M8 — On-call Blue
+
+Goal: take Blue out of the arena and put it on call for the demo application, and compare two models (for example Opus and Haiku) on the same work, in both roles and on the same incidents. The referee stays the only writer to the cluster (ADR 002): an incident goes through the same tool executor, guardrails and budgets as a round. Autonomy grows in steps, each one gated by measured results: shadow, then assisted, then limited autonomy.
+
+### M8-01 · Model comparison protocol
+Labels: `area:eval` `type:feature` `priority:p1`
+A written protocol to compare two models: a head-to-head tournament with alternating roles (each model attacks in half of the rounds and defends in the other half), plus a qualification tournament per model as Blue against the random Red with a fixed seed, so both defenders face the same faults. Same rules and series for all three.
+- [ ] `docs/model-comparison.md` describes the three tournaments, the metrics (rounds won, time to the correct diagnosis, partial diagnoses, useless actions, cost per resolved round) and how to read them
+- [ ] Config files under `crates/eval/configs/comparison/`, run with one `eval series` command
+- [ ] A first report: Opus against Haiku
+
+### M8-02 · `alternate_roles` in the tournament runner
+Labels: `area:eval` `type:feature` `priority:p1`
+The runner refuses unknown keys, so a head-to-head with alternating roles can only be created from the UI or the API today.
+- [ ] The runner accepts `alternate_roles` and reports the results by model, not only by side
+- [ ] `--dry-run` estimates the cost with each model in both roles
+
+### M8-03 · Qualification gate for an on-call model
+Labels: `area:eval` `type:feature` `priority:p1`
+A model may go on call only after passing a qualification run: 20 rounds against the random Red, every fault kind.
+- [ ] Thresholds written down and checked by the runner: resolved rounds, median time to the correct diagnosis, useless actions, cost per incident
+- [ ] Exit code and a one-line verdict per model
+
+### M8-04 · Alerts from the demo app SLOs
+Labels: `area:infra` `type:feature` `priority:p1`
+Alertmanager rules on the existing SLO recording rules (error rate and p95 of the gateway), sent to a webhook of the referee. Code lands in `arena-deploy`.
+- [ ] An alert fires within 1 minute of an SLO breach and resolves when the SLOs are green again
+- [ ] Alerts are silenced while a tournament round is played, so rounds and incidents never mix
+
+### M8-05 · Incident mode in the referee
+Labels: `area:referee` `type:feature` `priority:p1`
+An incident is opened by an alert instead of a round: no Red, no answer sheet. Blue gets the same tools, allow-list and budgets through the same executor; the incident ends when the SLOs stay green, when Blue escalates, or on a timeout.
+- [ ] `incidents` table and events, stored like rounds
+- [ ] Agent API: `GET /agents/incidents/current` and the tools endpoint for an incident
+- [ ] Read API: list of incidents and the log of one incident
+
+### M8-06 · Blue in incident mode
+Labels: `area:agents` `type:feature` `priority:p1`
+The same Blue loop and method, with an on-call prompt: `declare` becomes an incident report (faulty service, fault kind, evidence, actions taken, confidence) and Blue can escalate to a person.
+- [ ] Prompt `blue-oncall-v1.md`
+- [ ] The report is stored with the incident and graded later by a person (correct, partial, wrong)
+
+### M8-07 · Shadow mode
+Labels: `area:agents` `type:feature` `priority:p1`
+Blue investigates every real alert with observation tools only and posts its report; it changes nothing. A person keeps the real on-call.
+- [ ] Read-only allow-list enforced by the referee, not by the prompt
+- [ ] Report posted to a notification channel (webhook) and shown in the UI
+
+### M8-08 · Two models on the same incident
+Labels: `area:eval` `type:feature` `priority:p1`
+In shadow mode, two Blue models investigate each alert in parallel, both read-only, so they can be compared on real incidents and not only on injected faults.
+- [ ] Each incident holds one report per model with its time, tool calls and cost
+- [ ] A comparison table across incidents: agreement, accuracy once graded, time, cost
+
+### M8-09 · Assisted mode
+Labels: `area:web` `type:feature` `priority:p1`
+Blue proposes an action (restart, scale, rollback) and a person approves or refuses it from the UI before the referee runs it.
+- [ ] Approval with a timeout; a refused or expired proposal is never run
+- [ ] Every proposal, decision and result is in the incident log
+
+### M8-10 · Limited autonomy
+Labels: `area:referee` `type:feature` `priority:p1`
+Blue may run safe actions on its own (restart, rollback to the previous revision) for the fault kinds it diagnosed correctly in shadow mode; anything else is escalated.
+- [ ] Allow-list per fault kind, switched on from measured shadow accuracy
+- [ ] A kill switch that puts Blue back in shadow mode at once
+
+### M8-11 · Timeline of a round or incident
+Labels: `area:web` `type:feature` `priority:p1`
+A compact, step-by-step view for people: one row per batch of calls with the local clock time, who, what, how long, and one sentence of explanation, plus the SLO turning red and green, the phases and the removal of the fault.
+- [ ] The log of a round and of an incident carries phase, SLO change and fault removal steps, and the model time of each step
+- [ ] "Timeline" tab in Replay and on the incident page; rows of the Results table link to the replay
+
+### M8-12 · Game days
+Labels: `area:eval` `type:feature` `priority:p1`
+The random Red injects a fault at a random time outside tournaments, to test the on-call chain end to end: alert, incident, Blue, report, recovery.
+- [ ] Scheduled drills with a fixed seed, off by default
+- [ ] Drill results reported like a qualification run
