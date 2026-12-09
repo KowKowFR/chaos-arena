@@ -1,7 +1,10 @@
-/* Agent card (design/reference/03-live.dc.html): a header with the icon
-   tile, the name, the state line, the score and the model, then the
-   reasoning terminal and the numbers. */
+/* Agent card (design/DESIGN.md §6.4): a header with the icon tile, the
+   name, the state line, the score and the model, then the activity
+   timeline and the numbers. A column, so the timeline takes the room. */
 .card {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
   overflow: hidden;
 }
 

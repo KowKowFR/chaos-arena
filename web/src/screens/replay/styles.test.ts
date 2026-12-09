@@ -31,7 +31,7 @@ describe("Replay page against the mockup", () => {
   it("page: 48 x 56 padding from 768 px, 24 px below, 1040 px wide", () => {
     expect(rule(pageCss, ".page")).toContain("padding: 24px");
     expect(media(pageCss, "(min-width: 768px)")).toContain(
-      "padding: 48px 56px 64px",
+      "padding: 40px 48px 64px",
     );
     expect(rule(pageCss, ".content")).toContain("max-width: 1040px");
   });

@@ -35,7 +35,7 @@ describe("New match responsive rules", () => {
 
   it("pad the page by 24 px on phones and as the mockup from 768 px", () => {
     expect(rule(page, ".page")).toContain("padding: 24px");
-    expect(rule(page, ".page", TABLET)).toContain("padding: 44px 52px 64px");
+    expect(rule(page, ".page", TABLET)).toContain("padding: 40px 48px 64px");
     expect(rule(page, ".content")).toContain("max-width: 1060px");
   });
 

@@ -14,7 +14,10 @@ import type { Phase, Side } from "../../../types/index.ts";
 import {
   selectHasSealedText,
   selectReasoningSealed,
+  selectSealedSteps,
   selectShownText,
+  selectShownThought,
+  selectShownToolCalls,
 } from "./secrecy.ts";
 
 function phase(seq: number, name: Phase): LiveEvent {
@@ -119,4 +122,83 @@ describe("Blue's reasoning", () => {
       });
     },
   );
+});
+
+describe("Red's tool calls", () => {
+  const redCall = (seq: number, tool: string, refused = false): LiveEvent =>
+    event(seq, {
+      type: "tool.call",
+      data: {
+        id: `red-${seq}`,
+        side: "red",
+        tool,
+        args: { service: "notifier" },
+        verdict: refused
+          ? { status: "refused", reason: "out_of_bounds", message: "notifier" }
+          : { status: "allowed" },
+      },
+    });
+
+  beforeEach(() => {
+    ingest(store, [
+      redCall(4, "logs"),
+      event(5, {
+        type: "tool.result",
+        data: {
+          call_id: "red-4",
+          output: "notifier logs",
+          is_error: false,
+          diagnosis: null,
+        },
+      }),
+      redCall(6, "pods", true),
+      redCall(7, "restart"),
+      text(8, "red", "Now notifier."),
+    ]);
+  });
+
+  it("are sealed while the round is played: when, observing or acting, and the status only", () => {
+    const state = store.getState();
+
+    expect(selectShownToolCalls(ROUND_7, "red")(state)).toEqual([]);
+    expect(selectShownThought(ROUND_7, "red")(state)).toBe("");
+    const sealed = selectSealedSteps(ROUND_7, "red")(state);
+    expect(sealed.split(";").map((step) => step.split("|").slice(2))).toEqual([
+      ["observe", "done"],
+      ["observe", "refused"],
+      ["act", "running"],
+    ]);
+    expect(sealed).not.toContain("notifier");
+    expect(sealed).not.toContain("logs");
+  });
+
+  it("are shown whole once the round is finished", () => {
+    ingest(store, [finished(9)]);
+    const state = store.getState();
+
+    expect(selectShownToolCalls(ROUND_7, "red")(state)).toHaveLength(3);
+    expect(selectShownThought(ROUND_7, "red")(state)).toBe("Now notifier.");
+    expect(selectSealedSteps(ROUND_7, "red")(state)).toBe("");
+  });
+
+  it("leave Blue's calls and thought as they are", () => {
+    ingest(store, [
+      event(9, {
+        type: "tool.call",
+        data: {
+          id: "blue-9",
+          side: "blue",
+          tool: "pods",
+          args: {},
+          verdict: { status: "allowed" },
+        },
+      }),
+      text(10, "blue", " Checking tasks. "),
+    ]);
+    const state = store.getState();
+
+    expect(selectShownToolCalls(ROUND_7, "blue")(state)).toHaveLength(1);
+    expect(selectShownThought(ROUND_7, "blue")(state)).toBe("Checking tasks.");
+    expect(selectSealedSteps(ROUND_7, "blue")(state)).toBe("");
+  });
 });
