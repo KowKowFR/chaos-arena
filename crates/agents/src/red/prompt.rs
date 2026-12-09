@@ -237,7 +237,7 @@ mod tests {
             [
                 ("red-v1", "3eed9ce2970db4f9".to_owned()),
                 ("red-v2", "3d1d6502888827b3".to_owned()),
-                ("red-v3", "f7bccfb8383575da".to_owned()),
+                ("red-v3", "4c5dc31cca348db5".to_owned()),
             ]
         );
     }

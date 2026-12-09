@@ -545,7 +545,7 @@ mod tests {
             fingerprints,
             [
                 ("blue-v1", "25eee7ccc2479a48".to_owned()),
-                ("blue-v2", "4d84edc3f2ac1ffa".to_owned()),
+                ("blue-v2", "05947d02f4575aa0".to_owned()),
             ]
         );
     }
