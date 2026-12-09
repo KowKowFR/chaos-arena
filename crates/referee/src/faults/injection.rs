@@ -247,7 +247,7 @@ pub async fn plan(
     let expires_after_s = safety_duration(max_round_duration).as_secs();
 
     let change = match attack.kind() {
-        FaultKind::PodKill => Change::Chaos(ChaosFault::PodKill),
+        FaultKind::PodKill => Change::Chaos(ChaosFault::PodKill { expires_after_s }),
         FaultKind::NetworkLatency => Change::Chaos(ChaosFault::NetworkLatency {
             latency_ms: intensity(tuning::NETWORK_LATENCY_MS.default),
             expires_after_s,
@@ -580,9 +580,9 @@ mod tests {
     const EVERY_KIND: [(FaultKind, Option<u32>); 8] = [
         (FaultKind::PodKill, None),
         (FaultKind::NetworkLatency, Some(600)),
-        (FaultKind::PacketLoss, Some(30)),
+        (FaultKind::PacketLoss, Some(40)),
         (FaultKind::HttpError, None),
-        (FaultKind::CpuStress, Some(2)),
+        (FaultKind::CpuStress, Some(4)),
         (FaultKind::MemoryStress, Some(512)),
         (FaultKind::BadConfig, None),
         (FaultKind::ScaleToZero, None),
@@ -752,7 +752,7 @@ mod tests {
 
         let injection = planned(&cluster, FaultKind::PacketLoss, Service::Gateway, None).await;
 
-        assert_eq!(injection.intensity(), Some(30));
+        assert_eq!(injection.intensity(), Some(40));
     }
 
     #[tokio::test]
@@ -777,13 +777,8 @@ mod tests {
                 "{kind}"
             );
             // The fault outlives the ten minutes of the longest round by the
-            // safety margin; a kill happens once and has no lifetime.
-            let duration = object.spec.get("duration");
-            if kind == FaultKind::PodKill {
-                assert_eq!(duration, None);
-            } else {
-                assert_eq!(duration, Some(&json!("900s")), "{kind}");
-            }
+            // safety margin.
+            assert_eq!(object.spec.get("duration"), Some(&json!("900s")), "{kind}");
         }
     }
 
@@ -803,7 +798,7 @@ mod tests {
         )
         .await;
         let loss = planned(&cluster, FaultKind::PacketLoss, Service::Tasks, Some(60)).await;
-        let cpu = planned(&cluster, FaultKind::CpuStress, Service::Tasks, Some(4)).await;
+        let cpu = planned(&cluster, FaultKind::CpuStress, Service::Tasks, Some(8)).await;
         let memory = planned(
             &cluster,
             FaultKind::MemoryStress,
@@ -815,7 +810,7 @@ mod tests {
 
         assert_eq!(spec(latency)["delay"]["latency"], json!("200ms"));
         assert_eq!(spec(loss)["loss"]["loss"], json!("60"));
-        assert_eq!(spec(cpu)["stressors"]["cpu"]["workers"], json!(4));
+        assert_eq!(spec(cpu)["stressors"]["cpu"]["workers"], json!(8));
         assert_eq!(
             spec(memory)["stressors"]["memory"]["size"],
             json!("1024MiB")
@@ -905,7 +900,7 @@ mod tests {
     async fn apply_sends_exactly_the_mechanism() {
         for (kind, intensity) in EVERY_KIND {
             let cluster = FakeCluster::healthy();
-            let injection = planned(&cluster, kind, Service::Gateway, intensity).await;
+            let injection = planned(&cluster, kind, Service::Tasks, intensity).await;
 
             assert_eq!(injection.apply(&cluster).await, Ok(Applied::Injected));
 
@@ -928,8 +923,10 @@ mod tests {
 
     #[tokio::test]
     async fn apply_then_remove_leaves_the_cluster_as_it_was() {
+        let catalogue = Catalogue::standard();
         for (kind, intensity) in EVERY_KIND {
-            for target in Service::ALL {
+            let targets = &catalogue.spec(kind).unwrap().targets;
+            for &target in targets {
                 let cluster = FakeCluster::healthy();
                 let before = snapshot(&cluster);
                 let injection = planned(&cluster, kind, target, intensity).await;
@@ -1181,7 +1178,7 @@ mod tests {
     #[tokio::test]
     async fn apply_refuses_to_adopt_an_object_that_is_not_its_fault() {
         let cluster = FakeCluster::healthy();
-        let injection = planned(&cluster, FaultKind::PacketLoss, Service::Tasks, Some(30)).await;
+        let injection = planned(&cluster, FaultKind::PacketLoss, Service::Tasks, Some(40)).await;
         let foreign = CustomObject {
             kind: chaos::network_chaos(),
             name: chaos::object_name(round()),
@@ -1203,7 +1200,7 @@ mod tests {
     #[tokio::test]
     async fn apply_reports_a_failed_check_after_a_conflict() {
         let cluster = FakeCluster::healthy();
-        let injection = planned(&cluster, FaultKind::PacketLoss, Service::Tasks, Some(30)).await;
+        let injection = planned(&cluster, FaultKind::PacketLoss, Service::Tasks, Some(40)).await;
         injection.apply(&cluster).await.unwrap();
         cluster.fail_next(Operation::ListObjects, down());
 
@@ -1545,7 +1542,7 @@ mod tests {
         );
         assert_eq!(
             record(&killed),
-            json!({ "round": ROUND, "target": "tasks", "kind": "pod_kill" })
+            json!({ "round": ROUND, "target": "tasks", "kind": "pod_kill", "expires_after_s": 900 })
         );
         assert_eq!(
             record(&bad_config),
@@ -1604,8 +1601,9 @@ mod tests {
         let records = [
             // A deployment fault with the parameters of a chaos fault.
             json!({ "round": ROUND, "target": "tasks", "kind": "scale_to_zero", "expires_after_s": 900 }),
-            // A chaos fault without its parameter.
+            // A chaos fault without its parameter, or without its lifetime.
             json!({ "round": ROUND, "target": "tasks", "kind": "network_latency", "expires_after_s": 900 }),
+            json!({ "round": ROUND, "target": "tasks", "kind": "pod_kill" }),
             json!({ "round": ROUND, "target": "tasks", "kind": "disk_full" }),
             json!({ "round": ROUND, "target": "postgres", "kind": "pod_kill" }),
             json!({ "round": ROUND, "target": "tasks" }),

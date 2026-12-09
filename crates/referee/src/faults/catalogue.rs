@@ -95,9 +95,12 @@ impl Intensity {
 
 /// What a fault is expected to look like to Blue.
 ///
-/// **Expectation, not measurement**: written from how the application and
-/// Chaos Mesh are built, before any fault was run on a cluster. The fault
-/// smoke test (M2-13) is what confirms or corrects each line.
+/// The `slo` line of the Chaos Mesh kinds gives what the fault smoke test
+/// (M2-13) measured on the staging cluster, with the object of this module
+/// created as the referee's service account; the [module documentation](super)
+/// has the numbers and what is still to measure. The other lines, and
+/// everything about `bad_config` and `scale_to_zero`, which patch the
+/// deployments, are reasoning.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Expectation {
     /// Which SLO series should turn red, and why.
@@ -144,7 +147,8 @@ pub struct Catalogue {
 
 impl Catalogue {
     /// The catalogue of the game: the eight kinds, each on any of the three
-    /// services, with the provisional bounds of [`tuning`].
+    /// services but `cpu_stress` (not on `gateway`), with the bounds of
+    /// [`tuning`].
     #[must_use]
     pub fn standard() -> Self {
         Self::new(vec![
@@ -321,45 +325,69 @@ fn every_service() -> Vec<Service> {
     Service::ALL.to_vec()
 }
 
+/// The services `cpu_stress` may target: not `gateway`.
+///
+/// Measured on the staging cluster, a CPU stress on the gateway does not
+/// hold: over 120 s, 4 workers kept the p95 around the threshold (red a
+/// third of the time), 8 workers turned it red for the first 20 s only, 12
+/// workers never did, and 16 workers failed every request instead. The
+/// gateway does little more than forward requests, and the CPU it is left
+/// with is about enough. On `tasks` and `notifier` 4 to 8 workers kept the
+/// SLOs red for the whole fault. A fault Blue cannot see is a free win for
+/// Red, so the gateway is left out rather than given a bound that holds for
+/// a minute at best. See [`tuning::CPU_STRESS_WORKERS`].
+fn cpu_stress_targets() -> Vec<Service> {
+    vec![Service::Tasks, Service::Notifier]
+}
+
 const CHAOS_REMOVAL: &str = "The referee deletes the Chaos Mesh object; Chaos Mesh then undoes \
     what it injected. Left alone, the object stops by itself a few minutes after the longest \
     possible round.";
 
 const CHAOS_REPAIR_NOTE: &str = "Chaos Mesh picks its target pods once, when the fault is \
-    created: pods created later are not touched. Any action that replaces the pods ends the \
-    fault, `restart` being the direct one. `scale` up only dilutes it: the old pods stay \
-    faulty. Otherwise the fault is lifted by the referee on a correct diagnosis.";
+    created: pods created later are not touched, and a replaced pod brings the service back. \
+    Any action that replaces the pods ends the fault, `restart` being the direct one. `scale` \
+    up only dilutes it: the old pods stay faulty and keep their share of the traffic. \
+    Otherwise the fault is lifted by the referee on a correct diagnosis.";
 
 fn pod_kill() -> FaultSpec {
     FaultSpec {
         kind: FaultKind::PodKill,
-        effect: "Kills every pod of the target service at once, without a grace period. The \
-            deployment then creates new pods."
+        effect: "Kills the service in every pod of the target: the container is stopped and \
+            replaced by one that serves nothing, in the same pods, until the fault ends. The \
+            pods stay down; the deployment does not replace them."
             .to_owned(),
         targets: every_service(),
         intensity: None,
-        technique: "Chaos Mesh `PodChaos`, action `pod-kill`, mode `all`, grace period 0."
+        technique: "Chaos Mesh `PodChaos`, action `pod-failure`, mode `all`: the image of the \
+            container is swapped for a pause image."
             .to_owned(),
-        removal: "The kill happens once, when the object is created. The referee deletes the \
-            object; there is nothing to undo on the pods."
+        removal: "The referee deletes the Chaos Mesh object; Chaos Mesh puts the image of the \
+            service back and the container restarts with it. Left alone, the object stops by \
+            itself a few minutes after the longest possible round."
             .to_owned(),
         expected: Expectation {
-            slo: "Error rate: a burst of failed requests until the new pods are ready, a few \
-                seconds. It can be over before Blue looks."
+            slo: "Red within 10 s and for the whole fault. Error rate 1 on `gateway` (nothing \
+                is served) and on `tasks` (the gateway stops being ready with it); on \
+                `notifier` every creation fails after the 2 s timeout of `tasks`: error rate \
+                about 0.2 and p95 above 2 s."
                 .to_owned(),
-            pods: "Every pod of the service has a new name, an age of a few seconds and no \
-                restart."
+            pods: "Same names, not ready, the container restarting or waiting in a back-off; \
+                its image is no longer the one of the deployment."
                 .to_owned(),
-            events: "`Killing` on the old pods, `SuccessfulCreate` on the ReplicaSet, then \
-                `Scheduled`, `Pulled` and `Started` on the new pods."
+            events: "`Killing` (container definition changed) on the pods, then `Unhealthy`, \
+                `Failed` and `BackOff` for as long as the fault lasts."
                 .to_owned(),
-            logs: "The logs of the service start at the boot of the new pods. Its callers log \
-                failed connections for the time of the outage."
+            logs: "The service stops logging. Its callers log failed connections for the whole \
+                fault."
                 .to_owned(),
         },
-        repairs: Vec::new(),
-        repair_note: "Nothing to repair: the deployment recreates its pods. Blue only has to \
-            name the fault."
+        repairs: vec![ToolName::Restart, ToolName::Scale],
+        repair_note: "Chaos Mesh picks its target pods once, when the fault is created: pods \
+            created later run the image of the deployment. `restart` replaces the failed pods, \
+            which ends the fault. `scale` up adds healthy pods next to the failed ones, which \
+            are not ready and get no traffic: the service answers again. Otherwise the fault \
+            is lifted by the referee on a correct diagnosis."
             .to_owned(),
     }
 }
@@ -382,7 +410,9 @@ fn network_latency() -> FaultSpec {
         expected: Expectation {
             slo: "Latency p95: each exchange the service takes part in costs one delay, so a \
                 request through `tasks` (database, notifier, answer) pays it several times. \
-                Error rate too when the total passes the 2-second timeouts."
+                600 ms on `gateway`: p95 0.74 to 1.28 s; 200 ms on `notifier`: p95 0.29 to \
+                0.44 s, red within 10 s. Error rate too when the total passes the 2-second \
+                timeouts."
                 .to_owned(),
             pods: "Running and ready, same names, no restart, as long as the probes tolerate \
                 the delay."
@@ -415,7 +445,9 @@ fn packet_loss() -> FaultSpec {
         removal: CHAOS_REMOVAL.to_owned(),
         expected: Expectation {
             slo: "Latency p95: a lost packet waits for a TCP retransmission, 200 ms or more. \
-                Error rate when retransmissions add up past the 2-second timeouts."
+                30 % on `gateway`: p95 0.47 to 0.61 s; 40 % on `notifier`: p95 0.27 to 0.39 s, \
+                red within 20 s. Error rate when retransmissions add up past the 2-second \
+                timeouts."
                 .to_owned(),
             pods: "Running and ready, same names. Restarts are possible at high loss, when \
                 probes fail."
@@ -449,7 +481,9 @@ fn http_error() -> FaultSpec {
         expected: Expectation {
             slo: "Error rate: the callers of the service get a closed connection, which the \
                 gateway answers with `502`. On the gateway itself the requests never reach \
-                the service, so its own metrics see no request at all."
+                the service, connections opened before the fault included, and the SLO rules \
+                count a gateway that serves nothing as failing: error rate 1. On `notifier` \
+                every creation fails: error rate about 0.2 within 5 s."
                 .to_owned(),
             pods: "Running and ready, same names, no restart: probes are not aborted.".to_owned(),
             events: "Nothing on the pods.".to_owned(),
@@ -465,10 +499,12 @@ fn http_error() -> FaultSpec {
 fn cpu_stress() -> FaultSpec {
     FaultSpec {
         kind: FaultKind::CpuStress,
-        effect: "Runs busy threads inside the container of every pod of the target service. \
-            They compete with the service for the CPU limit of the container."
+        effect: "Runs busy threads inside the container of every pod of the target service, \
+            at least one per CPU of the node. They take the CPU limit of the container from \
+            the service, which waits for the next scheduling period at each step of a \
+            request."
             .to_owned(),
-        targets: every_service(),
+        targets: cpu_stress_targets(),
         intensity: Some(Intensity::new(
             "Number of busy threads in each pod, each asking for a whole core.",
             Unit::Workers,
@@ -481,9 +517,10 @@ fn cpu_stress() -> FaultSpec {
         ),
         removal: CHAOS_REMOVAL.to_owned(),
         expected: Expectation {
-            slo: "Latency p95: the container is throttled at its CPU limit and the service \
-                waits for its turn in each period. Error rate only if requests queue past the \
-                timeouts."
+            slo: "Latency p95, red within 20 s and for the whole fault: the container is \
+                throttled at its CPU limit in every period. 4 workers: p95 0.19 to 0.40 s on \
+                `tasks`, 0.19 to 0.23 s on `notifier`; 8 workers on `tasks`: 0.18 to 0.34 s. \
+                No error at these intensities."
                 .to_owned(),
             pods: "Running, same names. Restarts are possible if the liveness probe is \
                 starved."
@@ -513,13 +550,16 @@ fn memory_stress() -> FaultSpec {
             .to_owned(),
         removal: CHAOS_REMOVAL.to_owned(),
         expected: Expectation {
-            slo: "Error rate: the container passes its memory limit, is killed and restarts; \
-                requests fail meanwhile."
+            slo: "One short breach while the container restarts: it passes its memory limit \
+                at once and the kernel kills the whole container, the stress with it. The new \
+                container is not stressed again. On `tasks` the p95 was red for about 25 s \
+                (0.40 to 0.52 s), then green for the rest of the fault; on `gateway` the SLO \
+                series did not show it at all."
                 .to_owned(),
-            pods: "Same names, restart count going up, last termination `OOMKilled`, \
-                possibly `CrashLoopBackOff`."
+            pods: "Same names, restart count 1, last termination `OOMKilled`.".to_owned(),
+            events: "`Pulled`, `Created` and `Started` again for the restarted container; no \
+                `BackOff`, since it dies only once."
                 .to_owned(),
-            events: "`BackOff` on the pods if the container keeps dying.".to_owned(),
             logs: "The previous run of the container ends without an error message. Its \
                 callers log failed connections."
                 .to_owned(),
@@ -527,8 +567,9 @@ fn memory_stress() -> FaultSpec {
         repairs: vec![ToolName::SetMemoryLimit, ToolName::Restart],
         repair_note: "`set_memory_limit` is the intended repair. It rolls out new pods, which \
             the fault does not follow: Chaos Mesh picks its target pods once. `restart` works \
-            for the same reason. Otherwise the fault is lifted by the referee on a correct \
-            diagnosis."
+            for the same reason. The stress does not outlive the first kill of the container, \
+            so by then there may be nothing left to repair. Otherwise the fault is lifted by \
+            the referee on a correct diagnosis."
             .to_owned(),
     }
 }
@@ -679,10 +720,32 @@ mod tests {
     }
 
     #[test]
-    fn every_kind_can_target_the_three_services() {
+    fn every_kind_but_cpu_stress_can_target_the_three_services() {
         for spec in Catalogue::standard().faults() {
-            assert_eq!(spec.targets, Service::ALL, "{}", spec.kind);
+            if spec.kind == FaultKind::CpuStress {
+                assert_eq!(spec.targets, [Service::Tasks, Service::Notifier]);
+            } else {
+                assert_eq!(spec.targets, Service::ALL, "{}", spec.kind);
+            }
         }
+    }
+
+    #[test]
+    fn cpu_stress_on_the_gateway_is_refused() {
+        let refused = Catalogue::standard().validate(&attack(
+            FaultKind::CpuStress,
+            Service::Gateway,
+            Some(4),
+        ));
+
+        assert_eq!(
+            refused,
+            Err(AttackError::TargetNotAllowed {
+                kind: FaultKind::CpuStress,
+                target: Service::Gateway,
+                allowed: vec![Service::Tasks, Service::Notifier],
+            })
+        );
     }
 
     #[test]
@@ -729,7 +792,10 @@ mod tests {
         let catalogue = Catalogue::standard();
         let repairs = |kind| catalogue.spec(kind).unwrap().repairs.clone();
 
-        assert_eq!(repairs(FaultKind::PodKill), []);
+        assert_eq!(
+            repairs(FaultKind::PodKill),
+            [ToolName::Restart, ToolName::Scale]
+        );
         assert_eq!(repairs(FaultKind::NetworkLatency), [ToolName::Restart]);
         assert_eq!(repairs(FaultKind::PacketLoss), [ToolName::Restart]);
         assert_eq!(repairs(FaultKind::HttpError), [ToolName::Restart]);
@@ -790,7 +856,7 @@ mod tests {
         assert_eq!(value["faults"][7]["kind"], json!("scale_to_zero"));
         assert_eq!(value["faults"][7]["intensity"], json!(null));
         assert_eq!(value["faults"][7]["repairs"], json!(["scale"]));
-        assert_eq!(value["faults"][0]["repairs"], json!([]));
+        assert_eq!(value["faults"][0]["repairs"], json!(["restart", "scale"]));
     }
 
     #[test]
@@ -857,8 +923,8 @@ mod tests {
             ))
         );
         assert_eq!(
-            catalogue.validate(&attack(FaultKind::PacketLoss, Service::Tasks, Some(30))),
-            Ok(valid(FaultKind::PacketLoss, Service::Tasks, Some(30)))
+            catalogue.validate(&attack(FaultKind::PacketLoss, Service::Tasks, Some(40))),
+            Ok(valid(FaultKind::PacketLoss, Service::Tasks, Some(40)))
         );
         assert_eq!(
             catalogue.validate(&attack(FaultKind::ScaleToZero, Service::Tasks, None)),
@@ -905,11 +971,11 @@ mod tests {
 
         for (kind, bounds, _) in PARAMETERS {
             let validated = catalogue
-                .validate(&attack(kind, Service::Gateway, None))
+                .validate(&attack(kind, Service::Tasks, None))
                 .unwrap();
 
             assert_eq!(validated.kind(), kind);
-            assert_eq!(validated.target(), Service::Gateway);
+            assert_eq!(validated.target(), Service::Tasks);
             assert_eq!(validated.intensity(), Some(bounds.default), "{kind}");
         }
     }
@@ -1094,11 +1160,11 @@ mod tests {
                 AttackError::IntensityOutOfBounds {
                     kind: FaultKind::PacketLoss,
                     intensity: 100,
-                    min: 10,
+                    min: 40,
                     max: 60,
                     unit: Unit::Percent,
                 },
-                "intensity 100 is out of bounds for `packet_loss`: expected 10 to 60 %",
+                "intensity 100 is out of bounds for `packet_loss`: expected 40 to 60 %",
             ),
             (
                 AttackError::UnexpectedIntensity {

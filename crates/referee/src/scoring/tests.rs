@@ -1141,8 +1141,14 @@ fn an_action_is_useless_unless_it_repairs_the_active_fault() {
             false,
         ),
         (FaultKind::CpuStress, ToolName::Scale, Service::Tasks, true),
-        (FaultKind::PodKill, ToolName::Restart, Service::Tasks, true),
-        (FaultKind::PodKill, ToolName::Scale, Service::Tasks, true),
+        (FaultKind::PodKill, ToolName::Restart, Service::Tasks, false),
+        (FaultKind::PodKill, ToolName::Scale, Service::Tasks, false),
+        (
+            FaultKind::PodKill,
+            ToolName::SetMemoryLimit,
+            Service::Tasks,
+            true,
+        ),
     ];
 
     for (kind, tool, service, useless) in table {
