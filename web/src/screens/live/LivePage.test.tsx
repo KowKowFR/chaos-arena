@@ -115,9 +115,9 @@ const ARENA = "Arena · the rack takes the leader's color";
 const BLOCKS = [
   "Red · attack",
   "Blue · defence",
-  "Blue's searches, live",
-  "Service traffic map",
   "p95 latency · gateway",
+  "Service traffic map",
+  ARENA,
   "Claude usage",
 ];
 
@@ -696,7 +696,7 @@ describe("LivePage, Red's answer sheet", () => {
 });
 
 describe("LivePage, the blocks", () => {
-  it("places one titled card per block, in the order of the mockup", async () => {
+  it("places one titled card per block, the agents first", async () => {
     await openLive();
 
     const regions = screen
@@ -704,41 +704,39 @@ describe("LivePage, the blocks", () => {
       .map((region) => region.getAttribute("aria-labelledby"))
       .map((id) => document.getElementById(id ?? "")?.textContent);
 
-    expect(regions).toEqual([ARENA, ...BLOCKS, "Rounds"]);
-    for (const block of [ARENA, ...BLOCKS]) {
+    expect(regions).toEqual([...BLOCKS, "Rounds"]);
+    for (const block of BLOCKS) {
       expect(
         card(block).getByRole("heading", { level: 2, name: block }),
       ).toBeInTheDocument();
     }
   });
 
-  it("pairs them in rows: agents, searches and map, chart and usage", async () => {
+  it("pairs them in rows: agents, chart and map, arena and usage", async () => {
     await openLive();
 
     const rowOf = (name: string) =>
       screen.getByRole("region", { name }).parentElement;
 
     expect(rowOf("Red · attack")).toBe(rowOf("Blue · defence"));
-    expect(rowOf("Blue's searches, live")).toBe(rowOf("Service traffic map"));
-    expect(rowOf("p95 latency · gateway")).toBe(rowOf("Claude usage"));
-    expect(rowOf("Red · attack")).not.toBe(rowOf("Blue's searches, live"));
-    expect(rowOf("Blue's searches, live")).not.toBe(
-      rowOf("p95 latency · gateway"),
-    );
+    expect(rowOf("p95 latency · gateway")).toBe(rowOf("Service traffic map"));
+    expect(rowOf(ARENA)).toBe(rowOf("Claude usage"));
+    expect(rowOf("Red · attack")).not.toBe(rowOf("Service traffic map"));
+    expect(rowOf("Service traffic map")).not.toBe(rowOf(ARENA));
     // A block is the direct child of its row: the row sizes the card.
     for (const block of BLOCKS) {
       expect(rowOf(block)?.children).toHaveLength(2);
     }
   });
 
-  it("puts the arena alone in its row, right above the agent cards", async () => {
+  it("puts the agent cards, the main view, right under the header", async () => {
     await openLive();
 
-    const row = screen.getByRole("region", { name: ARENA }).parentElement;
+    const row = screen.getByRole("region", { name: "Red · attack" })
+      .parentElement as HTMLElement;
 
-    expect(row?.children).toHaveLength(1);
-    expect(row?.nextElementSibling).toBe(
-      screen.getByRole("region", { name: "Red · attack" }).parentElement,
+    expect(row.previousElementSibling).toContainElement(
+      screen.getByRole("heading", { level: 1, name: "Live" }),
     );
   });
 });

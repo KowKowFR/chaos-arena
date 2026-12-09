@@ -695,7 +695,103 @@ export const en = {
       },
     },
 
-    // Blue's searches terminal (src/screens/live/searches).
+    // The activity timeline of an agent card (src/screens/live/activity):
+    // each step with its command, why the agent made it, the referee's
+    // verdict, what came back, the points it moved and what it cost.
+    activity: {
+      title: "Activity",
+      // Accessible name of the timeline.
+      log: {
+        red: "Red's steps, newest at the bottom",
+        blue: "Blue's steps, newest at the bottom",
+      },
+      steps: (count: number) => (count === 1 ? "1 step" : `${count} steps`),
+      // Keyed by Verdict (src/screens/live/activity/steps.ts).
+      verdicts: {
+        running: "running",
+        allowed: "allowed",
+        refused: "refused",
+        failed: "failed",
+        missing: "no result",
+      },
+      // Read before the parts of a step that have no visible label.
+      reasonLabel: "Why",
+      commandLabel: "Command",
+      resultLabel: "Result",
+      // The points of the round a step moved, per side.
+      points: (side: string, points: string) => `${side} ${points}`,
+      pointsLabel: "Points",
+      // What the thinking behind a step cost, as estimated.
+      costLabel: "Model cost since the previous step, estimated",
+      // A declaration: what Blue declared, on what, and its grade.
+      declaration: {
+        title: "Diagnosis declared",
+        claim: (fault: string, service: string) => `${fault} on ${service}`,
+        evidence: "Evidence",
+        noReason: "No reason written before the declaration.",
+        basedOn: "Based on",
+        noObservation: "No observation since the previous declaration.",
+        more: (count: number) =>
+          count === 1
+            ? "and 1 earlier observation"
+            : `and ${count} earlier observations`,
+        grade: "Grade",
+        awaiting: "awaiting the referee",
+      },
+      // The latest thing the side wrote, after its last step.
+      thought: {
+        label: "Thinking",
+        latest: "Latest words",
+      },
+      // Red while its round is played: what it does, never what or why.
+      sealed: {
+        observe: "Observing the cluster",
+        act: "Acting on the cluster",
+        status: {
+          running: "running",
+          done: "done",
+          refused: "refused",
+        },
+        thinking: "Thinking",
+        hidden:
+          "Commands, reasons and results are revealed when the round is over.",
+        masked: "████████ ██████ ███ ███████",
+        maskedLabel: "hidden until the round is over",
+      },
+      // Red's attack, where it happened in the timeline.
+      attack: {
+        title: "Attack launched",
+        pending: "Choosing its attack",
+        masked: "type=███████ target=██████",
+        maskedLabel: "fault and target hidden until the round is over",
+        why: "Why",
+      },
+      // Notes and the end of the timeline.
+      empty: {
+        noRound: "Waiting for a round.",
+        notYet: (side: string) => `${side} has not acted yet.`,
+        none: (side: string) => `${side} took no step in this round.`,
+      },
+      trimmed: (count: number) =>
+        count === 1
+          ? "1 earlier step is not shown."
+          : `${count.toLocaleString("en-US")} earlier steps are not shown.`,
+      incomplete:
+        "Part of this round was not received: steps may be missing here.",
+      disconnected:
+        "Stream disconnected: nothing new is shown until it is back.",
+      roundOver: "Round over.",
+      jump: "Jump to latest",
+      jumpWithNew: (count: number) => `Jump to latest · ${count} new`,
+      // Said by a screen reader: once per change, briefly.
+      announce: {
+        redObserves: "Red is observing the cluster.",
+        redAttacked: "Red launched its attack.",
+      },
+    },
+
+    // Words shared with the activity timeline: tags, refusal reasons,
+    // grades and the result lines (src/screens/live/searches).
     searches: {
       title: "Blue's searches, live",
       source: "via the referee",
