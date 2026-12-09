@@ -466,21 +466,33 @@ async fn a_declare_sent_to_the_tools_is_graded_like_a_diagnosis() {
 // --- Refused calls and the sides ---------------------------------------------------
 
 #[tokio::test(start_paused = true)]
-async fn red_cannot_call_a_tool_and_every_call_it_makes_is_counted() {
+async fn red_observes_in_its_turn_and_cannot_act_or_declare() {
     let game = Game::new().await;
     let round = game.red_to_play(1).await;
     let args = json!({ "service": "tasks", "kind": "pod_kill" });
 
-    for (n, tool) in ["pods", "restart", "declare", "exec"]
-        .into_iter()
-        .enumerate()
-    {
+    // The observation tools run, on Red's own budget.
+    let pods = game
+        .engine
+        .tool(Side::Red, round.id, key(1), request("pods", json!({})))
+        .await
+        .unwrap();
+    assert!(pods.call.verdict.is_allowed(), "{pods:?}");
+    assert_eq!(pods.call.side, Side::Red);
+    let output = pods.result.as_ref().unwrap().output.clone();
+    assert!(output.contains("tasks"), "{output}");
+    assert_eq!((pods.budget.calls.used, pods.budget.calls.limit), (1, 12));
+    assert_eq!(pods.budget.actions.limit, 0);
+    assert_eq!(game.engine.snapshot().red.calls.used, 1);
+
+    // Actions, `declare` and names outside the catalogue are refused.
+    for (n, tool) in ["restart", "declare", "exec"].into_iter().enumerate() {
         let answer = game
             .engine
             .tool(
                 Side::Red,
                 round.id,
-                key(1 + n as u128),
+                key(2 + n as u128),
                 request(tool, args.clone()),
             )
             .await
@@ -494,22 +506,34 @@ async fn red_cannot_call_a_tool_and_every_call_it_makes_is_counted() {
             "{tool}"
         );
         assert_eq!(answer.call.side, Side::Red);
-        assert_eq!(answer.budget.calls.used, u32::try_from(n).unwrap() + 1);
-        assert_eq!(answer.budget.calls.limit, 30);
+        assert_eq!(answer.budget.calls.used, u32::try_from(n).unwrap() + 2);
     }
-    // Recorded and published, none run.
+    // Recorded and published, the observation with its result.
     assert_eq!(game.store.calls_of(round.id).len(), 4);
-    assert_eq!(game.published_calls().len(), 4);
-    assert!(!game.names().contains(&"tool.result"));
+    let published = game.published_calls();
+    assert_eq!(published.len(), 4);
+    assert!(published.iter().all(|call| call.side == Side::Red));
+    assert_eq!(
+        game.names()
+            .iter()
+            .filter(|name| **name == "tool.result")
+            .count(),
+        1
+    );
     assert_eq!(
         game.cluster_calls(|call| matches!(call, Call::Restart(_))),
         0
     );
 
-    // Its 30 calls, then refused for the budget and not counted.
-    for n in 4..30 {
+    // Its 12 calls, then refused for the budget and not counted.
+    for n in 4..12 {
         game.engine
-            .tool(Side::Red, round.id, key(10 + n), request("pods", json!({})))
+            .tool(
+                Side::Red,
+                round.id,
+                key(10 + n),
+                request("events", json!({})),
+            )
             .await
             .unwrap();
     }
@@ -522,10 +546,11 @@ async fn red_cannot_call_a_tool_and_every_call_it_makes_is_counted() {
         over.refusal().map(|(reason, _)| reason),
         Some(RefusalReason::CallBudgetExhausted)
     );
-    assert_eq!(over.budget.calls.used, 30);
-    assert_eq!(game.engine.snapshot().red.calls.used, 30);
+    assert_eq!(over.budget.calls.used, 12);
+    assert_eq!(game.engine.snapshot().red.calls.used, 12);
 
-    // Each side in its own turn only.
+    // Each side in its own turn only: Red observes before its attack, never
+    // the fault it applied.
     let blue = game
         .engine
         .tool(Side::Blue, round.id, key(200), request("pods", json!({})))
@@ -540,6 +565,72 @@ async fn red_cannot_call_a_tool_and_every_call_it_makes_is_counted() {
         .tool(Side::Red, round.id, key(301), request("pods", json!({})))
         .await;
     assert!(matches!(red, Err(RequestError::WrongPhase(_))), "{red:?}");
+    // Blue's budget is its own.
+    let blue = game
+        .engine
+        .tool(Side::Blue, round.id, key(302), request("pods", json!({})))
+        .await
+        .unwrap();
+    assert_eq!((blue.budget.calls.used, blue.budget.calls.limit), (1, 30));
+}
+
+#[tokio::test(start_paused = true)]
+async fn red_observes_nothing_of_the_faults_of_earlier_rounds() {
+    let game = Game::new().await;
+    let first = game.blue_to_play(2).await;
+    let attack = game.store.attack_of(first.id).unwrap();
+    game.engine
+        .diagnosis(
+            first.id,
+            key(2),
+            diagnosis(Service::Notifier, FaultKind::NetworkLatency),
+        )
+        .await
+        .unwrap();
+    let second = loop {
+        let round = game.wait_for(Phase::Attack).await;
+        if round.id != first.id {
+            break round;
+        }
+    };
+    // What Chaos Mesh records about the fault of the first round.
+    game.cluster.add_event(Event {
+        kind: crate::cluster::EventKind::Normal,
+        reason: "Applied".to_owned(),
+        message: "Successfully apply chaos for arena/notifier-1".to_owned(),
+        object_kind: "NetworkChaos".to_owned(),
+        object_name: format!("fault-{}", first.id),
+        count: 1,
+        last_seen: None,
+    });
+
+    let calls = [
+        request("pods", json!({})),
+        request("events", json!({})),
+        request(
+            "describe",
+            json!({ "kind": "deployment", "name": "notifier" }),
+        ),
+        request("rollout_history", json!({ "service": "notifier" })),
+        request("logs", json!({ "service": "notifier" })),
+        request("promql", json!({ "query": "up" })),
+    ];
+    let mut seen = Vec::new();
+    for (n, call) in calls.into_iter().enumerate() {
+        let answer = game
+            .engine
+            .tool(Side::Red, second.id, key(10 + n as u128), call)
+            .await
+            .unwrap();
+        assert!(answer.call.verdict.is_allowed(), "{answer:?}");
+        seen.push(serde_json::to_string(&answer).unwrap());
+    }
+
+    for text in seen {
+        assert!(!text.contains(&attack.justification), "{text}");
+        assert!(!text.contains(attack.kind.as_str()), "{text}");
+        assert!(!text.to_lowercase().contains("chaos"), "{text}");
+    }
 }
 
 #[tokio::test(start_paused = true)]

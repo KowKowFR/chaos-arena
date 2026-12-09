@@ -242,8 +242,8 @@ pub fn lost_result(call: &ToolCall) -> ToolResult {
 }
 
 /// What a side may spend in a round of a tournament: Blue's calls and
-/// actions from the configuration and its three diagnoses, Red's calls from
-/// the settings and nothing else.
+/// actions from the configuration and its three diagnoses, Red's
+/// observation calls from the settings and nothing else.
 #[must_use]
 pub fn limits(side: Side, config: &TournamentConfig, settings: &Settings) -> Budget {
     let quota = |limit| Quota { used: 0, limit };
@@ -727,7 +727,7 @@ mod tests {
         assert_eq!(
             red,
             Budget {
-                calls: quota(30),
+                calls: quota(12),
                 actions: quota(0),
                 diagnoses: quota(0)
             }

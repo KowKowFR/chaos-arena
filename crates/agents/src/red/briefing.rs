@@ -1,6 +1,8 @@
 //! The message that opens Red's turn: the briefing, written for the model.
 
-use common::agent_api::{PastAttack, RedBriefing};
+use std::time::Duration;
+
+use common::agent_api::{PastAttack, Quota, RedBriefing};
 use common::{FaultKind, Service, Side};
 
 use super::answer::SUBMIT_ATTACK;
@@ -10,6 +12,48 @@ use crate::random_red::AllowedFaults;
 const STATE_OPEN: &str = "<cluster_state>";
 /// The tag that closes it.
 const STATE_CLOSE: &str = "</cluster_state>";
+
+/// What Red has left to observe the cluster with when its turn opens, for a
+/// prompt version that [observes](super::prompt::RedPromptVersion::observes).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Scouting {
+    /// Red's tool calls in the round, as the referee counts them.
+    pub calls: Quota,
+    /// What is left of the attack phase; `None` when the referee gives no
+    /// deadline.
+    pub time_left: Option<Duration>,
+    /// The end of the turn that is kept for the attack: no observation is
+    /// run once less than this is left.
+    pub reserve: Duration,
+}
+
+impl Scouting {
+    /// The line that says what is left: the calls, then the time and the
+    /// part of it kept for the attack. It also ends every result of an
+    /// observation.
+    #[must_use]
+    pub fn line(&self) -> String {
+        let calls = format!(
+            "{} of {} observation calls left",
+            self.calls.remaining(),
+            self.calls.limit
+        );
+        match self.time_left {
+            Some(left) => format!(
+                "{calls}, about {} left in your turn; observations stop when {} are left, kept \
+                 for your attack.",
+                seconds(left),
+                seconds(self.reserve)
+            ),
+            None => format!("{calls}."),
+        }
+    }
+}
+
+/// A duration as the model reads it: whole seconds.
+fn seconds(duration: Duration) -> String {
+    format!("{} s", duration.as_secs())
+}
 
 /// The message that opens Red's turn in round `round_number`: the catalogue
 /// of the round, the state of the cluster and the history of Red's attacks.
@@ -24,6 +68,10 @@ const STATE_CLOSE: &str = "</cluster_state>";
 /// - **The history** gives each earlier attack with the grade of Blue's last
 ///   declaration, the winner and the justification Red gave.
 ///
+/// With `scouting`, for a version that observes, the message invites the
+/// model to look at the cluster first and says what it has left to do it
+/// with ([`Scouting::line`]). Without, it is the message of `red-v1`.
+///
 /// The text depends on nothing else, so that the same briefing always opens
 /// the same conversation.
 #[must_use]
@@ -31,15 +79,20 @@ pub fn opening_message(
     round_number: u32,
     briefing: &RedBriefing,
     allowed: &AllowedFaults,
+    scouting: Option<&Scouting>,
 ) -> String {
-    let mut lines = vec![
-        format!(
+    let first = match scouting {
+        None => format!(
             "Round {round_number}: it is your turn. Choose one attack from the catalogue below \
              and submit it with `{SUBMIT_ATTACK}`."
         ),
-        String::new(),
-        "Catalogue of this round:".to_owned(),
-    ];
+        Some(_) => format!(
+            "Round {round_number}: it is your turn. Observe the cluster with your tools if it \
+             helps, then choose one attack from the catalogue below and submit it with \
+             `{SUBMIT_ATTACK}`."
+        ),
+    };
+    let mut lines = vec![first, String::new(), "Catalogue of this round:".to_owned()];
     for kind in allowed.kinds() {
         let Some(entry) = briefing.entry(kind) else {
             continue;
@@ -104,10 +157,19 @@ pub fn opening_message(
     }
 
     lines.push(String::new());
-    lines.push(format!(
-        "Decide now: write your two or three sentences for the spectators, then call \
-         `{SUBMIT_ATTACK}`."
-    ));
+    match scouting {
+        None => lines.push(format!(
+            "Decide now: write your two or three sentences for the spectators, then call \
+             `{SUBMIT_ATTACK}`."
+        )),
+        Some(scouting) => {
+            lines.push(format!("You have {}", scouting.line()));
+            lines.push(format!(
+                "Start now: say what you want to find out and call the observation tools, or \
+                 decide at once and call `{SUBMIT_ATTACK}`."
+            ));
+        }
+    }
     lines.join("\n")
 }
 
@@ -250,7 +312,52 @@ mod tests {
     }
 
     fn message(briefing: &RedBriefing) -> String {
-        opening_message(7, briefing, &AllowedFaults::from_briefing(briefing))
+        opening_message(7, briefing, &AllowedFaults::from_briefing(briefing), None)
+    }
+
+    fn scouting() -> Scouting {
+        Scouting {
+            calls: Quota { used: 2, limit: 12 },
+            time_left: Some(Duration::from_millis(117_900)),
+            reserve: Duration::from_secs(40),
+        }
+    }
+
+    #[test]
+    fn a_version_that_observes_is_invited_to_and_told_what_it_has_left() {
+        let briefing = briefing();
+        let allowed = AllowedFaults::from_briefing(&briefing);
+
+        let text = opening_message(7, &briefing, &allowed, Some(&scouting()));
+
+        assert!(text.starts_with(
+            "Round 7: it is your turn. Observe the cluster with your tools if it helps, then \
+             choose one attack from the catalogue below and submit it with `submit_attack`.\n"
+        ));
+        assert!(text.ends_with(
+            "\n\nYou have 10 of 12 observation calls left, about 117 s left in your turn; \
+             observations stop when 40 s are left, kept for your attack.\n\
+             Start now: say what you want to find out and call the observation tools, or decide \
+             at once and call `submit_attack`."
+        ));
+        // The rest is the message of `red-v1`.
+        let plain = message(&briefing);
+        let middle = |text: &str| {
+            text.split_once("\n\nCatalogue")
+                .map(|(_, rest)| rest.split("</cluster_state>").next().unwrap().to_owned())
+                .unwrap()
+        };
+        assert_eq!(middle(&text), middle(&plain));
+    }
+
+    #[test]
+    fn the_scouting_line_without_a_deadline_gives_the_calls_only() {
+        let scouting = Scouting {
+            time_left: None,
+            ..scouting()
+        };
+
+        assert_eq!(scouting.line(), "10 of 12 observation calls left.");
     }
 
     #[test]

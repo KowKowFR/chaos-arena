@@ -18,9 +18,14 @@
 //! behind the diagnosis endpoint, and every other call to
 //! [`Engine::tool`](super::Engine::tool).
 //!
-//! The allow-lists: Red has no tool in this version, so every call with
-//! Red's key is refused with `tool_not_allowed`, a tool of Blue's included;
-//! Blue may call the eleven tools of the catalogue, and nothing else.
+//! The allow-lists ([`allows`]): Red may call the six observation tools, to
+//! look at the cluster before it attacks (its turn is the `attack` phase,
+//! so it never observes a fault of its own); an action or a `declare` with
+//! Red's key is refused with `tool_not_allowed`. Blue may call the eleven
+//! tools of the catalogue. Nothing else exists for either side. Both sides
+//! go through the same executor and the same secrecy filters
+//! ([`tools`](crate::tools)): Red sees the target application, never the
+//! referee's objects.
 //!
 //! A refusal message is escaped and cut like those of the other tools
 //! ([`tools::Refusal`](crate::tools::Refusal)): it can quote what the model
@@ -31,6 +36,19 @@ use common::{Diagnosis, RefusalReason, Side, ToolKind, ToolName};
 use serde_json::{Map, Value};
 
 use crate::tools::Refusal;
+
+/// Whether `side` may call `tool`: the allow-list of step 2. Blue may call
+/// every tool of the catalogue; Red the observation tools only (`promql`,
+/// `pods`, `logs`, `events`, `describe`, `rollout_history`), never an action
+/// nor `declare`. A name outside the catalogue is nobody's tool.
+#[must_use]
+pub fn allows(side: Side, tool: &ToolName) -> bool {
+    match (side, tool.kind()) {
+        (_, None) => false,
+        (Side::Blue, Some(_)) => true,
+        (Side::Red, Some(kind)) => kind == ToolKind::Observation,
+    }
+}
 
 /// The decision on a call of one of the ten tools other than `declare`,
 /// taken before it runs.
@@ -75,7 +93,7 @@ pub fn rule_tool(
             &calls_used(budget.calls.limit),
         );
     }
-    if side != Side::Blue || tool.kind().is_none() {
+    if !allows(side, tool) {
         return refuse(
             RefusalReason::ToolNotAllowed,
             &format!("`{tool}` is not a {side} tool"),
@@ -148,7 +166,7 @@ pub fn rule_declare(side: Side, budget: Budget, args: &Map<String, Value>) -> Ru
             calls_used(budget.calls.limit),
         );
     }
-    if side != Side::Blue {
+    if !allows(side, &ToolName::Declare) {
         return refuse(
             RefusalReason::ToolNotAllowed,
             format!("`{}` is not a {side} tool", ToolName::Declare),
@@ -178,10 +196,10 @@ pub fn rule_declare(side: Side, budget: Budget, args: &Map<String, Value>) -> Ru
 #[cfg(test)]
 mod tests {
     use common::agent_api::{Budget, PodsArgs, Quota, ScaleArgs, ToolArgs, ToolRequest};
-    use common::{Diagnosis, FaultKind, RefusalReason, Service, Side, ToolName};
+    use common::{Diagnosis, FaultKind, RefusalReason, Service, Side, ToolKind, ToolName};
     use serde_json::{json, Map, Value};
 
-    use super::{rule_declare, rule_tool, Ruling, ToolRuling};
+    use super::{allows, rule_declare, rule_tool, Ruling, ToolRuling};
     use crate::cluster::FakeCluster;
     use crate::tools::prometheus::FakePrometheus;
     use crate::tools::{self, Refusal, ToolContext};
@@ -270,9 +288,30 @@ mod tests {
     }
 
     #[test]
-    fn red_cannot_call_a_tool_of_blue() {
+    fn red_runs_each_observation_tool_with_the_arguments_it_sent() {
+        let observations: Vec<ToolRequest> = every_tool()
+            .into_iter()
+            .filter(|request| request.tool.kind() == Some(ToolKind::Observation))
+            .collect();
+        assert_eq!(observations.len(), 6);
+
+        for request in observations {
+            let ruling = rule(Side::Red, budget(11, 0), &request);
+
+            assert_eq!(
+                ruling,
+                ToolRuling::Run(request.parse_args().unwrap()),
+                "{}",
+                request.tool
+            );
+        }
+    }
+
+    #[test]
+    fn red_cannot_act_declare_or_call_a_tool_outside_the_catalogue() {
         for request in every_tool()
             .into_iter()
+            .filter(|request| request.tool.kind() == Some(ToolKind::Action))
             .chain([request("exec", json!({ "cmd": "rm -rf /" }))])
         {
             let (reason, message) = refused(rule(Side::Red, budget(0, 0), &request));
@@ -280,6 +319,12 @@ mod tests {
             assert_eq!(reason, RefusalReason::ToolNotAllowed, "{}", request.tool);
             assert_eq!(message, format!("`{}` is not a red tool", request.tool));
         }
+        // A `declare` sent as a tool is not run either.
+        let declare = request("declare", json!({ "service": "tasks", "kind": "pod_kill" }));
+        assert_eq!(
+            refused(rule(Side::Red, budget(0, 0), &declare)).0,
+            RefusalReason::ToolNotAllowed
+        );
         // `declare` too, through the guardrails of the diagnosis.
         let declare = Map::from_iter([
             ("service".to_owned(), json!("tasks")),
@@ -288,6 +333,38 @@ mod tests {
         assert_eq!(
             reason(rule_declare(Side::Red, budget(0, 0), &declare)),
             RefusalReason::ToolNotAllowed
+        );
+    }
+
+    #[test]
+    fn the_allow_lists_give_red_the_observations_and_blue_everything() {
+        for tool in ToolName::KNOWN {
+            let observation = tool.kind() == Some(ToolKind::Observation);
+
+            assert!(allows(Side::Blue, &tool), "{tool}");
+            assert_eq!(allows(Side::Red, &tool), observation, "{tool}");
+        }
+        for side in [Side::Red, Side::Blue] {
+            assert!(!allows(side, &ToolName::from("exec")));
+        }
+    }
+
+    #[test]
+    fn red_spends_its_own_budget_and_is_refused_when_it_is_spent() {
+        let pods = request("pods", json!({}));
+
+        assert!(matches!(
+            rule(Side::Red, budget(11, 0), &pods),
+            ToolRuling::Run(_)
+        ));
+        let mut spent = budget(12, 0);
+        spent.calls.limit = 12;
+        assert_eq!(
+            refused(rule(Side::Red, spent, &pods)),
+            (
+                RefusalReason::CallBudgetExhausted,
+                "the 12 tool calls of the round are used".to_owned()
+            )
         );
     }
 

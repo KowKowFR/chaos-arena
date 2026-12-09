@@ -6,6 +6,7 @@ The system prompts of the agents, one file per version. They are product code: a
 | --- | --- | --- |
 | `blue-v1.md` | `blue-v1` | Blue's system prompt, on-call method: confirm the symptom, find the faulty service, find the cause, take the smallest action, declare |
 | `red-v1.md` | `red-v1` | Red's system prompt: an attack that hurts and that Blue is slow to diagnose, what Blue can do, the eight faults, how to read the briefing, the `submit_attack` answer |
+| `red-v2.md` | `red-v2` | Red's system prompt with observation (issue #201): look at the cluster with the six observation tools first (12 calls, the referee's `RED_CALL_BUDGET`), then the most damaging and hardest-to-diagnose attack, the top of the bounds unless there is a reason, and the criteria set out in the text that spectators read after the round. The default |
 
 The files are embedded at compile time: Blue's are rendered by `agents::blue_prompt` (`src/blue_prompt.rs`), Red's are sent as they are by `agents::red::prompt` (`src/red/prompt.rs`).
 
@@ -32,7 +33,7 @@ The values in the "Written as" column are examples of the format, not the values
 
 Rendering fails with a typed `BluePromptError` when a value cannot be written (empty text, zero duration, a ratio outside `0.0001..1`, text carrying `{{` or `}}`), when a prompt file uses a placeholder the loader does not know, when it does not use one that its version declares, or when its braces are unbalanced. Each version declares the placeholders it uses (`BluePromptVersion::placeholders`), so a placeholder added for a later version leaves the earlier ones untouched.
 
-Red's prompt has no placeholder: it explains the game, and the only numbers it states are values of the roadmap (Blue's 30 calls, 4 actions and 3 declarations, the 30-second health windows). The catalogue with its bounds, the state of the cluster and the history change from one round to the next, so they come in the message that opens Red's turn, built from the briefing (`agents::red::opening_message`).
+Red's prompt has no placeholder: it explains the game, and the only numbers it states are values of the roadmap (Blue's 30 calls, 4 actions and 3 declarations, the 30-second health windows) and, from `red-v2`, the referee's defaults for Red (12 observation calls, a two-minute turn); the first message of the turn gives what is really left. The catalogue with its bounds, the state of the cluster and the history change from one round to the next, so they come in the message that opens Red's turn, built from the briefing (`agents::red::opening_message`).
 
 Placeholder values are constants of a tournament. Keep them so: the rendered system prompt then stays byte-identical from one round to the next, which lets the first request of a round read it from the prompt cache (M4-15, `ClaudeOptions::prompt_cache`). Anything that changes per round (round number, remaining budget, history) belongs in the messages of the round, not in the system prompt, where it would make the first request of every round write the tools and the system prompt to the cache again.
 

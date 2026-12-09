@@ -225,8 +225,10 @@ pub struct RedPoints {
     pub forfeit: i32,
     /// Each call the referee refuses, for the first
     /// [`refused_calls_counted`](Self::refused_calls_counted) of the round:
-    /// **-5**, the same rule as for Blue. Red has no tool in this version,
-    /// so any call of Red is refused.
+    /// **-5**, the same rule as for Blue. Red may call the observation
+    /// tools in its turn; an action, a `declare` or a name outside the
+    /// catalogue is refused. Its allowed observations earn and cost
+    /// nothing.
     pub refused_call: i32,
     /// How many refused calls of a round cost points: **4**.
     pub refused_calls_counted: u32,
