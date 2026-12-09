@@ -34,7 +34,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use common::read_api::{
-    ErrorCode, MatchupResults, Tournament, TournamentStatus, UsagePeriod, UsageQuery,
+    Contender, ErrorCode, MatchupResults, ModelRecord, Tournament, TournamentStatus, UsagePeriod,
+    UsageQuery,
 };
 use common::{Timestamp, TournamentId};
 use thiserror::Error;
@@ -1294,6 +1295,38 @@ pub fn end_line(label: &str, matchup: &MatchupResults) -> String {
         matchup.overall.rounds,
         thousands(matchup.usage.total.total_tokens),
         usd(matchup.usage.total.cost_micro_usd)
+    ) + &head_to_head_phrase(matchup)
+}
+
+/// The head-to-head of a tournament that alternates roles, for [`end_line`]:
+/// each model with the rounds it won attacking and defending, its points
+/// and what it cost, then the winner. Empty for any other tournament.
+#[must_use]
+pub fn head_to_head_phrase(matchup: &MatchupResults) -> String {
+    let Some(head_to_head) = &matchup.head_to_head else {
+        return String::new();
+    };
+    let record = |record: &ModelRecord| {
+        format!(
+            "{} won {}/{} attacking, {}/{} defending, {} points, {}",
+            record.player.model,
+            record.won_attacking,
+            record.rounds_attacking,
+            record.won_defending,
+            record.rounds_defending,
+            record.points,
+            usd(record.usage.cost_micro_usd)
+        )
+    };
+    let winner = match head_to_head.winner {
+        Some(Contender::A) => head_to_head.a.player.model.as_str(),
+        Some(Contender::B) => head_to_head.b.player.model.as_str(),
+        None => "draw",
+    };
+    format!(
+        " | head to head: {}; {} | winner: {winner}",
+        record(&head_to_head.a),
+        record(&head_to_head.b)
     )
 }
 

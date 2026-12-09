@@ -531,7 +531,7 @@ Who computes what, and from what. "Counted rounds" always means: finished rounds
 | Rounds left | `rounds_left` | `left × rounds_finished / their cost`, rounded down: `left` over the exact average (`CreditBalance::rounds_left`) | `null` when `rounds_finished` or their cost is 0 |
 | Advantage | not sent | between two sets of rounds A and B: compare `A.resolved × B.rounds` with `B.resolved × A.rounds`; greater wins, equal is a tie (`DefenceStats::compare_resolution`) | either `rounds` = 0: no advantage |
 | Estimated duration | not sent | `config.rounds × round_duration_estimate_ms` (`ModelCatalogue::estimate`) | `null` when the estimate is `null` |
-| Estimated credits | not sent | `config.rounds ×` (Red's share + Blue's share); the share of a side is the `round_cost_as_<side>_micro_usd` of its model when it is an AI player on `api_credits`, else 0 | `null` when a needed cost is `null` or its model unknown; 0 means "no credits consumed" |
+| Estimated credits | not sent | `config.rounds ×` (Red's share + Blue's share); with `alternate_roles`, the even rounds are priced with the two models the other way round (`players_in_round`). The share of a side is the `round_cost_as_<side>_micro_usd` of its model when it is an AI player on `api_credits`, else 0 | `null` when a needed cost is `null` or its model unknown; 0 means "no credits consumed" |
 
 Three numbers are derived by the UI, each from fields of one response with the rule above: the advantage (the pair of matchups compared is a choice of each tab), the two estimates of the summary bar (they change with every click), and percentages. The Rust functions named in the table are the reference; `web/src/types/read-api.test.ts` shows the TypeScript side of the advantage and of the estimate.
 

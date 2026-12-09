@@ -9,8 +9,9 @@
 //! | `rounds.csv` | One row per round, in the order they were played |
 //! | `faults.csv` | One row per kind of fault the configuration allows, in the order of the catalogue: the per-fault statistics of M6-03 |
 //! | `matchups.csv` | One row: the matchup, how it ended and its overall statistics |
+//! | `models.csv` | For a tournament that alternates roles with two models, one row per model: its points, the rounds it won attacking and defending, how it defended and what it spent on both sides. Only the header otherwise |
 //!
-//! A series also gets a `series` folder with the three CSV files of its
+//! A series also gets a `series` folder with the four CSV files of its
 //! matchups one after the other, so that a spreadsheet opens one file.
 //!
 //! # CSV
@@ -35,8 +36,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use common::read_api::{
-    BluePlayer, DefenceStats, MatchupResults, RedPlayer, RoundSummary, TournamentConfig,
-    UsageTotals,
+    BluePlayer, Contender, DefenceStats, MatchupResults, ModelRecord, RedPlayer, RoundSummary,
+    TournamentConfig, UsageTotals,
 };
 use common::{DiagnosisOutcome, Timestamp, TournamentId};
 use serde::{Deserialize, Serialize};
@@ -56,6 +57,8 @@ pub const ROUNDS_FILE: &str = "rounds.csv";
 pub const FAULTS_FILE: &str = "faults.csv";
 /// The summary of a matchup.
 pub const MATCHUPS_FILE: &str = "matchups.csv";
+/// The two models of a matchup that alternates roles, compared head to head.
+pub const MODELS_FILE: &str = "models.csv";
 /// The folder of the exports of a whole series.
 pub const SERIES_FOLDER: &str = crate::config::SERIES_LABEL;
 
@@ -193,6 +196,56 @@ pub const MATCHUP_COLUMNS: [&str; 48] = [
     "credits_micro_usd",
 ];
 
+/// The usage columns of a model in `models.csv`: every call it made, on
+/// both sides.
+const MODEL_USAGE_COLUMNS: [&str; 8] = [
+    "usage_calls",
+    "usage_input_tokens",
+    "usage_output_tokens",
+    "usage_cache_creation_input_tokens",
+    "usage_cache_read_input_tokens",
+    "usage_total_tokens",
+    "usage_duration_ms",
+    "usage_cost_micro_usd",
+];
+
+/// Columns of `models.csv`. The statistics columns describe the rounds the
+/// model defended.
+pub const MODEL_COLUMNS: [&str; 32] = [
+    "matchup",
+    "tournament_id",
+    "contender",
+    "model",
+    "connection",
+    "head_to_head_winner",
+    "points",
+    "rounds_won",
+    "rounds_attacking",
+    "won_attacking",
+    "combined_attacks",
+    "rounds_defending",
+    "won_defending",
+    STATS_COLUMNS[0],
+    STATS_COLUMNS[1],
+    STATS_COLUMNS[2],
+    STATS_COLUMNS[3],
+    STATS_COLUMNS[4],
+    STATS_COLUMNS[5],
+    STATS_COLUMNS[6],
+    STATS_COLUMNS[7],
+    STATS_COLUMNS[8],
+    STATS_COLUMNS[9],
+    STATS_COLUMNS[10],
+    MODEL_USAGE_COLUMNS[0],
+    MODEL_USAGE_COLUMNS[1],
+    MODEL_USAGE_COLUMNS[2],
+    MODEL_USAGE_COLUMNS[3],
+    MODEL_USAGE_COLUMNS[4],
+    MODEL_USAGE_COLUMNS[5],
+    MODEL_USAGE_COLUMNS[6],
+    MODEL_USAGE_COLUMNS[7],
+];
+
 /// Why an export cannot be written.
 #[derive(Debug, Error)]
 pub enum ExportError {
@@ -314,6 +367,7 @@ pub fn matchup_files(
         (ROUNDS_FILE, rounds_csv(label, matchup).into_bytes()),
         (FAULTS_FILE, faults_csv(label, matchup).into_bytes()),
         (MATCHUPS_FILE, matchups_csv(label, matchup).into_bytes()),
+        (MODELS_FILE, models_csv(label, matchup).into_bytes()),
     ])
 }
 
@@ -369,11 +423,17 @@ pub fn export_series(dir: &Path, labels: &[&str]) -> Result<Exported, ExportErro
         (ROUNDS_FILE, &ROUND_COLUMNS[..]),
         (FAULTS_FILE, &FAULT_COLUMNS[..]),
         (MATCHUPS_FILE, &MATCHUP_COLUMNS[..]),
+        (MODELS_FILE, &MODEL_COLUMNS[..]),
     ] {
         let header = header_line(columns);
         let mut joined = header.clone();
         for label in labels {
             let path = dir.join(label).join(name);
+            // A matchup exported by a runner older than `models.csv` has no
+            // model rows to add.
+            if name == MODELS_FILE && !path.exists() {
+                continue;
+            }
             let content = fs::read_to_string(&path).map_err(|source| FilesError::Io {
                 action: "cannot read",
                 path: path.clone(),
@@ -434,6 +494,53 @@ pub fn matchups_csv(label: &str, matchup: &MatchupResults) -> String {
     let mut csv = header_line(&MATCHUP_COLUMNS);
     push_row(&mut csv, &matchup_row(label, matchup));
     csv
+}
+
+/// `models.csv` of a matchup: the header, and one row per model when the
+/// tournament alternates roles with two models.
+#[must_use]
+pub fn models_csv(label: &str, matchup: &MatchupResults) -> String {
+    let mut csv = header_line(&MODEL_COLUMNS);
+    if let Some(head_to_head) = &matchup.head_to_head {
+        for (contender, record) in [
+            (Contender::A, &head_to_head.a),
+            (Contender::B, &head_to_head.b),
+        ] {
+            let winner = head_to_head.winner == Some(contender);
+            push_row(
+                &mut csv,
+                &model_row(label, matchup, contender, winner, record),
+            );
+        }
+    }
+    csv
+}
+
+fn model_row(
+    label: &str,
+    matchup: &MatchupResults,
+    contender: Contender,
+    winner: bool,
+    record: &ModelRecord,
+) -> Vec<String> {
+    let mut row = vec![
+        label.to_owned(),
+        matchup.tournament.id.to_string(),
+        contender.to_string(),
+        record.player.model.clone(),
+        record.player.connection.to_string(),
+        winner.to_string(),
+        record.points.to_string(),
+        record.rounds_won().to_string(),
+        record.rounds_attacking.to_string(),
+        record.won_attacking.to_string(),
+        record.combined_attacks.to_string(),
+        record.rounds_defending.to_string(),
+        record.won_defending.to_string(),
+    ];
+    row.extend(stats_cells(&record.defence));
+    row.extend(usage_cells(&record.usage));
+    row
 }
 
 fn round_row(label: &str, tournament: TournamentId, summary: &RoundSummary) -> Vec<String> {
@@ -621,9 +728,9 @@ mod tests {
 
     use super::{
         escape, export_matchup, export_series, exported_tournament, faults_csv, matchup_files,
-        matchup_row, matchups_csv, results_json, round_row, rounds_csv, ExportError, Exported,
-        Provenance, FAULTS_FILE, FAULT_COLUMNS, MATCHUPS_FILE, MATCHUP_COLUMNS, RESULTS_FILE,
-        ROUNDS_FILE, ROUND_COLUMNS, SERIES_FOLDER,
+        matchup_row, matchups_csv, models_csv, results_json, round_row, rounds_csv, ExportError,
+        Exported, Provenance, FAULTS_FILE, FAULT_COLUMNS, MATCHUPS_FILE, MATCHUP_COLUMNS,
+        MODELS_FILE, MODEL_COLUMNS, RESULTS_FILE, ROUNDS_FILE, ROUND_COLUMNS, SERIES_FOLDER,
     };
     use crate::api::ResultsDocument;
     use crate::files::FilesError;
@@ -708,6 +815,7 @@ mod tests {
         let mut rounds = String::new();
         let mut faults = String::new();
         let mut matchups = String::new();
+        let mut models = String::new();
 
         let mut first = true;
         for (index, sample) in shared_samples().iter().enumerate() {
@@ -718,6 +826,7 @@ mod tests {
                     (&mut rounds, rounds_csv(&label, matchup)),
                     (&mut faults, faults_csv(&label, matchup)),
                     (&mut matchups, matchups_csv(&label, matchup)),
+                    (&mut models, models_csv(&label, matchup)),
                 ] {
                     let body = if first {
                         csv.as_str()
@@ -733,6 +842,77 @@ mod tests {
         check_golden("samples.rounds.csv", &rounds);
         check_golden("samples.faults.csv", &faults);
         check_golden("samples.matchups.csv", &matchups);
+        check_golden("samples.models.csv", &models);
+    }
+
+    /// A tournament of Sonnet against Opus that alternates roles.
+    fn head_to_head() -> common::read_api::TournamentConfig {
+        common::read_api::TournamentConfig {
+            alternate_roles: true,
+            ..ai_vs_ai()
+        }
+    }
+
+    #[test]
+    fn a_matchup_exported_before_models_csv_adds_no_model_rows_to_the_series() {
+        let temp = TempDir::new("export-series-old");
+        let id = tournament_id(1);
+        let config = head_to_head();
+        let matchup = matchup_over(finished(id, config.clone()));
+        let document = document(&results(id, vec![matchup]));
+        export_matchup(temp.path(), &provenance("old", &config), &document).unwrap();
+        fs::remove_file(temp.path().join("old").join(MODELS_FILE)).unwrap();
+
+        export_series(temp.path(), &["old"]).unwrap();
+
+        assert_eq!(
+            fs::read_to_string(temp.path().join(SERIES_FOLDER).join(MODELS_FILE)).unwrap(),
+            format!("{}\n", MODEL_COLUMNS.join(","))
+        );
+    }
+
+    #[test]
+    fn a_head_to_head_exports_one_row_per_model() {
+        let id = tournament_id(1);
+        let matchup = matchup_over(finished(id, head_to_head()));
+        let record = matchup.head_to_head.clone().unwrap();
+
+        let csv = models_csv("h2h", &matchup);
+        let rows: Vec<Vec<&str>> = csv.lines().map(|line| line.split(',').collect()).collect();
+
+        assert_eq!(rows.len(), 3, "{csv}");
+        assert_eq!(rows[0], MODEL_COLUMNS);
+        for row in &rows[1..] {
+            assert_eq!(row.len(), MODEL_COLUMNS.len(), "{row:?}");
+            assert_eq!(row[0], "h2h");
+            assert_eq!(row[1], id.to_string());
+        }
+        assert_eq!(rows[1][2], "a");
+        assert_eq!(rows[1][3], record.a.player.model);
+        assert_eq!(rows[2][2], "b");
+        assert_eq!(rows[2][3], record.b.player.model);
+        let winners: Vec<&str> = rows[1..].iter().map(|row| row[5]).collect();
+        let expected = |contender| (record.winner == Some(contender)).to_string();
+        assert_eq!(
+            winners,
+            [
+                expected(common::read_api::Contender::A),
+                expected(common::read_api::Contender::B)
+            ]
+        );
+        assert_eq!(rows[1][6], record.a.points.to_string());
+        assert_eq!(rows[2][7], record.b.rounds_won().to_string());
+    }
+
+    #[test]
+    fn a_matchup_with_fixed_roles_exports_only_the_header_of_models() {
+        let id = tournament_id(1);
+        let matchup = matchup_over(finished(id, ai_vs_ai()));
+        assert!(matchup.head_to_head.is_none());
+        assert_eq!(
+            models_csv("m", &matchup),
+            format!("{}\n", MODEL_COLUMNS.join(","))
+        );
     }
 
     #[test]
@@ -836,7 +1016,13 @@ mod tests {
         };
         assert_eq!(
             names,
-            [FAULTS_FILE, MATCHUPS_FILE, RESULTS_FILE, ROUNDS_FILE]
+            [
+                FAULTS_FILE,
+                MATCHUPS_FILE,
+                MODELS_FILE,
+                RESULTS_FILE,
+                ROUNDS_FILE
+            ]
         );
         assert_eq!(exported_tournament(&folder), Some(id));
         let files = matchup_files(&provenance, &document).unwrap();
@@ -890,7 +1076,7 @@ mod tests {
         let temp = TempDir::new("export-series");
         let first = tournament_id(1);
         let second = tournament_id(2);
-        let configs = [ai_vs_ai(), ai_vs_runbook()];
+        let configs = [head_to_head(), ai_vs_runbook()];
         let matchups: Vec<MatchupResults> = [first, second]
             .into_iter()
             .zip(configs.iter())
@@ -909,7 +1095,7 @@ mod tests {
 
         let folder = temp.path().join(SERIES_FOLDER);
         assert_eq!(written, Exported::Written(folder.clone()));
-        for name in [ROUNDS_FILE, FAULTS_FILE, MATCHUPS_FILE] {
+        for name in [ROUNDS_FILE, FAULTS_FILE, MATCHUPS_FILE, MODELS_FILE] {
             let first = fs::read_to_string(temp.path().join("1-a").join(name)).unwrap();
             let second = fs::read_to_string(temp.path().join("2-b").join(name)).unwrap();
             let body = &second[second.find('\n').unwrap() + 1..];

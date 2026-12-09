@@ -43,6 +43,24 @@ describe("estimate", () => {
     );
   });
 
+  it("prices each model in both roles when the roles alternate", () => {
+    const headToHead = configWith({
+      rounds: 5,
+      alternate_roles: true,
+      red: { kind: "ai", model: "claude-opus-5-5", connection: "api_credits" },
+      blue: {
+        kind: "ai",
+        model: "claude-haiku-5-5",
+        connection: "api_credits",
+      },
+    });
+
+    // Rounds 1, 3, 5: Opus attacks, Haiku defends. Rounds 2, 4: the reverse.
+    expect(estimate(catalogue, headToHead).credits_micro_usd).toBe(
+      3 * (120_000 + 110_000) + 2 * (30_000 + 430_000),
+    );
+  });
+
   it("counts no credits for a baseline", () => {
     expect(
       estimate(catalogue, configWith({ blue: { kind: "runbook" } }))
