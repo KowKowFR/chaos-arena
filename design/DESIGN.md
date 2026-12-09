@@ -11,13 +11,13 @@ This folder is the reference for the web UI (milestone M5). Build the screens to
 
 ## 1. Principles
 
-- **Language.** The reference mockups are written in French. The product UI is in English: translate their copy (the English wording used in this file is the reference), and keep every string in one place (`web/src/i18n/en.ts`) so a French version can be added later.
+- **Language.** The product UI is in French, like the reference mockups. Every string lives in the i18n layer (`web/src/i18n/`): `en.ts` is the reference shape (English), `fr.ts` the French dictionary the UI ships with, typed against it so a key missing in French fails the type check. Code, comments and docs stay in English; the UI copy quoted in this file is the French copy, with its English meaning in brackets where it helps. Dates, times and numbers are written for `fr-FR` (`12 345`, `62 %`, `7 déc.`), money stays in US dollars (`0,61 $`), and the page is `<html lang="fr">`. Product names stay as they are (Chaos Arena, Red, Blue, model names, fault kinds as identifiers); the fault kinds get a French label.
 
 - **Clean and modern.** Neutral surfaces, generous spacing, one accent per meaning. Red and blue are reserved for the two sides; green means healthy; amber means threshold or sample data.
 - **Light and dark are equal citizens.** Every screen works in both. The user toggles with a button; the choice is saved in `localStorage` and defaults to the system preference.
 - **Live by default.** The product is a match: numbers move, text types itself, lines extend. Motion explains what is happening, never decorates.
 - **Smooth motion.** Ease-out `cubic-bezier(.22,1,.36,1)` for entrances and value changes, ease-in-out `cubic-bezier(.65,0,.35,1)` for loops. Respect `prefers-reduced-motion`.
-- **Honest data.** Sample or estimated numbers carry an amber "Sample data" or "Estimate" badge.
+- **Honest data.** Sample or estimated numbers carry an amber "Données d'exemple" (sample data) or "Estimation" (estimate) badge.
 - **Accessible.** Real `<button>`, `<a>`, `<label>`; `aria-label` on icon buttons; `aria-pressed` / `aria-selected` on toggles and tabs; text contrast 4.5:1 minimum; color never the only signal (dots come with labels).
 
 ## 2. Brand
@@ -114,44 +114,44 @@ All app screens share the sidebar layout. Marketing home uses a top navigation. 
 Light and dark lockups side by side with the animated mark and sample buttons and badges; color pairs (light/dark) for Red, Blue, Green, Amber, Background, Surface; typography samples. Internal page, optional in the product.
 
 ### 6.2 Home — `01-home.dc.html`
-Top nav: logo, Live (with live dot), Tournaments, Usage, Brand, theme toggle, primary "Start a match".
-1. Hero: animated mark (96 px); live pill linking to Live ("Live · Round 07 · Blue 538 – Red 412", scores update); title "A model breaks it. / Another one [repairs | diagnoses | investigates | holds on]." with the verb typed and rotating every 3 s; subtitle; two CTAs.
+Top nav: logo, En direct (Live, with live dot), Tournois, Consommation, Charte, theme toggle, primary "Lancer un match".
+1. Hero: animated mark (96 px); live pill linking to Live ("En direct · Manche 07 · Blue 538 – Red 412", scores update); title "Un modèle casse tout. / Un autre [répare. | diagnostique. | enquête. | tient bon.]" with the verb typed and rotating every 3 s; subtitle; two CTAs.
 2. Live preview card (window chrome with three dots, round label, clock): left column with Red and Blue scores and model names plus Blue's terminal typing commands; right column with a p95 latency chart drawing in a loop with a moving head dot, threshold line in amber.
 3. Stats row (count-up): 8 fault types, 20 rounds per tournament, 5 models (4 Claude), 0 direct cluster access (green).
 4. Round steps: progress bar plus six cards (Calm, Attack, Detection, Repair, Back to green, Reveal); the active card cycles every 1.5 s and lifts.
-5. Security: "No AI touches the cluster." plus a list of referee verdicts (allowed / refused with reason) highlighted one after another.
-6. "Built with" marquee: Claude, Rust, axum, kube-rs, Chaos Mesh, Prometheus, Argo CD, GitHub Actions, k3d, k6.
+5. Security: "Aucune IA ne touche au cluster." plus a list of referee verdicts (allowed / refused with reason) highlighted one after another.
+6. "Construit avec" marquee: Claude, Rust, axum, kube-rs, Chaos Mesh, Prometheus, Argo CD, GitHub Actions, k3d, k6.
 7. Dark CTA band (inverted colors) and footer.
 
 ### 6.3 New match — `02-new-match.dc.html`
 1. Two side cards (Red · attack, Blue · defence). Each has an AI / Baseline segmented control.
-   - AI: model list with radio rows: Claude Opus 5.5 ("Recommended for Blue"), Claude Sonnet 5.5 ("Balanced"), Claude Haiku 5.5 ("Fastest"), Claude Fable 5.2 ("Max · Ultra"), Local model (Ollama, "Offline"). Each row shows a 3-bar speed indicator.
+   - AI: model list with radio rows: Claude Opus 5.5 ("Recommandé pour Blue"), Claude Sonnet 5.5 ("Équilibré"), Claude Haiku 5.5 ("Le plus rapide"), Claude Fable 5.2 ("Max · Ultra"), Local model (Ollama, "Hors ligne"). Each row shows a 3-bar speed indicator.
    - Baseline: Red random or Blue runbook, single selected row.
    - Defaults: Red = Sonnet 5.5, Blue = Opus 5.5.
 2. Claude connection: three option cards — Plan API credits (recommended), Claude Code session (`claude -p`, uses plan limits), Local Ollama — with an explanatory note that changes with the selection.
 3. Rules: rounds segmented control (5 / 10 / 20), max round duration 10 min, Blue budget 30 calls · 4 actions, eight fault toggles with their Chaos Mesh technique in mono.
-4. Sticky-looking summary bar: "Red model vs Blue model · N rounds · about X h · estimated credits", primary "Start the match" → Live.
+4. Sticky-looking summary bar: "Red model vs Blue model · N rounds · about X h · estimated credits", primary "Lancer le match" → Live.
 
 ### 6.4 Live — `03-live.dc.html` (the main dashboard)
-1. Header: live badge, tournament and matchup, "Round 07 / 20", six-segment phase timeline (Calm, Attack, Detection, Repair, Back to green, Reveal), large mono clock "mm:ss of 10:00".
+1. Header: live badge, tournament and matchup, "Manche 07 / 20", six-segment phase timeline (Calme, Attaque, Détection, Réparation, Retour au vert, Révélation), large mono clock "mm:ss sur 10:00".
 
    Between the header and the agent cards: the arena, a 3D scene across the screen (§6.4.1).
 2. Two agent cards:
-   - Icon tile, side name, state line with colored dot ("Thinking…", "Investigating · 3 searches", "Waiting for green"), big score, model id in mono.
+   - Icon tile, side name, state line with colored dot ("Réfléchit…", "Enquête · 3 recherches", "Attend le retour au vert"), big score, model id in mono.
    - Reasoning terminal (fixed height, previous lines muted, current line typed with caret). Red's attack line shows masked parameters (`type=███████`) until reveal.
    - Footer stats: input tokens, output tokens, tool calls / 30 (Blue) or attacks (Red), actions / 4 or thinking time.
-   - Under them, across the card after a 1 px `--bd` rule: "Cost this round" with the amber "Estimate" badge, and the estimated cost of the side's model calls in the round at the right (Geist Mono 14 px). It starts at $0.00 with each round and moves with every `llm.usage` of the side; Red's is shown live, it is not secret. A screen reader hears "Red, estimated cost this round, $0.42".
-3. "Blue's searches, live": terminal listing each tool call: timestamp, colored kind tag (promql amber, k8s green, logs blue, declare red), command, and result line (red when it reveals a problem, green when it wins). Blinking cursor line at the bottom.
+   - Under them, across the card after a 1 px `--bd` rule: "Coût de cette manche" with the amber "Estimation" badge, and the estimated cost of the side's model calls in the round at the right (Geist Mono 14 px). It starts at 0,00 $ with each round and moves with every `llm.usage` of the side; Red's is shown live, it is not secret. A screen reader hears "Red, coût estimé de cette manche, 0,42 $".
+3. "Recherches de Blue, en direct": terminal listing each tool call: timestamp, colored kind tag (promql amber, k8s green, logs blue, declare red), command, and result line (red when it reveals a problem, green when it wins). Blinking cursor line at the bottom.
 4. Service traffic map: gateway → tasks → notifier, plus postgres under tasks; animated flow dots; the attacked edge turns red, dashed, slower, with a "+600 ms" label; three small cards with p95 per service.
 5. Latency chart: p95 of the gateway with grid, amber threshold, Blue area fill, attack marker (red dashed), diagnosis marker (green dashed), moving head dot, legend.
-6. Claude usage card: total round tokens with a Red/Blue split bar, monthly API credits bar ("$X / $100"), three mini stats (this round, tournament, LLM calls). "Sample" badge until real data.
-7. Rounds strip: 20 cells colored by winner, current one pulsing; Red's answer sheet chip blurred until revealed, with a "Reveal" button.
+6. Claude usage card: total round tokens with a Red/Blue split bar, monthly API credits bar ("X $ / 100 $"), three mini stats (this round, tournament, LLM calls). "Données d'exemple" badge until real data.
+7. Rounds strip: 20 cells colored by winner, current one pulsing; Red's answer sheet chip ("Le corrigé de Red") blurred until revealed, with a "Dévoiler" button.
 
 ### 6.4.1 Live: the arena
 
 The visual signature of the Live screen: Red and Blue, two hooded hackers face to face at their desks, the server rack between them. Not in the reference mockups; specified here.
 
-**Placement.** A card across the whole width, between the header and the agent cards, so that Red's desk sits above Red's card and Blue's above Blue's. Header: the card title "Arena" (15 px / 600) with the muted caption "· the rack takes the leader's color", and at the right a small secondary button "Hide" / "Show" with a chevron (`aria-expanded`, `aria-controls` on the stage). The choice is remembered per browser (`localStorage` key `chaos-arena:live-arena`, `shown` or `hidden`); the arena is shown by default, and a hidden arena loads and draws nothing. The stage is 200 px high on phones, 240 px from 768 px, 270 px from 1280 px; the camera frames the furniture and the rack at any width, the front of the platform may run off the bottom. The canvas is transparent: the card's `--sf` shows through in both themes.
+**Placement.** A card across the whole width, between the header and the agent cards, so that Red's desk sits above Red's card and Blue's above Blue's. Header: the card title "Arène" (15 px / 600) with the muted caption "· la baie prend la couleur du meneur", and at the right a small secondary button "Masquer" / "Afficher" with a chevron (`aria-expanded`, `aria-controls` on the stage). The choice is remembered per browser (`localStorage` key `chaos-arena:live-arena`, `shown` or `hidden`); the arena is shown by default, and a hidden arena loads and draws nothing. The stage is 200 px high on phones, 240 px from 768 px, 270 px from 1280 px; the camera frames the furniture and the rack at any width, the front of the platform may run off the bottom. The canvas is transparent: the card's `--sf` shows through in both themes.
 
 **The scene.** Low poly and flat shaded, built in code from primitives: no model, texture or font is loaded. A round platform (`--bd`) inside a dashed ring (`--mu` at 55 %, the ring of the logo mark); the rack in the middle, dark in both themes, with seven servers, their lights, two light strips on its front edges and a beacon on top; on each side a chair, a desk, a keyboard and a monitor whose screen faces the hacker and a little the camera. Red sits on the left, Blue on the right. Hoodies, screens and pressed keys take `--re` and `--bl`; furniture and devices are neutrals mixed from `--tx`, `--mu`, `--bd`, `--sf2`. The colors are read from the tokens at run time and follow the theme.
 
@@ -173,20 +173,20 @@ The visual signature of the Live screen: Red and Blue, two hooded hackers face t
 
 **Motion and cost.** At most 30 frames a second, and only while something moves: a round being played, a color easing, a reaction. Nothing is drawn while the stage is off screen, the tab is hidden or the arena is hidden. The pixel ratio is capped at 1.5. Under `prefers-reduced-motion` nothing moves by itself (no typing, breathing, blinking, ring turn, flash or wave): each change of state is drawn once, in its final state.
 
-**Fallback.** Where WebGL is not available, or only with what the browser reports as a major performance caveat (typically software rendering), or where the scene fails, the stage shows a still picture of the same composition in SVG, its rack lights mixed in CSS (`color-mix(in oklab, …)`) by the same lead mix, with the caption "Still picture: 3D is not available in this browser." (12 px, `--mu`).
+**Fallback.** Where WebGL is not available, or only with what the browser reports as a major performance caveat (typically software rendering), or where the scene fails, the stage shows a still picture of the same composition in SVG, its rack lights mixed in CSS (`color-mix(in oklab, …)`) by the same lead mix, with the caption "Image fixe : la 3D n'est pas disponible dans ce navigateur." (12 px, `--mu`).
 
-**Accessibility.** The stage is `role="img"`, named by a description of what it shows, for example "Blue leads 538 to 412: the rack glows blue. Red is resting. Blue is typing. The attack has landed: a fault is active." The canvas is hidden from assistive technology and is not a focus stop; touch scrolls the page over it.
+**Accessibility.** The stage is `role="img"`, named by a description of what it shows, for example "Blue mène 538 à 412 : la baie s'allume en bleu. Red se repose. Blue tape au clavier. L'attaque a porté : une panne est active." The canvas is hidden from assistive technology and is not a focus stop; touch scrolls the page over it.
 
 **Loading.** The 3D code (Babylon.js) is a chunk of its own, downloaded the first time the arena is shown on the Live screen, never by another screen, and from the app's own origin only.
 
 ### 6.5 Results — `04-results.dc.html`
-Header with tournament info and a sample-data badge; segmented tabs per matchup (Red AI vs Blue AI, Blue AI vs runbook, Red AI vs random); the question each matchup answers; four KPI cards; paired bars per fault type (series A blue, series B muted) animating on tab change; "Key takeaways" list with colored dots and a CTA to a lost round's replay; full table per fault (resolved, median detection, correct diagnosis, MTTR, advantage pill).
+Header with tournament info and a sample-data badge; segmented tabs per matchup (Red IA contre Blue IA, Blue IA contre runbook, Red IA contre aléatoire); the question each matchup answers; four KPI cards; paired bars per fault type (series A blue, series B muted) animating on tab change; "À retenir" (key takeaways) list with colored dots and a CTA to a lost round's replay; full table per fault (resolved, median detection, correct diagnosis, MTTR, advantage pill).
 
 ### 6.6 Replay — `05-replay.dc.html`
-Back link; title "Why Blue lost this round" with winner and fault pills; player card (previous, play/pause, next, "Step n of N", time / 10:00, progress bar, clickable step pills colored by actor); step detail card (actor chip, verdict pill green or red, title, agent reasoning, a code panel with the call sent to the referee and its result); side cards "Points at this step" (two animated bars) and "Analysis" (what went wrong and the prompt fix). Play advances every 1.8 s.
+Back link; title "Pourquoi Blue a perdu cette manche" with winner and fault pills; player card (previous, play/pause, next, "Étape n sur N", time / 10:00, progress bar, clickable step pills colored by actor); step detail card (actor chip, verdict pill green or red, title, agent reasoning, a code panel with the call sent to the referee and its result); side cards "Points à cette étape" (two animated bars) and "Analyse" (what went wrong and the prompt fix). Play advances every 1.8 s.
 
 ### 6.7 Usage — `06-usage.dc.html`
-Header with "Claude usage · plan API credits" and period segmented control (This round, This tournament, This month); four KPI cards (tokens consumed with live dot and count-up, credits used, tokens per won round, current rate with a moving sparkline); stacked token chart Red/Blue over the period with a left-to-right reveal; model donut (Opus, Sonnet, Haiku) with legend and roles, each model with its estimated cost at the right of its role line, split by side ("Red $0.05 · Blue $0.22") when both sides called it, and an "Estimate" badge by the title; budget card (credit ring: with the prepaid credits the referee is told, the share used, "$0.61 used of $200 since Dec 8", what is left, then the spending per day and the rounds left at the average cost of a round, and a note that the bill is the one in the Claude Console; without them, the credits of the month, the end-of-month projection bar and a note that credits do not roll over); "Blue efficiency by model" bars (tokens per solved round, lower is better); recent calls list rotating, each call with its tokens then its estimated cost, an "Estimate" badge by the title; per-round table with stacked Red/Blue volume bars, cost and winner pill.
+Header with "Consommation Claude · crédits API du forfait" and period segmented control (Cette manche, Ce tournoi, Ce mois-ci); four KPI cards (tokens consumed with live dot and count-up, credits used, tokens per won round, current rate with a moving sparkline); stacked token chart Red/Blue over the period with a left-to-right reveal; model donut (Opus, Sonnet, Haiku) with legend and roles, each model with its estimated cost at the right of its role line, split by side ("Red 0,05 $ · Blue 0,22 $") when both sides called it, and an "Estimation" badge by the title; budget card (credit ring: with the prepaid credits the referee is told, the share used, "0,61 $ utilisés sur 200 $ depuis le 8 déc.", what is left, then the spending per day and the rounds left at the average cost of a round, and a note that the bill is the one in the Claude Console; without them, the credits of the month, the end-of-month projection bar and a note that credits do not roll over); "Efficacité de Blue par modèle" bars (tokens per solved round, lower is better); recent calls list rotating, each call with its tokens then its estimated cost, an "Estimation" badge by the title; per-round table with stacked Red/Blue volume bars, cost and winner pill.
 
 ## 7. Responsive behavior
 
