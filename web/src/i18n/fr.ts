@@ -382,6 +382,11 @@ export const fr: Messages = {
       faults: "Pannes autorisées pour Red",
       faultCount: (allowed: number, total: number) => `${allowed} / ${total}`,
       lastFault: "Au moins une panne reste autorisée.",
+      alternateRoles: {
+        label: "Alterner les rôles à chaque manche",
+        description:
+          "Le modèle de Red attaque dans les manches impaires et celui de Blue dans les manches paires. Chaque paire de manches utilise la même panne : les deux modèles sont comparés à armes égales.",
+      },
       kinds: {
         pod_kill: { label: FAULTS.pod_kill, technique: "PodChaos" },
         network_latency: {
@@ -442,6 +447,10 @@ export const fr: Messages = {
       roundDuration: "La durée max d'une manche doit être supérieure à zéro.",
       toolCalls: "Le budget de Blue doit permettre au moins un appel.",
       noFault: "Autorisez au moins une panne.",
+      alternateRolesNeedModels:
+        "Pour alterner les rôles, il faut une IA de chaque côté.",
+      alternateRolesOddRounds: (rounds: number) =>
+        `Pour alterner les rôles, il faut un nombre pair de manches, pas ${rounds}.`,
       unknownModel: (side: string, model: string) =>
         `${side} joue ${model}, un modèle que l'arbitre ne propose pas.`,
       noModel: (connection: string) =>
@@ -587,6 +596,7 @@ export const fr: Messages = {
       model: {
         label: "Modèle",
         unknown: "pas encore connu",
+        swapped: "rôles inversés",
       },
 
       state: {
@@ -1019,6 +1029,25 @@ export const fr: Messages = {
       random_vs_ai:
         "Pas encore de confrontation Red IA contre Blue IA avec le même modèle Blue dans cette série : voici les chiffres de Blue face au Red aléatoire seul.",
     },
+    headToHead: {
+      title: "Face-à-face",
+      caption:
+        "Les deux modèles ont changé de côté à chaque manche, avec la même panne pour chaque paire de manches. Points, victoires et coût comptent toutes les manches jouées par un modèle ; les médianes portent sur les manches où il défendait.",
+      metric: "Mesure",
+      winner: (model: string) => `Vainqueur : ${model}`,
+      winnerSpoken: ", vainqueur",
+      draw: "Égalité : aucun modèle ne devance l'autre",
+      rows: {
+        points: "Points",
+        wonAttacking: "Manches gagnées en attaque",
+        wonDefending: "Manches gagnées en défense",
+        detection: "Médiane de détection",
+        recovery: "Médiane de rétablissement",
+        cost: "Coût",
+      },
+      count: (won: number, of: number) => `${won} / ${of}`,
+      countSpoken: (won: number, of: number) => `${won} sur ${of}`,
+    },
     players: {
       red: { ai: "Red IA", random: "Red aléatoire" },
       blue: { ai: "Blue IA", runbook: "Blue runbook" },
@@ -1355,6 +1384,8 @@ export const fr: Messages = {
       title: "Points à cette étape",
       red: "Red",
       blue: "Blue",
+      playedBy: ", joué par ",
+      baseline: { red: "référence aléatoire", blue: "runbook" },
     },
 
     analysis: {

@@ -1184,6 +1184,13 @@ describe("AgentCard, the model of the side", () => {
     );
   }
 
+  const MODEL = {
+    ...messages.live.agents.model,
+    empty: messages.live.agents.empty,
+  };
+  const LABEL = `${MODEL.label}${messages.punctuation.colon}`;
+  const SWAPPED = MODEL.swapped;
+
   const modelLine = (side: Side) =>
     cardOf(side).querySelector(`.${cardStyles.model}`)?.textContent;
 
@@ -1191,21 +1198,21 @@ describe("AgentCard, the model of the side", () => {
     renderCards(swapping);
 
     receive(opened(1, ROUND_7, 7));
-    expect(modelLine("red")).toBe("Model: claude-sonnet-5-5");
-    expect(modelLine("blue")).toBe("Model: claude-opus-5-5");
+    expect(modelLine("red")).toBe(`${LABEL}claude-sonnet-5-5`);
+    expect(modelLine("blue")).toBe(`${LABEL}claude-opus-5-5`);
 
     receive(opened(2, ROUND_8, 8));
-    expect(modelLine("red")).toBe("Model: claude-opus-5-5 · roles swapped");
-    expect(modelLine("blue")).toBe("Model: claude-sonnet-5-5 · roles swapped");
+    expect(modelLine("red")).toBe(`${LABEL}claude-opus-5-5 · ${SWAPPED}`);
+    expect(modelLine("blue")).toBe(`${LABEL}claude-sonnet-5-5 · ${SWAPPED}`);
   });
 
   it("prefers the model of the side's calls, and knows nothing of another tournament", () => {
     renderCards({ ...swapping, id: "another-tournament" });
 
     receive(opened(1, ROUND_7, 7));
-    expect(modelLine("red")).toBe("Model: –not known yet");
+    expect(modelLine("red")).toBe(`${LABEL}${MODEL.empty}${MODEL.unknown}`);
 
     receive(usage(2, "red"));
-    expect(modelLine("red")).toBe("Model: claude-red");
+    expect(modelLine("red")).toBe(`${LABEL}claude-red`);
   });
 });

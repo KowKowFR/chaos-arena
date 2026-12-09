@@ -3,6 +3,9 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { answer, fakeApi, sampleAnswers } from "../../api/fakeApi.ts";
 import { LIVE_POLL_MS } from "../../api/policy.ts";
+import { messages } from "../../i18n/index.ts";
+import { formatUsd } from "../../ui/format.ts";
+import { formatDuration } from "./format.ts";
 import { fakeReducedMotion } from "../../motion/testing.ts";
 import { resultsPath } from "../../routing/paths.ts";
 import { renderApp } from "../../test/renderApp.tsx";
@@ -955,6 +958,7 @@ describe("Results: motion", () => {
 });
 
 describe("Results, a match that swaps roles", () => {
+  const H2H = messages.results.headToHead;
   const compared = received<HeadToHead>(samples.HeadToHead[0]);
   const swapping = results(IDS.ai, [
     matchup({
@@ -971,23 +975,24 @@ describe("Results, a match that swaps roles", () => {
   it("compares the two models head to head and names the winner", async () => {
     await openResults(resultsPath(IDS.ai), swapping);
 
-    const card = within(
-      await screen.findByRole("region", { name: "Head to head" }),
-    );
-    expect(card.getByText("Winner: claude-opus-5-5")).toBeInTheDocument();
+    const card = within(await screen.findByRole("region", { name: H2H.title }));
+    expect(card.getByText(H2H.winner("claude-opus-5-5"))).toBeInTheDocument();
     const rows = card
       .getAllByRole("row")
       .map((row) =>
         Array.from(row.querySelectorAll("th, td"), (cell) => cell.textContent),
       );
+    const won = (count: number, of: number) =>
+      `${H2H.count(count, of)}${H2H.countSpoken(count, of)}`;
+    const none = `${messages.results.none}${messages.results.noneSpoken}`;
     expect(rows).toEqual([
-      ["Measure", "claude-sonnet-5-5", "claude-opus-5-5, winner"],
-      ["Points", "65", "265"],
-      ["Rounds won attacking", "0 / 10 of 1", "1 / 11 of 1"],
-      ["Rounds won defending", "0 / 10 of 1", "1 / 11 of 1"],
-      ["Detection median", "37 s", "18 s"],
-      ["Recovery median", "–no value", "48 s"],
-      ["Cost", "$0.15", "$0.12"],
+      [H2H.metric, "claude-sonnet-5-5", `claude-opus-5-5${H2H.winnerSpoken}`],
+      [H2H.rows.points, "65", "265"],
+      [H2H.rows.wonAttacking, won(0, 1), won(1, 1)],
+      [H2H.rows.wonDefending, won(0, 1), won(1, 1)],
+      [H2H.rows.detection, formatDuration(37_000), formatDuration(18_000)],
+      [H2H.rows.recovery, none, formatDuration(48_000)],
+      [H2H.rows.cost, formatUsd(149_500), formatUsd(124_650)],
     ]);
   });
 
@@ -1001,15 +1006,13 @@ describe("Results, a match that swaps roles", () => {
         },
       ]),
     );
-    expect(
-      await screen.findByText("Draw: neither model is ahead"),
-    ).toBeInTheDocument();
+    expect(await screen.findByText(H2H.draw)).toBeInTheDocument();
   });
 
   it("shows no comparison for a match that does not swap roles", async () => {
     await openResults(resultsPath(SAMPLE_AI));
     expect(
-      screen.queryByRole("region", { name: "Head to head" }),
+      screen.queryByRole("region", { name: H2H.title }),
     ).not.toBeInTheDocument();
   });
 });

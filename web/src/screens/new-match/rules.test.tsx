@@ -2,6 +2,7 @@ import { screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 import { answer, fakeApi, sampleAnswers } from "../../api/fakeApi.ts";
+import { messages } from "../../i18n/index.ts";
 import { renderApp } from "../../test/renderApp.tsx";
 import type { ModelCatalogue } from "../../types/index.ts";
 import { catalogueWith, sampleCatalogue } from "./testing.ts";
@@ -70,12 +71,12 @@ describe("rules of the New match screen", () => {
     const user = userEvent.setup();
     await openRules();
     const swap = rules().getByRole("button", {
-      name: "Swap roles every round",
+      name: messages.newMatch.rules.alternateRoles.label,
     });
 
     expect(swap).toHaveAttribute("aria-pressed", "false");
     expect(swap).toHaveAccessibleDescription(
-      /Red's model attacks in odd rounds and Blue's in even rounds/,
+      messages.newMatch.rules.alternateRoles.description,
     );
     await user.click(swap);
     expect(swap).toHaveAttribute("aria-pressed", "true");
@@ -83,14 +84,12 @@ describe("rules of the New match screen", () => {
     await user.click(rounds().getByRole("button", { name: "5" }));
     expect(
       await screen.findByText(
-        "Swapping roles needs an even number of rounds, not 5.",
+        messages.newMatch.problems.alternateRolesOddRounds(5),
       ),
     ).toBeInTheDocument();
     await user.click(rounds().getByRole("button", { name: "10" }));
     expect(
-      screen.queryByText(
-        "Swapping roles needs an even number of rounds, not 5.",
-      ),
+      screen.queryByText(messages.newMatch.problems.alternateRolesOddRounds(5)),
     ).not.toBeInTheDocument();
   });
 

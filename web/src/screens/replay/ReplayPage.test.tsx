@@ -8,6 +8,7 @@ import {
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { answer, fakeApi, type Answer } from "../../api/fakeApi.ts";
+import { messages } from "../../i18n/index.ts";
 import { READ_TIMEOUT_MS } from "../../api/http.ts";
 import { LIVE_POLL_MS } from "../../api/policy.ts";
 import { fakeReducedMotion, hidePage, showPage } from "../../motion/testing.ts";
@@ -107,6 +108,10 @@ const analysis = () => screen.getByRole("region", { name: "Analyse" });
 async function advance(ms: number) {
   await act(() => vi.advanceTimersByTimeAsync(ms));
 }
+
+/** Between a side and the model that played it, in the points card. */
+const PLAYED_BY = messages.replay.points.playedBy;
+const BASELINE = messages.replay.points.baseline;
 
 const LOST_PILLS = [
   "01:04, Red : Attaque · Perte de paquets sur notifier",
@@ -492,20 +497,20 @@ describe("ReplayPage, points at each step", () => {
     await openReplay();
 
     expect(points()).toEqual([
-      ["Red, played by claude-sonnet-5-50", "0%"],
-      ["Blue, played by claude-opus-5-50", "0%"],
+      [`Red${PLAYED_BY}claude-sonnet-5-50`, "0%"],
+      [`Blue${PLAYED_BY}claude-opus-5-50`, "0%"],
     ]);
 
     fireEvent.click(screen.getByRole("button", { name: LOST_PILLS[3] }));
     expect(points()).toEqual([
-      ["Red, played by claude-sonnet-5-520", "14.8%"],
-      ["Blue, played by claude-opus-5-520", "14.8%"],
+      [`Red${PLAYED_BY}claude-sonnet-5-520`, "14.8%"],
+      [`Blue${PLAYED_BY}claude-opus-5-520`, "14.8%"],
     ]);
 
     fireEvent.click(screen.getByRole("button", { name: LOST_PILLS[5] }));
     expect(points()).toEqual([
-      ["Red, played by claude-sonnet-5-5135", "100%"],
-      ["Blue, played by claude-opus-5-540", "29.6%"],
+      [`Red${PLAYED_BY}claude-sonnet-5-5135`, "100%"],
+      [`Blue${PLAYED_BY}claude-opus-5-540`, "29.6%"],
     ]);
   });
 
@@ -522,8 +527,8 @@ describe("ReplayPage, points at each step", () => {
     );
 
     expect(points()).toEqual([
-      ["Red, played by claude-sonnet-5-530", "100%"],
-      ["Blue, played by claude-opus-5-5-10", "0%"],
+      [`Red${PLAYED_BY}claude-sonnet-5-530`, "100%"],
+      [`Blue${PLAYED_BY}claude-opus-5-5-10`, "0%"],
     ]);
   });
 });
@@ -550,8 +555,8 @@ describe("ReplayPage, who played each side", () => {
     );
 
     expect(points().map(([text]) => text)).toEqual([
-      "Red, played by claude-opus-5-50",
-      "Blue, played by claude-sonnet-5-50",
+      `Red${PLAYED_BY}claude-opus-5-50`,
+      `Blue${PLAYED_BY}claude-sonnet-5-50`,
     ]);
   });
 
@@ -567,8 +572,8 @@ describe("ReplayPage, who played each side", () => {
       }),
     );
     expect(points().map(([text]) => text)).toEqual([
-      "Red, played by random baseline0",
-      "Blue, played by runbook0",
+      `Red${PLAYED_BY}${BASELINE.red}0`,
+      `Blue${PLAYED_BY}${BASELINE.blue}0`,
     ]);
   });
 

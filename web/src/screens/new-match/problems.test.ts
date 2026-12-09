@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { messages } from "../../i18n/index.ts";
 import type {
   Connection,
   ModelCatalogue,
@@ -141,9 +142,9 @@ describe("configProblems (TournamentConfig::problems)", () => {
     ).toEqual([{ rule: "alternate_roles_need_models" }]);
     expect(
       describeProblem({ rule: "alternate_roles_odd_rounds", rounds: 5 }),
-    ).toBe("Swapping roles needs an even number of rounds, not 5.");
+    ).toBe(messages.newMatch.problems.alternateRolesOddRounds(5));
     expect(describeProblem({ rule: "alternate_roles_need_models" })).toBe(
-      "Swapping roles needs an AI on both sides.",
+      messages.newMatch.problems.alternateRolesNeedModels,
     );
   });
 });
