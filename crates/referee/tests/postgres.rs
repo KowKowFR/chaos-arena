@@ -21,6 +21,7 @@ use common::{
     ScoreUpdate, Service, Side, SloSample, Timestamp, ToolCall, ToolCallId, ToolKind, ToolName,
     ToolResult, ToolVerdict, TournamentId,
 };
+use referee::config::DatabaseUrl;
 use referee::db::idempotency_keys::StoredAnswer;
 use referee::db::rounds::{ScoringFacts, StoredRound};
 use referee::db::tool_calls::Used;
@@ -35,7 +36,10 @@ use serde_json::{json, Value};
 use sqlx::types::Uuid;
 use sqlx::PgPool;
 use support::TestDb;
+use tokio::io::copy_bidirectional;
+use tokio::net::{TcpListener, TcpStream};
 use tokio::time::timeout;
+use url::Url;
 
 const DEADLINE: Duration = Duration::from_secs(20);
 
@@ -280,6 +284,53 @@ async fn connections_use_the_utc_time_zone() {
     assert_eq!(time_zone, "UTC");
 
     pool.close().await;
+    test_db.drop().await;
+}
+
+#[tokio::test]
+async fn connect_waits_for_a_database_that_refuses_the_first_connections() {
+    let Some(test_db) = TestDb::create().await else {
+        return;
+    };
+    let server = Url::parse(test_db.url()).unwrap();
+    let upstream = format!(
+        "{}:{}",
+        server.host_str().unwrap(),
+        server.port().unwrap_or(5432)
+    );
+    // A port that was free a moment ago: connections to it are refused until
+    // it is opened, half a second later, as a new pod's traffic is refused
+    // while its network policies are programmed.
+    let port = {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.local_addr().unwrap().port()
+    };
+    let mut delayed = server.clone();
+    delayed.set_host(Some("127.0.0.1")).unwrap();
+    delayed.set_port(Some(port)).unwrap();
+    let proxy = tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        let listener = TcpListener::bind(("127.0.0.1", port)).await.unwrap();
+        loop {
+            let (mut client, _) = listener.accept().await.unwrap();
+            let upstream = upstream.clone();
+            tokio::spawn(async move {
+                let mut server = TcpStream::connect(upstream).await.unwrap();
+                let _ = copy_bidirectional(&mut client, &mut server).await;
+            });
+        }
+    });
+
+    let url: DatabaseUrl = delayed.as_str().parse().unwrap();
+    let pool = db::connect(&url).await.unwrap();
+    let one: i32 = sqlx::query_scalar("SELECT 1")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(one, 1);
+
+    pool.close().await;
+    proxy.abort();
     test_db.drop().await;
 }
 
