@@ -103,12 +103,13 @@ pub struct RoundConfig {
 impl RoundConfig {
     /// Default of [`RoundConfig::open_timeout`]: one minute.
     pub const DEFAULT_OPEN_TIMEOUT: Duration = Duration::from_secs(60);
-    /// Default of [`RoundConfig::attack_timeout`]: one minute.
-    pub const DEFAULT_ATTACK_TIMEOUT: Duration = Duration::from_secs(60);
+    /// Default of [`RoundConfig::attack_timeout`]: two minutes, for Red to
+    /// observe the cluster and attack.
+    pub const DEFAULT_ATTACK_TIMEOUT: Duration = Duration::from_secs(2 * 60);
     /// Default of [`RoundConfig::in_progress_timeout`]: five minutes.
     pub const DEFAULT_IN_PROGRESS_TIMEOUT: Duration = Duration::from_secs(5 * 60);
-    /// Default of [`RoundConfig::recovering_timeout`]: three minutes.
-    pub const DEFAULT_RECOVERING_TIMEOUT: Duration = Duration::from_secs(3 * 60);
+    /// Default of [`RoundConfig::recovering_timeout`]: two minutes.
+    pub const DEFAULT_RECOVERING_TIMEOUT: Duration = Duration::from_secs(2 * 60);
 
     /// The timeout of `phase`, or `None` for `finished`, which never expires.
     #[must_use]
@@ -1171,9 +1172,9 @@ mod tests {
         let config = RoundConfig::default();
 
         assert_eq!(config.open_timeout, Duration::from_secs(60));
-        assert_eq!(config.attack_timeout, Duration::from_secs(60));
+        assert_eq!(config.attack_timeout, Duration::from_secs(120));
         assert_eq!(config.in_progress_timeout, Duration::from_secs(300));
-        assert_eq!(config.recovering_timeout, Duration::from_secs(180));
+        assert_eq!(config.recovering_timeout, Duration::from_secs(120));
     }
 
     #[test]

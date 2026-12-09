@@ -38,7 +38,7 @@
 //! spectators, as the live stream, which no agent reaches.
 
 use chrono::TimeDelta;
-use common::read_api::{RoundOutcome, RoundSummary, UsageBySide};
+use common::read_api::{RoundOutcome, RoundPlayers, RoundSummary, UsageBySide};
 use common::{Attack, DiagnosisOutcome, Event, GradedDiagnosis, Phase, Round, Side, Timestamp};
 
 use crate::scoring::{score_round, RoundScore, ScoringRules};
@@ -79,6 +79,9 @@ pub struct RoundRecord {
     pub usage: UsageBySide,
     /// What the scoring engine decided.
     pub scoring: ScoringFacts,
+    /// Who played each side, as recorded when the round was opened; `None`
+    /// for a round stored before the referee recorded it.
+    pub players: Option<RoundPlayers>,
 }
 
 impl RoundRecord {
@@ -93,6 +96,7 @@ impl RoundRecord {
             diagnoses: Vec::new(),
             usage: UsageBySide::default(),
             scoring: ScoringFacts::default(),
+            players: None,
         }
     }
 
@@ -151,6 +155,7 @@ impl RoundRecord {
             diagnoses: self.diagnoses.clone(),
             useless_actions: self.scoring.useless_actions,
             usage: self.usage,
+            players: self.players.clone(),
         }
         .redacted()
     }

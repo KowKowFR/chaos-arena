@@ -64,6 +64,12 @@ export interface MatchForm {
   /** The kinds of fault Red may inject, each once, in catalogue order. */
   faults: readonly FaultKind[];
   /**
+   * The two models swap sides every round (`alternate_roles`): Red's model
+   * attacks in the odd rounds, Blue's in the even ones. Both sides must be
+   * AI and the number of rounds even.
+   */
+  alternateRoles: boolean;
+  /**
    * The rest of the default configuration, sent as it came. The screen shows
    * the maximum round duration and Blue's budget; it changes none of these.
    */
@@ -103,6 +109,7 @@ export function matchFormFrom(catalogue: ModelCatalogue): MatchForm {
       DEFAULT_CONNECTION,
     rounds: config.rounds,
     faults: inCatalogueOrder(config.faults),
+    alternateRoles: config.alternate_roles,
     kept: {
       name: config.name,
       series: config.series,
@@ -142,6 +149,14 @@ export function withConnection(
   connection: Connection,
 ): MatchForm {
   return { ...form, connection };
+}
+
+/** Turns the swap of roles between rounds on or off. */
+export function withAlternateRoles(
+  form: MatchForm,
+  alternateRoles: boolean,
+): MatchForm {
+  return { ...form, alternateRoles };
 }
 
 /** Sets the number of rounds. */

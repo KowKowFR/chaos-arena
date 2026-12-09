@@ -29,6 +29,8 @@ function aiPlayer(form: MatchForm, side: Side, catalogue: ModelCatalogue) {
  * - A baseline sends no model, even though the form remembers one: Red's is
  *   `{"kind":"random","seed":null}`, which asks the referee to draw the
  *   seed, and Blue's `{"kind":"runbook"}`.
+ * - `alternate_roles` is sent as chosen; the problems of the screen say
+ *   when it needs two AI players or an even number of rounds.
  * - The rules not on the screen are those of the default configuration.
  */
 export function toTournamentConfig(
@@ -53,5 +55,6 @@ export function toTournamentConfig(
     max_round_duration_ms: form.kept.max_round_duration_ms,
     blue_budget: form.kept.blue_budget,
     faults: [...form.faults],
+    alternate_roles: form.alternateRoles,
   };
 }

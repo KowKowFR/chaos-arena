@@ -17,8 +17,9 @@
 //! use agents::red::prompt::RedPromptVersion;
 //!
 //! let version = RedPromptVersion::DEFAULT;
-//! assert_eq!(version.id(), "red-v1");
+//! assert_eq!(version.id(), "red-v2");
 //! assert!(version.text().contains("`submit_attack`"));
+//! assert!(version.observes());
 //! ```
 
 use std::fmt;
@@ -38,14 +39,23 @@ pub enum RedPromptVersion {
     /// slow to diagnose), what Blue can do, the eight faults, how to read the
     /// briefing and the shape of the answer.
     V1,
+    /// `prompts/red-v2.md`: Red observes the cluster with the observation
+    /// tools before it attacks, aims for the most damaging attack and the
+    /// hardest to diagnose, prefers the top of the bounds, and sets out its
+    /// criteria in its text, which spectators read once the round is over
+    /// (issue #201).
+    V2,
 }
 
 impl RedPromptVersion {
     /// Every version, oldest first.
-    pub const ALL: [Self; 1] = [Self::V1];
+    pub const ALL: [Self; 2] = [Self::V1, Self::V2];
 
-    /// The version the agent uses when its configuration names none.
-    pub const DEFAULT: Self = Self::V1;
+    /// The version the agent uses when its configuration names none: `red-v2`,
+    /// the first that observes. `red-v1` played mild attacks without looking
+    /// at the cluster and lost every round of the tournament of 2026-12-08;
+    /// issue #201 asks for an attacker that scouts and hits hard.
+    pub const DEFAULT: Self = Self::V2;
 
     /// The identifier of this version: the name of its file without the
     /// extension, e.g. `"red-v1"`. Record it with every result produced with
@@ -54,6 +64,7 @@ impl RedPromptVersion {
     pub const fn id(self) -> &'static str {
         match self {
             Self::V1 => "red-v1",
+            Self::V2 => "red-v2",
         }
     }
 
@@ -62,6 +73,19 @@ impl RedPromptVersion {
     pub const fn text(self) -> &'static str {
         match self {
             Self::V1 => include_str!("../../prompts/red-v1.md"),
+            Self::V2 => include_str!("../../prompts/red-v2.md"),
+        }
+    }
+
+    /// Whether this version observes the cluster before it attacks: the
+    /// agent then gives its model the observation tools besides
+    /// `submit_attack`, and tells it what it has left of them. `red-v1`
+    /// knows no tool but `submit_attack`.
+    #[must_use]
+    pub const fn observes(self) -> bool {
+        match self {
+            Self::V1 => false,
+            Self::V2 => true,
         }
     }
 
@@ -142,7 +166,21 @@ mod tests {
     fn version_identifiers_are_stable() {
         assert_eq!(RedPromptVersion::V1.id(), "red-v1");
         assert_eq!(RedPromptVersion::V1.to_string(), "red-v1");
-        assert_eq!(RedPromptVersion::DEFAULT, RedPromptVersion::V1);
+        assert_eq!(RedPromptVersion::V2.id(), "red-v2");
+        assert_eq!(RedPromptVersion::DEFAULT, RedPromptVersion::V2);
+    }
+
+    #[test]
+    fn only_the_versions_that_explain_the_tools_observe() {
+        assert!(!RedPromptVersion::V1.observes());
+        assert!(RedPromptVersion::V2.observes());
+        for version in RedPromptVersion::ALL {
+            assert_eq!(
+                version.text().contains("12 observation calls"),
+                version.observes(),
+                "{version}"
+            );
+        }
     }
 
     #[test]
@@ -180,7 +218,13 @@ mod tests {
             .map(|version| (version.id(), version.fingerprint()))
             .collect();
 
-        assert_eq!(fingerprints, [("red-v1", "3eed9ce2970db4f9".to_owned())]);
+        assert_eq!(
+            fingerprints,
+            [
+                ("red-v1", "3eed9ce2970db4f9".to_owned()),
+                ("red-v2", "3d1d6502888827b3".to_owned()),
+            ]
+        );
     }
 
     #[test]

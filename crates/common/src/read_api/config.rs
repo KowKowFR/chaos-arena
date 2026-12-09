@@ -263,6 +263,49 @@ pub struct TournamentConfig {
     /// eight when left out; never empty. A kind listed twice counts once.
     #[serde(default = "all_faults")]
     pub faults: BTreeSet<FaultKind>,
+    /// Whether the two models swap sides every round, to compare them head
+    /// to head: [`red`](Self::red)'s model attacks and
+    /// [`blue`](Self::blue)'s defends in the odd rounds, and the reverse in
+    /// the even rounds. Both players must be models and `rounds` even.
+    /// `false` when left out.
+    ///
+    /// So that both orders face the same faults, each pair of rounds (1 and
+    /// 2, 3 and 4, ...) is played with one kind of fault, the same for both
+    /// attackers: the kinds of [`faults`](Self::faults) in turn, in their
+    /// order ([`TournamentConfig::pair_fault`]).
+    #[serde(default)]
+    pub alternate_roles: bool,
+}
+
+/// Who played each side of one round: the players of the configuration, or
+/// the two models the other way round in the even rounds of a tournament
+/// that [alternates roles](TournamentConfig::alternate_roles).
+///
+/// ```json
+/// {
+///   "red": { "kind": "ai", "model": "claude-opus-5-5", "connection": "api_credits" },
+///   "blue": { "kind": "ai", "model": "claude-sonnet-5-5", "connection": "api_credits" }
+/// }
+/// ```
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct RoundPlayers {
+    /// Who attacked.
+    pub red: RedPlayer,
+    /// Who defended.
+    pub blue: BluePlayer,
+}
+
+impl RoundPlayers {
+    /// The model player of `side`, or `None` for a baseline.
+    #[must_use]
+    pub const fn ai(&self, side: Side) -> Option<&AiPlayer> {
+        match side {
+            Side::Red => self.red.ai(),
+            Side::Blue => self.blue.ai(),
+        }
+    }
 }
 
 fn default_rounds() -> u32 {
@@ -315,7 +358,57 @@ impl TournamentConfig {
             max_round_duration_ms: Self::DEFAULT_MAX_ROUND_DURATION_MS,
             blue_budget: BlueBudget::default(),
             faults: all_faults(),
+            alternate_roles: false,
         }
+    }
+
+    /// Who plays each side in round `number` (from 1): the players of the
+    /// configuration, or, in an even round of a tournament that
+    /// [alternates roles](Self::alternate_roles), the model of `blue`
+    /// attacking and the model of `red` defending.
+    #[must_use]
+    pub fn players_in_round(&self, number: u32) -> RoundPlayers {
+        if self.swaps_in_round(number) {
+            if let (RedPlayer::Ai(red), BluePlayer::Ai(blue)) = (&self.red, &self.blue) {
+                return RoundPlayers {
+                    red: RedPlayer::Ai(blue.clone()),
+                    blue: BluePlayer::Ai(red.clone()),
+                };
+            }
+        }
+        RoundPlayers {
+            red: self.red.clone(),
+            blue: self.blue.clone(),
+        }
+    }
+
+    /// Whether the models play the other way round in round `number`: an
+    /// even round of a tournament that alternates roles.
+    #[must_use]
+    pub const fn swaps_in_round(&self, number: u32) -> bool {
+        self.alternate_roles && number.is_multiple_of(2)
+    }
+
+    /// The one kind of fault Red may inject in round `number` when the
+    /// tournament alternates roles; `None` otherwise, when Red chooses among
+    /// [`faults`](Self::faults).
+    ///
+    /// The rounds go by pairs (1 and 2, 3 and 4, ...), and both rounds of a
+    /// pair get the same kind, so that each model attacks and defends with
+    /// the same faults: the comparison of the two orders is fair round pair
+    /// by round pair. The pairs take the kinds of `faults` in turn, in their
+    /// order, starting over after the last: with 20 rounds and the eight
+    /// kinds, the first two kinds are played by two pairs and the others by
+    /// one. Two pairs in a row never share a kind when two or more are
+    /// allowed, which keeps the rule "not the same kind twice in a row"
+    /// between pairs.
+    #[must_use]
+    pub fn pair_fault(&self, number: u32) -> Option<FaultKind> {
+        if !self.alternate_roles || self.faults.is_empty() {
+            return None;
+        }
+        let pair = usize::try_from(number.saturating_sub(1) / 2).unwrap_or(0);
+        self.faults.iter().nth(pair % self.faults.len()).copied()
     }
 
     /// The model player of `side`, or `None` when the side is a baseline.
@@ -338,6 +431,8 @@ impl TournamentConfig {
     /// | `max_round_duration_ms` is not zero | [`ConfigError::RoundDuration`] |
     /// | `blue_budget.tool_calls` is not zero | [`ConfigError::ToolCalls`] |
     /// | `faults` is not empty | [`ConfigError::NoFault`] |
+    /// | with `alternate_roles`, both players are models | [`ConfigError::AlternateRolesNeedModels`] |
+    /// | with `alternate_roles`, `rounds` is even | [`ConfigError::AlternateRolesOddRounds`] |
     ///
     /// `blue_budget.actions` may be zero: Blue then only observes and
     /// declares.
@@ -371,6 +466,16 @@ impl TournamentConfig {
         }
         if self.faults.is_empty() {
             problems.push(ConfigError::NoFault);
+        }
+        if self.alternate_roles {
+            if self.red.ai().is_none() || self.blue.ai().is_none() {
+                problems.push(ConfigError::AlternateRolesNeedModels);
+            }
+            if !self.rounds.is_multiple_of(2) {
+                problems.push(ConfigError::AlternateRolesOddRounds {
+                    rounds: self.rounds,
+                });
+            }
         }
 
         problems
@@ -430,6 +535,15 @@ pub enum ConfigError {
     /// `faults` is empty.
     #[error("faults must allow at least one kind of fault")]
     NoFault,
+    /// `alternate_roles` with a baseline on a side.
+    #[error("alternate_roles needs a model on both sides")]
+    AlternateRolesNeedModels,
+    /// `alternate_roles` with an odd number of rounds.
+    #[error("alternate_roles needs an even number of rounds, got {rounds}")]
+    AlternateRolesOddRounds {
+        /// The rejected value.
+        rounds: u32,
+    },
     /// The model of an AI player is not in the catalogue.
     #[error("{side}.model `{model}` is not a model of the catalogue")]
     UnknownModel {
@@ -583,7 +697,8 @@ mod tests {
                     "memory_stress",
                     "bad_config",
                     "scale_to_zero"
-                ]
+                ],
+                "alternate_roles": false
             }),
         );
     }
@@ -804,6 +919,7 @@ mod tests {
                 actions: 4,
             },
             faults: BTreeSet::new(),
+            alternate_roles: true,
         };
 
         assert_eq!(
@@ -815,9 +931,110 @@ mod tests {
                 ConfigError::RoundDuration,
                 ConfigError::ToolCalls,
                 ConfigError::NoFault,
+                ConfigError::AlternateRolesNeedModels,
             ]
         );
         assert_eq!(config.validate(), Err(ConfigError::Label { field: "name" }));
+    }
+
+    fn head_to_head(rounds: u32) -> TournamentConfig {
+        TournamentConfig {
+            rounds,
+            alternate_roles: true,
+            ..TournamentConfig::default()
+        }
+    }
+
+    #[test]
+    fn alternating_roles_swaps_the_two_models_in_the_even_rounds() {
+        let config = head_to_head(4);
+        let sonnet = AiPlayer::new(TournamentConfig::DEFAULT_RED_MODEL);
+        let opus = AiPlayer::new(TournamentConfig::DEFAULT_BLUE_MODEL);
+
+        for number in [1, 3] {
+            let players = config.players_in_round(number);
+            assert_eq!(players.red, RedPlayer::Ai(sonnet.clone()), "round {number}");
+            assert_eq!(players.blue, BluePlayer::Ai(opus.clone()), "round {number}");
+            assert!(!config.swaps_in_round(number));
+        }
+        for number in [2, 4] {
+            let players = config.players_in_round(number);
+            assert_eq!(players.red, RedPlayer::Ai(opus.clone()), "round {number}");
+            assert_eq!(
+                players.blue,
+                BluePlayer::Ai(sonnet.clone()),
+                "round {number}"
+            );
+            assert_eq!(players.ai(Side::Red), Some(&opus));
+            assert!(config.swaps_in_round(number));
+        }
+
+        let fixed = TournamentConfig::default();
+        assert!(!fixed.swaps_in_round(2));
+        assert_eq!(fixed.players_in_round(2).red, RedPlayer::Ai(sonnet.clone()));
+    }
+
+    #[test]
+    fn each_pair_of_rounds_gets_one_kind_in_turn() {
+        let config = TournamentConfig {
+            faults: [
+                FaultKind::PodKill,
+                FaultKind::CpuStress,
+                FaultKind::HttpError,
+            ]
+            .into_iter()
+            .collect(),
+            ..head_to_head(8)
+        };
+
+        let kinds: Vec<Option<FaultKind>> = (1..=8).map(|n| config.pair_fault(n)).collect();
+
+        // In the order of `FaultKind`: pod_kill, http_error, cpu_stress.
+        assert_eq!(
+            kinds,
+            [
+                FaultKind::PodKill,
+                FaultKind::PodKill,
+                FaultKind::HttpError,
+                FaultKind::HttpError,
+                FaultKind::CpuStress,
+                FaultKind::CpuStress,
+                FaultKind::PodKill,
+                FaultKind::PodKill,
+            ]
+            .map(Some)
+        );
+        assert_eq!(TournamentConfig::default().pair_fault(1), None);
+        let single = TournamentConfig {
+            faults: [FaultKind::BadConfig].into_iter().collect(),
+            ..head_to_head(4)
+        };
+        assert_eq!(single.pair_fault(4), Some(FaultKind::BadConfig));
+    }
+
+    #[test]
+    fn alternating_roles_needs_two_models_and_an_even_number_of_rounds() {
+        assert_eq!(head_to_head(20).validate(), Ok(()));
+        assert_eq!(
+            head_to_head(5).problems(),
+            [ConfigError::AlternateRolesOddRounds { rounds: 5 }]
+        );
+        let baseline = TournamentConfig {
+            blue: BluePlayer::Runbook,
+            ..head_to_head(4)
+        };
+        assert_eq!(baseline.problems(), [ConfigError::AlternateRolesNeedModels]);
+        assert_eq!(
+            ConfigError::AlternateRolesOddRounds { rounds: 5 }.to_string(),
+            "alternate_roles needs an even number of rounds, got 5"
+        );
+        // Left out, it is off.
+        let read: TournamentConfig = serde_json::from_value(json!({
+            "red": { "kind": "ai", "model": "claude-sonnet-5-5" },
+            "blue": { "kind": "runbook" }
+        }))
+        .unwrap();
+        assert!(!read.alternate_roles);
     }
 
     #[test]

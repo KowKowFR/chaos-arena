@@ -128,6 +128,7 @@ series (`config->>'series'`).
 | `detected_at` | `timestamptz` | When the scoring counts the fault as detected: the first time Blue named the attacked service. Written with the end of the round; null before, and when Blue never did (migration `0003`). |
 | `attack_effective` | `boolean` | Whether the attack breached the SLOs long enough to count. Written with the end of the round; null before, and for a round without an attack (migration `0003`). |
 | `stopped` | `boolean` not null | Whether the round ended because the operator stopped its tournament while it was played: the outcome `stopped` of the read API, which nothing else stored tells apart from a timeout. Default `false`; set in the transaction that finishes the round and ends its tournament (`rounds::mark_stopped`, migration `0005`). |
+| `red_player`, `blue_player` | `jsonb` | Who played each side, as the engine assigned them when it opened the round: the JSON of `RedPlayer` and `BluePlayer` (`common::read_api`). In a tournament that alternates roles, the two models swap sides every round. Written in the transaction that inserts the round (`rounds::record_players`); null for rounds stored before migration `0006`, whose players are those of the configuration. |
 
 - `rounds_tournament_number_key`: unique `(tournament_id, number)`. Also the
   index for "the rounds of a tournament in order" and "its last round".
@@ -141,6 +142,7 @@ series (`config->>'series'`).
   the scoring only on a finished round, and no detection before the
   opening.
 - `rounds_stopped_check`: a stopped round is finished and has no winner.
+- `rounds_players_check`: both players or neither.
 
 Written by the round engine with the state machine (M3-03): `rounds::insert`
 opens a round (its `phase_since` is its opening, or its end when it is stored

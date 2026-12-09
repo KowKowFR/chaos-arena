@@ -44,15 +44,15 @@ describe("Live responsive rules (design/DESIGN.md §7)", () => {
 
   it("pad the page by 24 px on phones and as the mockup from 768 px", () => {
     expect(rule(page, ".page")).toContain("padding: 24px");
-    expect(rule(page, "  .page", TABLET)).toContain("padding: 32px 36px 48px");
-    expect(rule(page, ".page")).toContain("gap: 14px");
+    expect(rule(page, "  .page", TABLET)).toContain("padding: 40px 48px 64px");
+    expect(rule(page, ".page")).toContain("gap: 16px");
   });
 
   it("stack the two-block rows below 1280 px", () => {
     const rows = rule(page, ".pair,\n.split");
 
     expect(rows).toContain("grid-template-columns: minmax(0, 1fr)");
-    expect(rows).toContain("gap: 14px");
+    expect(rows).toContain("gap: 16px");
   });
 
   it("pair the agent cards and set a 380 px side block from 1280 px", () => {

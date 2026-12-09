@@ -41,6 +41,9 @@ function entry(
     },
     result,
     resultAt: result === null ? null : clock(14),
+    reason: "",
+    spentMicroUsd: 0,
+    scoreDelta: null,
   };
 }
 

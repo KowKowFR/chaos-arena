@@ -97,14 +97,16 @@ describe("ErrorPage", () => {
     renderTree("/broken");
 
     expect(
-      screen.getByRole("heading", { level: 1, name: "Something went wrong" }),
+      screen.getByRole("heading", {
+        level: 1,
+        name: "Une erreur est survenue",
+      }),
     ).toBeInTheDocument();
     expect(
-      screen.getByRole("button", { name: "Reload the page" }),
+      screen.getByRole("button", { name: "Recharger la page" }),
     ).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "Back to home" })).toHaveAttribute(
-      "href",
-      "/",
-    );
+    expect(
+      screen.getByRole("link", { name: "Retour à l'accueil" }),
+    ).toHaveAttribute("href", "/");
   });
 });

@@ -7,7 +7,14 @@
  * its id (`null` while there is none) and answer `null`, `0`, `""` or an
  * empty list for a round the store does not hold.
  */
-import type { Attack, Phase, RoundId, Score, Side } from "../types/index.ts";
+import type {
+  Attack,
+  Phase,
+  RoundId,
+  Score,
+  Side,
+  TournamentId,
+} from "../types/index.ts";
 import type {
   AgentLive,
   DiagnosisLive,
@@ -76,6 +83,12 @@ export const selectRoundNumber =
   (id: RoundId | null): Selector<number | null> =>
   (state) =>
     roundOf(state, id)?.number ?? null;
+
+/** The tournament of the round, as its `round.opened` named it. */
+export const selectRoundTournament =
+  (id: RoundId | null): Selector<TournamentId | null> =>
+  (state) =>
+    roundOf(state, id)?.tournamentId ?? null;
 
 export const selectPhase =
   (id: RoundId | null): Selector<Phase | null> =>
@@ -155,6 +168,16 @@ export const selectAgentCost =
   (id: RoundId | null, side: Side): Selector<number | null> =>
   (state) =>
     roundOf(state, id)?.agents[side].usage.costMicroUsd ?? null;
+
+/**
+ * What the side wrote since its latest tool call: the reason of its next
+ * call, or its latest thought. Not sealed here: read Red's through the
+ * secrecy rules of the screen.
+ */
+export const selectSinceCall =
+  (id: RoundId | null, side: Side): Selector<string> =>
+  (state) =>
+    roundOf(state, id)?.agents[side].sinceCall ?? "";
 
 /** The side's tool calls with their results, oldest first. */
 export const selectToolCalls =

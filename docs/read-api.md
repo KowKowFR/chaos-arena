@@ -131,7 +131,8 @@ Creates a tournament and starts it at once. The body is a `TournamentConfig`; th
   "rounds": 20,
   "max_round_duration_ms": 600000,
   "blue_budget": { "tool_calls": 30, "actions": 4 },
-  "faults": ["pod_kill", "network_latency", "packet_loss", "http_error", "cpu_stress", "memory_stress", "bad_config", "scale_to_zero"]
+  "faults": ["pod_kill", "network_latency", "packet_loss", "http_error", "cpu_stress", "memory_stress", "bad_config", "scale_to_zero"],
+  "alternate_roles": false
 }
 ```
 
@@ -148,8 +149,15 @@ Creates a tournament and starts it at once. The body is a `TournamentConfig`; th
 | `blue_budget.tool_calls` | no | 30 | not zero |
 | `blue_budget.actions` | no | 4 | may be zero |
 | `faults` | no | all eight | a set, never empty |
+| `alternate_roles` | no | `false` | with `true`, both players are AI and `rounds` is even |
 
 A side is either an AI player with a model and a connection, or a baseline, and a baseline only exists for its own side: `{"kind":"runbook"}` is not a Red player and `{"kind":"random"}` is not a Blue player.
+
+**Alternating roles.** With `alternate_roles`, the two models swap sides every round to be compared head to head:
+- **Who plays which side.** In the odd rounds the model of `red` attacks and the model of `blue` defends; in the even rounds it is the other way round (`TournamentConfig::players_in_round`). The referee gives each agent the model of its side in each round (`RoundStatus.player`, `docs/agent-api.md`) and records the two players of every round (`RoundSummary.players`).
+- **The faults are drawn so that both orders are comparable.** The rounds go by pairs (1 and 2, 3 and 4, ...), and both rounds of a pair are played with one kind of fault, imposed on Red (`TournamentConfig::pair_fault`): the briefing marks the other kinds unavailable, and an attack of another kind is refused with `kind_unavailable`. Each model therefore attacks, and defends, against the same kinds. The pairs take the kinds of `faults` in turn, in the order of the catalogue, starting over after the last: with 20 rounds and the eight kinds, the first two kinds are played by two pairs and the others by one. Red still chooses the target and the intensity.
+- **The repeat rule.** "Not the same kind twice in a row" does not apply inside a pair. Two pairs in a row never share a kind when `faults` holds two kinds or more.
+- **The comparison.** It is `MatchupResults.head_to_head` (see the results below).
 
 The same type is the content of the configuration files of the tournament runner (M6-02). The three matchups of the evaluation are three files with the same rules and the same `series`:
 
@@ -236,7 +244,8 @@ The tabs of the Results screen, the rounds strip of the Live screen and the expo
       "by_fault": [{ "kind": "pod_kill", "stats": { "rounds": 1, "resolved": 1, "...": "..." } }],
       "red": { "attacks_by_target": { "tasks": 1, "notifier": 1 }, "favourite_target": "tasks", "ineffective_attacks": 0 },
       "usage": { "red": { "...": "..." }, "blue": { "...": "..." }, "total": { "...": "..." } },
-      "rounds": [{ "round": { "...": "..." }, "outcome": "recovered", "attack": { "...": "..." }, "...": "..." }]
+      "rounds": [{ "round": { "...": "..." }, "outcome": "recovered", "attack": { "...": "..." }, "...": "..." }],
+      "head_to_head": null
     }
   ]
 }
@@ -246,6 +255,30 @@ The tabs of the Results screen, the rounds strip of the Live screen and the expo
 - `by_fault` has one row per kind of fault the configuration allows, in the order of the catalogue, rows of zeros included.
 - `rounds` lists every round opened so far, in the order they were played, as `RoundSummary`.
 - Everything but `tournament` follows from `rounds` (`MatchupResults::new`).
+- `head_to_head` compares the two models of a tournament that alternates roles, `null` for any other tournament (`HeadToHead::new`):
+
+```json
+{
+  "a": {
+    "player": { "model": "claude-sonnet-5-5", "connection": "api_credits" },
+    "points": 65,
+    "rounds_attacking": 1, "won_attacking": 0,
+    "rounds_defending": 1, "won_defending": 0,
+    "defence": { "rounds": 1, "resolved": 0, "detection_median_ms": 37000, "recovery_median_ms": null, "...": "..." },
+    "usage": { "calls": 3, "cost_micro_usd": 149500, "...": "..." }
+  },
+  "b": { "player": { "model": "claude-opus-5-5", "...": "..." }, "points": 265, "...": "..." },
+  "winner": "b"
+}
+```
+
+  `a` is the model of `red` (Red in the odd rounds), `b` the model of `blue`. For each model:
+  - `points` is its score in every round it played, on whichever side, the running round included;
+  - `rounds_attacking` and `won_attacking` count the finished rounds it attacked and won, `rounds_defending` and `won_defending` the ones it defended;
+  - `defence` is `DefenceStats` over the rounds it defended, with the detection and recovery medians;
+  - `usage` adds up the calls it made on both sides; its `cost_micro_usd` is the cost of the model.
+
+  The side a model played in a round is the one the referee recorded (`RoundSummary.players`), or the one the configuration gives for a round recorded without it. `winner` is `a` or `b`: the model with more points, then, with as many points, the one that won more rounds. It is `null` for a draw.
 
 `RoundSummary`:
 
@@ -259,9 +292,15 @@ The tabs of the Results screen, the rounds strip of the Live screen and the expo
   "recovery_ms": null,
   "diagnoses": [{ "diagnosis": { "service": "tasks", "kind": "packet_loss" }, "outcome": "partial", "attempt": 1, "attempts_left": 2 }],
   "useless_actions": 1,
-  "usage": { "red": { "...": "..." }, "blue": { "...": "..." }, "total": { "...": "..." } }
+  "usage": { "red": { "...": "..." }, "blue": { "...": "..." }, "total": { "...": "..." } },
+  "players": {
+    "red": { "kind": "ai", "model": "claude-sonnet-5-5", "connection": "api_credits" },
+    "blue": { "kind": "ai", "model": "claude-opus-5-5", "connection": "api_credits" }
+  }
 }
 ```
+
+`players` is who played each side of the round, as the referee recorded it when it opened the round (`rounds.red_player` and `rounds.blue_player`). In a tournament that alternates roles, the two models change sides every round. It is `null` for a round recorded before the referee kept it; its players are then those of the configuration.
 
 `outcome` is how the round ended, one value per way the round state machine reaches `finished`: `recovered`, `open_timed_out`, `attack_timed_out`, `in_progress_timed_out`, `recovering_timed_out`, and `stopped` for a round the operator stopped (no winner, whatever phase it was in; its attack is served like any finished round's, when it had one).
 
@@ -523,7 +562,7 @@ Each of these needs a decision. The contract models them so that the decision ch
 
 1. **Scoring table.** Not fixed by the roadmap. The scoring engine (M3-11) fills scores, `useless` actions and `attack_effective` with a provisional table: `docs/scoring.md` gives every number with its reason and the points the owner has to confirm. The contract gives them no numbers.
 2. **Detection instant.** `detection_ms` starts when the attack is applied and ends at the first time Blue names the attacked service: a declaration graded `correct`, a `partial` one whose service is right, or an action that repairs the fault (`docs/scoring.md`, "Definitions"). Undetected means no detection before the end of the round; the "undetected after 3 minutes" of the mockup is not in the contract.
-3. **Per-phase timeouts.** The configuration carries `max_round_duration_ms` only. The round state machine has four timeouts that add up to ten minutes by default. The referee splits another maximum in the same proportions, in tenths: 1, 1, 5, the rest (`engine::settings::round_config`), until someone decides otherwise.
+3. **Per-phase timeouts.** The configuration carries `max_round_duration_ms` only. The round state machine has four timeouts that add up to ten minutes by default. The referee splits another maximum in the same proportions, in tenths: 1, 2, 5, the rest (`engine::settings::round_config`), until someone decides otherwise.
 4. **One allowed fault.** The configuration accepts a single kind of fault, but M3-06 forbids the same kind twice in a row: with more than one round the two rules collide. The referee relaxes the rule: a tournament that allows a single kind plays it every round.
 5. **Budgets.** Only `tool_calls >= 1` is checked. There is no upper bound, the contract does not say whether actions count among the tool calls, the three diagnosis attempts and Red's budget are not configurable. Refused calls made after the budget is spent are recorded and are not bounded by it: the referee or the agent loop has to stop them for the log to stay small.
 6. **Bounds of `rounds`.** 1 to 20: the maximum is the largest choice of the design and the number of cells of the rounds strip. The UI offers 5, 10 and 20; the cost dry run (M6-04) needs 3. A higher maximum means revisiting every list sized by it.

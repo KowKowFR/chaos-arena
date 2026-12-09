@@ -21,6 +21,7 @@ use common::{
     ScoreUpdate, Service, Side, SloSample, Timestamp, ToolCall, ToolCallId, ToolKind, ToolName,
     ToolResult, ToolVerdict, TournamentId,
 };
+use referee::config::DatabaseUrl;
 use referee::db::idempotency_keys::StoredAnswer;
 use referee::db::rounds::{ScoringFacts, StoredRound};
 use referee::db::tool_calls::Used;
@@ -35,7 +36,10 @@ use serde_json::{json, Value};
 use sqlx::types::Uuid;
 use sqlx::PgPool;
 use support::TestDb;
+use tokio::io::copy_bidirectional;
+use tokio::net::{TcpListener, TcpStream};
 use tokio::time::timeout;
+use url::Url;
 
 const DEADLINE: Duration = Duration::from_secs(20);
 
@@ -280,6 +284,53 @@ async fn connections_use_the_utc_time_zone() {
     assert_eq!(time_zone, "UTC");
 
     pool.close().await;
+    test_db.drop().await;
+}
+
+#[tokio::test]
+async fn connect_waits_for_a_database_that_refuses_the_first_connections() {
+    let Some(test_db) = TestDb::create().await else {
+        return;
+    };
+    let server = Url::parse(test_db.url()).unwrap();
+    let upstream = format!(
+        "{}:{}",
+        server.host_str().unwrap(),
+        server.port().unwrap_or(5432)
+    );
+    // A port that was free a moment ago: connections to it are refused until
+    // it is opened, half a second later, as a new pod's traffic is refused
+    // while its network policies are programmed.
+    let port = {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.local_addr().unwrap().port()
+    };
+    let mut delayed = server.clone();
+    delayed.set_host(Some("127.0.0.1")).unwrap();
+    delayed.set_port(Some(port)).unwrap();
+    let proxy = tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        let listener = TcpListener::bind(("127.0.0.1", port)).await.unwrap();
+        loop {
+            let (mut client, _) = listener.accept().await.unwrap();
+            let upstream = upstream.clone();
+            tokio::spawn(async move {
+                let mut server = TcpStream::connect(upstream).await.unwrap();
+                let _ = copy_bidirectional(&mut client, &mut server).await;
+            });
+        }
+    });
+
+    let url: DatabaseUrl = delayed.as_str().parse().unwrap();
+    let pool = db::connect(&url).await.unwrap();
+    let one: i32 = sqlx::query_scalar("SELECT 1")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(one, 1);
+
+    pool.close().await;
+    proxy.abort();
     test_db.drop().await;
 }
 
@@ -2981,6 +3032,66 @@ async fn a_stopped_round_ends_its_tournament_in_the_same_change() {
         violated_by(&pool, "UPDATE rounds SET winner = 'blue' WHERE id = $1").await,
         "rounds_stopped_check"
     );
+
+    pool.close().await;
+    test_db.drop().await;
+}
+
+#[tokio::test]
+async fn the_players_of_each_round_are_recorded_and_read_back() {
+    let Some((test_db, pool)) = TestDb::migrated().await else {
+        return;
+    };
+    let config = TournamentConfig {
+        rounds: 4,
+        alternate_roles: true,
+        ..TournamentConfig::default()
+    };
+    tournaments::insert(&pool, TOURNAMENT, &serde_json::to_value(&config).unwrap())
+        .await
+        .unwrap();
+    let store = PgGameStore::new(pool.clone());
+    store
+        .open_round(&round(1, Phase::Finished), &config.players_in_round(1))
+        .await
+        .unwrap();
+    store
+        .open_round(&round(2, Phase::Finished), &config.players_in_round(2))
+        .await
+        .unwrap();
+    // A round stored before the players were recorded.
+    rounds::insert(&pool, &round(3, Phase::Open)).await.unwrap();
+
+    let results = referee::read_api::results::results(&pool, TOURNAMENT)
+        .await
+        .unwrap();
+    let matchup = &results.matchups[0];
+    let players: Vec<Option<String>> = matchup
+        .rounds
+        .iter()
+        .map(|summary| {
+            summary
+                .players
+                .as_ref()
+                .and_then(|players| players.red.ai())
+                .map(|ai| ai.model.clone())
+        })
+        .collect();
+    assert_eq!(
+        players,
+        [
+            Some(TournamentConfig::DEFAULT_RED_MODEL.to_owned()),
+            Some(TournamentConfig::DEFAULT_BLUE_MODEL.to_owned()),
+            None
+        ]
+    );
+    let compared = matchup.head_to_head.as_ref().unwrap();
+    assert_eq!(compared.a.rounds_attacking, 1);
+    assert_eq!(compared.b.rounds_attacking, 1);
+
+    // Both columns or neither.
+    let violated = violated_by(&pool, "UPDATE rounds SET red_player = NULL WHERE id = $1").await;
+    assert_eq!(violated, "rounds_players_check");
 
     pool.close().await;
     test_db.drop().await;

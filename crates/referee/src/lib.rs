@@ -27,6 +27,7 @@
 use axum::Router;
 use tower_http::trace::TraceLayer;
 
+pub mod argocd;
 pub mod auth;
 pub mod bus;
 pub mod cluster;

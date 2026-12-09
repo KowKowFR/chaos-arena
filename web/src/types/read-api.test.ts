@@ -209,6 +209,9 @@ describe("tournament configuration", () => {
       TournamentConfig["max_round_duration_ms"]
     >().toEqualTypeOf<number>();
     expectTypeOf<TournamentConfig["faults"]>().toEqualTypeOf<FaultKind[]>();
+    expectTypeOf<
+      TournamentConfig["alternate_roles"]
+    >().toEqualTypeOf<boolean>();
     expectTypeOf<TournamentConfig["blue_budget"]>().toEqualTypeOf<{
       tool_calls: number;
       actions: number;
@@ -224,6 +227,7 @@ describe("tournament configuration", () => {
         "max_round_duration_ms",
         "blue_budget",
         "faults",
+        "alternate_roles",
       ]);
       expect(config.faults).toEqual(samples.FaultKind);
       expect(config.blue_budget).toEqual({ tool_calls: 30, actions: 4 });

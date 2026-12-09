@@ -11,10 +11,11 @@ use serde_json::json;
 
 use super::{
     tokens_per_resolved_round, AiPlayer, BluePlayer, Connection, ConnectionInfo, CreditBalance,
-    CreditBudget, MatchupResults, ModelCatalogue, ModelEfficiency, ModelInfo, ModelSpeed,
-    ModelUsage, RedPlayer, RoundLog, RoundOutcome, RoundStep, RoundSummary, StepDetail, Tournament,
-    TournamentConfig, TournamentResults, UsageBucket, UsageBySide, UsageCall, UsageOverview,
-    UsagePeriod, UsagePoint, UsageReport, UsageSeries, UsageTotals,
+    CreditBudget, HeadToHead, MatchupResults, ModelCatalogue, ModelEfficiency, ModelInfo,
+    ModelSpeed, ModelUsage, RedPlayer, RoundLog, RoundOutcome, RoundPlayers, RoundStep,
+    RoundSummary, StepDetail, Tournament, TournamentConfig, TournamentResults, UsageBucket,
+    UsageBySide, UsageCall, UsageOverview, UsagePeriod, UsagePoint, UsageReport, UsageSeries,
+    UsageTotals,
 };
 use crate::testing::{round_id, timestamp, tool_call_id, tournament_id};
 use crate::{
@@ -324,6 +325,7 @@ pub(crate) fn won_round() -> RoundSummary {
         )],
         useless_actions: 0,
         usage: usage_of(&won_round_calls()),
+        players: Some(ai_round_players()),
     }
 }
 
@@ -362,6 +364,7 @@ pub(crate) fn lost_round() -> RoundSummary {
         ],
         useless_actions: 1,
         usage: usage_of(&lost_round_calls()),
+        players: Some(ai_round_players()),
     }
 }
 
@@ -396,6 +399,7 @@ pub(crate) fn running_round() -> RoundSummary {
         diagnoses: Vec::new(),
         useless_actions: 0,
         usage: usage_of(&running_round_calls()),
+        players: Some(ai_round_players()),
     }
 }
 
@@ -420,6 +424,7 @@ pub(crate) fn forfeited_round() -> RoundSummary {
         diagnoses: Vec::new(),
         useless_actions: 0,
         usage: UsageBySide::default(),
+        players: None,
     }
 }
 
@@ -466,6 +471,7 @@ fn runbook_rounds() -> [RoundSummary; 2] {
             )],
             useless_actions: 0,
             usage: usage(first),
+            players: Some(runbook_players()),
         },
         RoundSummary {
             round: Round {
@@ -491,8 +497,36 @@ fn runbook_rounds() -> [RoundSummary; 2] {
             diagnoses: Vec::new(),
             useless_actions: 0,
             usage: usage(second),
+            players: Some(runbook_players()),
         },
     ]
+}
+
+/// The players of the rounds of the running tournament: Claude Sonnet 5.5
+/// attacks, Claude Opus 5.5 defends.
+fn ai_round_players() -> RoundPlayers {
+    tournament_configs()[0].players_in_round(1)
+}
+
+/// The players of the rounds of the finished tournament.
+fn runbook_players() -> RoundPlayers {
+    tournament_configs()[1].players_in_round(1)
+}
+
+/// The two models compared head to head: the first two rounds of the
+/// running tournament, as if it alternated roles, Claude Opus 5.5 attacking
+/// in the second one.
+pub(crate) fn head_to_heads() -> [HeadToHead; 1] {
+    let config = TournamentConfig {
+        rounds: 4,
+        alternate_roles: true,
+        ..tournament_configs()[0].clone()
+    };
+    let mut second = lost_round();
+    second.players = Some(config.players_in_round(2));
+    let rounds = [won_round(), second, running_round()];
+    let compared = HeadToHead::new(&config, &rounds);
+    [compared.unwrap_or_else(|| unreachable!("the configuration alternates roles"))]
 }
 
 /// The results of the running tournament (Blue AI), then of the finished

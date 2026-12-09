@@ -29,11 +29,11 @@ use common::agent_api::{
     DescribeArgs, EventsArgs, LogsArgs, ObjectKind, PodsArgs, PromqlArgs, RolloutHistoryArgs,
     ToolArgs,
 };
-use common::{Attack, FaultKind, Service};
+use common::{Attack, FaultKind, Service, Side};
 
 use super::prometheus::{FakePrometheus, QueryResult, Sample};
 use super::testing::{ago, context, event, healthy, pod, ROUND};
-use super::{execute, ToolOutcome};
+use super::{execute, ToolContext, ToolOutcome};
 use crate::cluster::{ContainerState, CustomObject, EnvVar, EventKind, FakeCluster, Termination};
 use crate::faults::{self, tuning, Catalogue, Injection, Mechanism};
 
@@ -439,6 +439,35 @@ async fn no_observation_tool_reveals_the_fault() {
                         );
                     }
                 }
+            }
+        }
+    }
+}
+
+/// Red observes the cluster before it attacks, through the same executor:
+/// what a call of Red shows is what the same call of Blue shows, artefacts
+/// filtered out. Red sees the artefacts of no fault, its own of earlier
+/// rounds included.
+#[tokio::test]
+async fn red_observes_through_the_same_filters_as_blue() {
+    let prometheus = FakePrometheus::new();
+    for kind in FaultKind::ALL {
+        let target = Service::Notifier;
+        let cluster = application();
+        symptoms(&cluster, kind, target).await;
+        artefacts(&cluster, kind, target).await;
+        let blue = context(&cluster, &prometheus);
+        let red = ToolContext {
+            side: Side::Red,
+            ..context(&cluster, &prometheus)
+        };
+
+        for call in every_observation(target) {
+            let seen_by_red = execute(&red, &call).await;
+
+            assert_eq!(seen_by_red, execute(&blue, &call).await, "{kind}: {call:?}");
+            if let ToolOutcome::Ran(output) = &seen_by_red {
+                assert_eq!(marker(output.text()), None, "{kind}: {call:?}");
             }
         }
     }

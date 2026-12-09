@@ -14,15 +14,18 @@
 //! when it has none. Then, for each of its rounds:
 //!
 //! 1. **Before the round.** The load generator must run (its pods, through
-//!    the cluster) and, from the second round on, the SLOs must have been
-//!    green for 60 s. The round is opened as soon as both hold, or the
-//!    tournament stops when they do not within 3 minutes of the end of the
-//!    previous round (of the creation, for the first). Event: none.
+//!    the cluster) and, from the second round on, the sync of `arena` after
+//!    the previous round must be done and the SLOs green for 60 s after it.
+//!    The round is opened as soon as all hold, or the tournament stops when
+//!    they do not within 3 minutes of the end of the previous round (of the
+//!    creation, for the first), or at once when the sync fails. Event: none.
 //! 2. **`open`.** The round is recorded and announced (`round.opened`). The
 //!    SLOs are read every 2 s and published (`slo.sample`, until the round
 //!    ends). Ten seconds of green readings in a row are the calm: the round
 //!    moves to `attack` (`round.phase`).
-//! 3. **`attack`**, Red's turn. Red reads its briefing and attacks
+//! 3. **`attack`**, Red's turn. Red reads its briefing, may observe the
+//!    cluster with the observation tools ([`Engine::tool`], published as
+//!    `tool.call` and `tool.result` of side `red`), and attacks
 //!    ([`Engine::attack`]). A valid attack is planned, its fault stored,
 //!    applied, and recorded as the answer sheet with the move to
 //!    `in_progress`, in one transaction (`red.attack`, then `round.phase`).
@@ -42,10 +45,18 @@
 //! 7. **Cleanup.** The fault of the round is removed
 //!    ([`Injection::remove`](crate::faults::Injection), then
 //!    [`remove_chaos`](crate::faults::remove_chaos) for the round), which
-//!    also puts back what a deployment fault patched, and the sync of
-//!    `arena` is asked for ([`ArenaSync`], a no-op that logs for now). Then
-//!    the next round (1), or the end of the tournament after its last round:
-//!    `finished`, or `stopped` with the reason when it gave up.
+//!    also puts back what a deployment fault patched. Then the sync of
+//!    `arena` starts ([`ArenaSync`]: an Argo CD sync,
+//!    [`ArgoCdSync`](crate::argocd::ArgoCdSync)), on a task of its own, so
+//!    that it holds up no request. Then the next round (1), whose green
+//!    period starts once the sync is done, or the end of the tournament
+//!    after its last round: `finished`, or `stopped` with the reason when it
+//!    gave up. A sync that fails stops the tournament, without a retry:
+//!    [`ArgoCdSync`](crate::argocd::ArgoCdSync) already tries a request the
+//!    API server did not answer again, and a sync Argo CD itself failed
+//!    (a manifest it cannot apply) fails the same way the next time; the
+//!    next round would be played on what Blue left of this one. After the
+//!    last round, or in a stopped tournament, its failure is only logged.
 //!
 //! # Stopping a tournament
 //!
@@ -156,7 +167,7 @@ use common::agent_api::{
     paths, AttackResponse, Budget, CurrentRound, Cursor, IdempotencyKey, RedBriefing, RoundStatus,
     ToolArgs, ToolRequest, ToolResponse,
 };
-use common::read_api::{ConfigError, Tournament, TournamentConfig};
+use common::read_api::{BluePlayer, ConfigError, RedPlayer, Tournament, TournamentConfig};
 use common::{
     Attack, Diagnosis, LlmUsage, Round, RoundId, Side, Timestamp, ToolName, TournamentId,
 };
@@ -171,7 +182,7 @@ pub use self::scoring::{FinalScore, NoScoring, Scoring};
 pub use self::settings::Settings;
 pub use self::slo::{FakeSlo, PrometheusSlo, SloError, SloHealth, SloSource, SloThresholds};
 pub use self::store::{GameStore, MemoryGameStore, PgGameStore, RoundFacts, StoreError};
-pub use self::sync::{ArenaSync, LogOnlySync};
+pub use self::sync::{ArenaSync, LogOnlySync, SyncError};
 use crate::bus::EventBus;
 use crate::cluster::Cluster;
 use crate::faults::Catalogue;
@@ -210,10 +221,12 @@ pub struct Deps {
 }
 
 /// What the agents may see of the game, kept up to date by the engine: the
-/// most recent round, the deadline of its phase, and what each side used.
+/// most recent round, the deadline of its phase, what each side used, and
+/// who plays each side.
 ///
 /// The agents are served it through [`current`](Self::current), which hides
-/// the score of a round that is not finished.
+/// the score of a round that is not finished and gives each side its own
+/// player only.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Snapshot {
     /// The most recent round, whatever its phase; `None` before the first.
@@ -225,6 +238,11 @@ pub struct Snapshot {
     pub red: Budget,
     /// Blue's budget in that round.
     pub blue: Budget,
+    /// Who plays Red in that round: the player of its tournament's
+    /// configuration. `None` when the configuration cannot be read.
+    pub red_player: Option<RedPlayer>,
+    /// Who plays Blue in that round.
+    pub blue_player: Option<BluePlayer>,
 }
 
 impl Snapshot {
@@ -241,6 +259,10 @@ impl Snapshot {
     /// costs Blue at once, a `partial` declaration with the right service
     /// brings the detection), so it would tell an agent what its grades do
     /// not. The score is served once the round is finished.
+    ///
+    /// Each side gets its own budget and its own player, never the other
+    /// side's: which model plays Blue is none of Red's business, and the
+    /// other way round.
     #[must_use]
     pub fn current(&self, side: Side, now: Timestamp) -> CurrentRound {
         CurrentRound {
@@ -253,6 +275,10 @@ impl Snapshot {
                 budget: match side {
                     Side::Red => self.red,
                     Side::Blue => self.blue,
+                },
+                player: match side {
+                    Side::Red => self.red_player.clone().map(Into::into),
+                    Side::Blue => self.blue_player.clone().map(Into::into),
                 },
             }),
         }
@@ -601,8 +627,9 @@ impl Engine {
     }
 
     /// `POST /agents/rounds/{id}/tools`: one tool call of `side`, whichever
-    /// side: Red has no tool, and every call it makes is refused with
-    /// `tool_not_allowed`.
+    /// side, in its own turn: Red may observe in `attack`, before it attacks
+    /// (an action or a `declare` of Red is refused with `tool_not_allowed`),
+    /// Blue may call its eleven tools in `in_progress`.
     ///
     /// A `declare` goes to [`declare`](Self::declare) with
     /// [`tools_fingerprint`](Self::tools_fingerprint): the one place a

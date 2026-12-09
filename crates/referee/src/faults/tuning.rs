@@ -42,6 +42,15 @@ use super::catalogue::Bounds;
 ///   (handshake, then response), so the probes of the target need a timeout
 ///   above twice this value.
 /// - **Default, 600 ms.** The value of the design mockups.
+///
+/// **The maximum already breaks the round** (staging, 2026-12-09, one
+/// replica per service, 60 s holds, issue #201): 1,000 ms on `tasks` turned
+/// the gateway error rate red at once and to 1 within 20 s, `tasks` and
+/// `gateway` unready, green 11 s after the removal; 1,000 ms on `gateway`
+/// went to an error rate of 0.99 then 1 (the gateway unready), green 28 s
+/// after. 1,500 ms did the same on both, no faster, and no container
+/// restarted. A higher maximum adds no damage, so it stays at 1,000 ms; what
+/// was missing in the tournament of 2026-12-08 was a Red that asks for it.
 pub const NETWORK_LATENCY_MS: Bounds = Bounds {
     min: 200,
     max: 1_000,
@@ -61,10 +70,18 @@ pub const NETWORK_LATENCY_MS: Bounds = Bounds {
 /// - **Maximum, 60 %.** Most requests then need several retransmissions and
 ///   many exceed the 2-second timeouts: both SLOs are red. Above it TCP
 ///   barely completes a handshake within the timeout and the fault is a
-///   network partition, not a lossy link. Not measured.
+///   network partition, not a lossy link.
 /// - **Default, 40 %**, the minimum. The design mockups showed 30 %, which
 ///   does not hold on `notifier`; on `gateway` 30 % gave a p95 of 0.47 to
 ///   0.61 s.
+///
+/// **The maximum already breaks the round** (staging, 2026-12-09, 60 s
+/// holds, issue #201): 60 % on `tasks` took the gateway error rate to 0.98
+/// within 30 s, with a p95 of 2.47 s, the pods ready and running; green 29 s
+/// after the removal. On `notifier`, which only creations reach, 60 % turned
+/// the p95 red in 12 s (0.3 to 0.83 s) with an error rate of 0.02, green 15 s
+/// after: diluted, as expected. A higher maximum adds nothing on `tasks` and
+/// turns the fault into a partition, so it stays at 60 %.
 pub const PACKET_LOSS_PERCENT: Bounds = Bounds {
     min: 40,
     max: 60,

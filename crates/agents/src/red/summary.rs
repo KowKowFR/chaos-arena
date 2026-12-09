@@ -36,6 +36,17 @@ pub enum RedFailure {
         /// The explanation the provider gave, if any.
         explanation: Option<String>,
     },
+    /// No model could play the round: the model the referee named cannot be
+    /// used by the agents (a connection they do not serve, a model the
+    /// connection does not offer, no key), or a baseline plays the side.
+    /// The model was never asked.
+    #[error("no model plays the round (`{model}`): {reason}")]
+    NoModel {
+        /// What was to play: the model asked for, or the baseline.
+        model: String,
+        /// Why it cannot.
+        reason: String,
+    },
     /// The model call failed, and another attempt was either not worth it
     /// or not allowed any more.
     #[error("the model call failed: {message}")]
@@ -149,6 +160,8 @@ pub struct RedTurn {
     /// Different attacks submitted to the referee, the fallback's included.
     /// A request sent again after a lost answer counts once.
     pub submissions: u32,
+    /// The observation calls sent to the referee, refused ones included.
+    pub observations: u32,
     /// The tokens of the calls whose counts the provider reported.
     pub tokens: TokenUsage,
     /// Calls the provider reported no token counts for.
@@ -219,6 +232,7 @@ mod tests {
             round_number: 1,
             model: "claude-sonnet-5-5".to_owned(),
             prompt: RedPromptVersion::V1,
+            observations: 0,
             outcome,
             model_calls: 1,
             invalid_answers: 0,
@@ -280,6 +294,11 @@ mod tests {
                 message: "no credits".to_owned(),
             },
             RedFailure::Truncated,
+            RedFailure::NoModel {
+                model: "claude-opus-5-5".to_owned(),
+                reason: "the `claude_code_session` connection is not supported by the agents"
+                    .to_owned(),
+            },
             RedFailure::InvalidAnswers {
                 answers: 4,
                 last: InvalidAnswer::NoToolCall,

@@ -7,7 +7,8 @@ import {
 } from "../../ui/SegmentedControl.tsx";
 import { FaultToggles } from "./FaultToggles.tsx";
 import { formatRoundDuration } from "./format.ts";
-import { roundChoices, withRounds } from "./matchForm.ts";
+import { ToggleSwitch } from "../../ui/ToggleSwitch.tsx";
+import { roundChoices, withAlternateRoles, withRounds } from "./matchForm.ts";
 import { useMatchForm } from "./matchFormContext.ts";
 import styles from "./RulesCard.module.css";
 
@@ -20,7 +21,8 @@ const roundOptions: SegmentedOption<number>[] = roundChoices.map((rounds) => ({
 
 /**
  * Rules card (design/DESIGN.md §6.3, item 3): the number of rounds, the
- * longest a round may last, Blue's budget and the faults Red may use.
+ * longest a round may last, Blue's budget, whether the two models swap
+ * sides every round, and the faults Red may use.
  *
  * The rounds and the faults are choices, as in the design. The maximum round
  * duration and Blue's budget are shown as the design shows them, as text:
@@ -32,6 +34,8 @@ const roundOptions: SegmentedOption<number>[] = roundChoices.map((rounds) => ({
 export function RulesCard() {
   const { form, update } = useMatchForm();
   const titleId = useId();
+  const swapLabelId = useId();
+  const swapDescriptionId = useId();
   const { max_round_duration_ms: maxRoundDuration, blue_budget: budget } =
     form.kept;
 
@@ -67,6 +71,28 @@ export function RulesCard() {
           </p>
         </div>
       </div>
+      <button
+        type="button"
+        className={styles.swap}
+        aria-pressed={form.alternateRoles}
+        aria-labelledby={swapLabelId}
+        aria-describedby={swapDescriptionId}
+        onClick={() =>
+          update((current) =>
+            withAlternateRoles(current, !current.alternateRoles),
+          )
+        }
+      >
+        <ToggleSwitch on={form.alternateRoles} />
+        <span className={styles.swapText}>
+          <span id={swapLabelId} className={styles.swapLabel}>
+            {t.alternateRoles.label}
+          </span>
+          <span id={swapDescriptionId} className={styles.swapDescription}>
+            {t.alternateRoles.description}
+          </span>
+        </span>
+      </button>
       <FaultToggles />
     </Card>
   );

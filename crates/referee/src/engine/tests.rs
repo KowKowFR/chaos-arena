@@ -7,8 +7,11 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use async_trait::async_trait;
+use common::agent_api::Player;
 use common::agent_api::{AttackRefusalReason, AttackVerdict, IdempotencyKey};
-use common::read_api::{BluePlayer, RedPlayer, TournamentConfig, TournamentStatus};
+use common::read_api::{
+    AiPlayer, BluePlayer, Connection, RedPlayer, TournamentConfig, TournamentStatus,
+};
 use common::{
     Attack, Diagnosis, DiagnosisOutcome, Event, EventPayload, FaultKind, Phase, RefusalReason,
     Round, RoundId, Score, ScoreUpdate, Service, Side, SloSample, Timestamp, ToolCall, ToolCallId,
@@ -78,17 +81,43 @@ fn diagnosis(service: Service, kind: FaultKind) -> Diagnosis {
     Diagnosis { service, kind }
 }
 
-/// Records the rounds the sync was asked for.
+/// Records the rounds the sync was asked for, with the Chaos Mesh objects
+/// left in the cluster at that moment; takes `duration` and ends with
+/// `outcome`.
 #[derive(Debug, Default)]
 struct RecordingSync {
     rounds: Mutex<Vec<RoundId>>,
+    cluster: Mutex<Option<Arc<FakeCluster>>>,
+    objects_left: Mutex<Vec<usize>>,
+    duration: Mutex<Duration>,
+    outcome: Mutex<Option<SyncError>>,
+}
+
+impl RecordingSync {
+    fn takes(&self, duration: Duration) {
+        *self.duration.lock().unwrap() = duration;
+    }
+
+    fn fails_with(&self, error: &str) {
+        *self.outcome.lock().unwrap() = Some(SyncError(error.to_owned()));
+    }
 }
 
 #[async_trait]
 impl ArenaSync for RecordingSync {
     async fn sync_after(&self, round: RoundId) -> Result<(), SyncError> {
         self.rounds.lock().unwrap().push(round);
-        Ok(())
+        let cluster = self.cluster.lock().unwrap().clone();
+        if let Some(cluster) = cluster {
+            self.objects_left
+                .lock()
+                .unwrap()
+                .push(cluster.objects().len());
+        }
+        let duration = *self.duration.lock().unwrap();
+        tokio::time::sleep(duration).await;
+        let outcome = self.outcome.lock().unwrap().clone();
+        outcome.map_or(Ok(()), Err)
     }
 }
 
@@ -167,6 +196,7 @@ impl Game {
         scoring: Arc<dyn Scoring>,
     ) -> Self {
         let sync = Arc::new(RecordingSync::default());
+        *sync.cluster.lock().unwrap() = Some(Arc::clone(&cluster));
         let prometheus = Arc::new(FakePrometheus::new());
         let deps = Deps {
             store: Arc::clone(&store) as Arc<dyn GameStore>,
@@ -235,6 +265,12 @@ impl Game {
     async fn score_seen_by(&self, side: Side) -> Score {
         let current = self.engine.current_round(side, None, Duration::ZERO).await;
         current.status.unwrap().round.score
+    }
+
+    /// Who `side` is told plays it in the current round.
+    async fn player_seen_by(&self, side: Side) -> Option<Player> {
+        let current = self.engine.current_round(side, None, Duration::ZERO).await;
+        current.status.unwrap().player
     }
 
     /// Publishes an allowed action of Blue on `service` and its result, the
@@ -662,8 +698,8 @@ async fn an_attack_at_the_deadline_of_the_phase_is_too_late() {
     let game = Game::new().await;
     let round = game.red_to_play(1).await;
 
-    // Red's minute, to the instant.
-    tokio::time::sleep(secs(60)).await;
+    // Red's two minutes, to the instant.
+    tokio::time::sleep(secs(120)).await;
     let late = game
         .engine
         .attack(round.id, key(1), latency(Service::Tasks))
@@ -674,7 +710,7 @@ async fn an_attack_at_the_deadline_of_the_phase_is_too_late() {
         "{late:?}"
     );
     let finished = game.wait_for(Phase::Finished).await;
-    assert_eq!(finished.finished_at, Some(at(12 + 60)));
+    assert_eq!(finished.finished_at, Some(at(12 + 120)));
     // Red forfeits.
     assert_eq!(finished.winner, Some(Side::Blue));
     assert!(game.cluster.objects().is_empty());
@@ -1070,7 +1106,7 @@ async fn a_declare_through_the_tools_endpoint_is_the_same_operation() {
         Some(RefusalReason::ToolNotAllowed)
     );
     assert_eq!(red.budget.calls.used, 1);
-    assert_eq!(red.budget.calls.limit, 30);
+    assert_eq!(red.budget.calls.limit, 12);
 
     game.engine
         .attack(round.id, key(2), latency(Service::Notifier))
@@ -1267,6 +1303,128 @@ async fn the_tournament_stops_when_green_is_not_reached_within_three_minutes() {
     // A new tournament can start.
     game.slo.set_green();
     game.create(config(1)).await;
+}
+
+/// Plays round 1 of a tournament of `rounds` to a win of Blue, and returns
+/// the instant it finished.
+async fn win_first_round(game: &Game, rounds: u32) -> Timestamp {
+    let first = game.blue_to_play(rounds).await;
+    game.engine
+        .diagnosis(
+            first.id,
+            key(2),
+            diagnosis(Service::Notifier, FaultKind::NetworkLatency),
+        )
+        .await
+        .unwrap();
+    game.wait_for(Phase::Finished).await.finished_at.unwrap()
+}
+
+#[tokio::test(start_paused = true)]
+async fn arena_is_synced_after_the_fault_is_removed_and_before_the_minute_of_green() {
+    let game = Game::new().await;
+    // The sync takes 50 s: the green minute starts after it.
+    game.sync.takes(secs(50));
+    let end_of_first = win_first_round(&game, 2).await;
+
+    let second = loop {
+        let round = game.wait_for(Phase::Open).await;
+        if round.number == 2 {
+            break round;
+        }
+        tokio::time::sleep(secs(1)).await;
+    };
+
+    let first = game.store.rounds()[0].round.id;
+    assert_eq!(*game.sync.rounds.lock().unwrap(), [first]);
+    // The fault of the round was gone when the sync was asked for.
+    assert_eq!(*game.sync.objects_left.lock().unwrap(), [0]);
+    let waited = (second.opened_at - end_of_first).to_std().unwrap();
+    assert!(waited >= secs(110) && waited < secs(115), "{waited:?}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_failed_sync_stops_the_tournament_at_once_with_its_reason() {
+    let game = Game::new().await;
+    game.sync.takes(secs(20));
+    game.sync.fails_with(
+        "the Argo CD sync of `argocd/arena` ended Failed: one or more objects failed to apply",
+    );
+    let end_of_first = win_first_round(&game, 3).await;
+
+    let tournament = game.wait_for_end().await;
+
+    assert_eq!(tournament.status, TournamentStatus::Stopped);
+    assert_eq!(
+        tournament.stop_reason.as_deref(),
+        Some(
+            "round 2 could not start: the sync of `arena` after round 1 failed: the Argo CD \
+             sync of `argocd/arena` ended Failed: one or more objects failed to apply"
+        )
+    );
+    assert_eq!(
+        tournament.ended_at,
+        Some(end_of_first + chrono::TimeDelta::seconds(20))
+    );
+    assert_eq!(game.store.rounds().len(), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_sync_still_running_after_three_minutes_stops_the_tournament() {
+    let game = Game::new().await;
+    game.sync.takes(secs(600));
+    let end_of_first = win_first_round(&game, 3).await;
+
+    let tournament = game.wait_for_end().await;
+
+    assert_eq!(
+        tournament.stop_reason.as_deref(),
+        Some(
+            "round 2 could not start within 180 s of the end of round 1: the sync of `arena` \
+             after round 1 was not done"
+        )
+    );
+    assert_eq!(
+        tournament.ended_at,
+        Some(end_of_first + chrono::TimeDelta::seconds(180))
+    );
+    assert_eq!(game.store.rounds().len(), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_sync_that_leaves_less_than_a_minute_of_green_stops_the_tournament() {
+    let game = Game::new().await;
+    // Done at 150 s: 60 s of green would end past the 180 s.
+    game.sync.takes(secs(150));
+    let end_of_first = win_first_round(&game, 3).await;
+
+    let tournament = game.wait_for_end().await;
+
+    assert_eq!(
+        tournament.stop_reason.as_deref(),
+        Some(
+            "round 2 could not start within 180 s of the end of round 1: the SLOs did not stay \
+             green for 60 s"
+        )
+    );
+    assert_eq!(
+        tournament.ended_at,
+        Some(end_of_first + chrono::TimeDelta::seconds(180))
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_failed_sync_after_the_last_round_leaves_the_tournament_finished() {
+    let game = Game::new().await;
+    game.sync
+        .fails_with("the Argo CD application `argocd/arena` could not be read");
+    win_first_round(&game, 1).await;
+
+    let tournament = game.wait_for_end().await;
+
+    assert_eq!(tournament.status, TournamentStatus::Finished);
+    assert_eq!(tournament.stop_reason, None);
+    assert_eq!(game.sync.rounds.lock().unwrap().len(), 1);
 }
 
 #[tokio::test(start_paused = true)]
@@ -1644,8 +1802,8 @@ async fn the_phases_follow_the_longest_round_of_the_configuration() {
 
     let deadline = game.engine.snapshot().phase_deadline.unwrap();
 
-    // Red gets a tenth of five minutes.
-    assert_eq!(deadline, at(12 + 30));
+    // Red gets two tenths of five minutes.
+    assert_eq!(deadline, at(12 + 60));
     let finished = game.wait_for(Phase::Finished).await;
     assert_eq!(finished.id, round.id);
 }
@@ -1782,8 +1940,201 @@ async fn the_status_shows_each_side_its_own_budget() {
     assert_eq!((blue.calls.used, blue.calls.limit), (1, 30));
     assert_eq!((blue.actions.used, blue.actions.limit), (0, 4));
     assert_eq!((blue.diagnoses.used, blue.diagnoses.limit), (1, 3));
-    assert_eq!((red.calls.used, red.calls.limit), (0, 30));
+    assert_eq!((red.calls.used, red.calls.limit), (0, 12));
     assert_eq!(red.diagnoses.limit, 0);
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_status_shows_each_side_its_own_player_of_the_configuration() {
+    let game = Game::new().await;
+    game.create(TournamentConfig {
+        rounds: 1,
+        ..TournamentConfig::new(
+            RedPlayer::Ai(AiPlayer::new("claude-haiku-5-5")),
+            BluePlayer::Ai(AiPlayer {
+                model: "claude-fable-5-2".to_owned(),
+                connection: Connection::ClaudeCodeSession,
+            }),
+        )
+    })
+    .await;
+    game.wait_for(Phase::Attack).await;
+
+    let red = game.player_seen_by(Side::Red).await;
+    let blue = game.player_seen_by(Side::Blue).await;
+
+    assert_eq!(red, Some(Player::Ai(AiPlayer::new("claude-haiku-5-5"))));
+    assert_eq!(
+        blue,
+        Some(Player::Ai(AiPlayer {
+            model: "claude-fable-5-2".to_owned(),
+            connection: Connection::ClaudeCodeSession,
+        }))
+    );
+
+    // A referee that restarts tells the same.
+    let game = game.restart().await;
+    assert_eq!(
+        game.player_seen_by(Side::Red).await,
+        Some(Player::Ai(AiPlayer::new("claude-haiku-5-5")))
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_baselines_are_told_to_their_side_and_kept_once_the_tournament_is_over() {
+    let game = Game::new().await;
+    let round = game.blue_to_play(1).await;
+    game.engine
+        .diagnosis(
+            round.id,
+            key(2),
+            diagnosis(Service::Notifier, FaultKind::NetworkLatency),
+        )
+        .await
+        .unwrap();
+    game.wait_for(Phase::Finished).await;
+    game.wait_for_end().await;
+    // The finished round is shown from the record after a restart.
+    let game = game.restart().await;
+
+    for (side, player) in [
+        (Side::Red, Player::Random { seed: Some(7) }),
+        (Side::Blue, Player::Runbook),
+    ] {
+        let current = game.engine.current_round(side, None, Duration::ZERO).await;
+        let status = current.status.unwrap();
+        assert_eq!(status.round.phase, Phase::Finished);
+        assert_eq!(status.player, Some(player), "{side}");
+    }
+}
+
+#[test]
+fn a_snapshot_gives_each_side_its_own_player_only() {
+    let snapshot = Snapshot {
+        round: Some(Round {
+            id: RoundId(Uuid::from_u128(1)),
+            tournament_id: common::TournamentId(Uuid::from_u128(2)),
+            number: 1,
+            phase: Phase::Attack,
+            score: Score::default(),
+            winner: None,
+            opened_at: start(),
+            finished_at: None,
+        }),
+        red_player: Some(RedPlayer::Ai(AiPlayer::new("claude-sonnet-5-5"))),
+        blue_player: Some(BluePlayer::Runbook),
+        ..Snapshot::default()
+    };
+
+    let red = snapshot.current(Side::Red, start()).status.unwrap();
+    let blue = snapshot.current(Side::Blue, start()).status.unwrap();
+
+    assert_eq!(
+        red.player,
+        Some(Player::Ai(AiPlayer::new("claude-sonnet-5-5")))
+    );
+    assert_eq!(blue.player, Some(Player::Runbook));
+
+    let unknown = Snapshot {
+        red_player: None,
+        blue_player: None,
+        ..snapshot
+    };
+    for side in Side::ALL {
+        assert_eq!(unknown.current(side, start()).status.unwrap().player, None);
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn alternating_roles_swaps_the_models_every_round_with_one_kind_per_pair() {
+    let game = Game::new().await;
+    let sonnet = AiPlayer::new("claude-sonnet-5-5");
+    let opus = AiPlayer::new("claude-opus-5-5");
+    game.create(TournamentConfig {
+        rounds: 2,
+        alternate_roles: true,
+        faults: [FaultKind::CpuStress, FaultKind::NetworkLatency]
+            .into_iter()
+            .collect(),
+        ..TournamentConfig::new(RedPlayer::Ai(sonnet.clone()), BluePlayer::Ai(opus.clone()))
+    })
+    .await;
+
+    // Round 1: Sonnet attacks, Opus defends, with the first kind allowed.
+    let first = game.wait_for(Phase::Attack).await;
+    assert_eq!(
+        game.player_seen_by(Side::Red).await,
+        Some(Player::Ai(sonnet.clone()))
+    );
+    assert_eq!(
+        game.player_seen_by(Side::Blue).await,
+        Some(Player::Ai(opus.clone()))
+    );
+    let recorded = game.store.players_of(first.id).unwrap();
+    assert_eq!(recorded.red, RedPlayer::Ai(sonnet.clone()));
+    assert_eq!(recorded.blue, BluePlayer::Ai(opus.clone()));
+    let briefing = game.engine.briefing(first.id).await.unwrap();
+    let available: Vec<FaultKind> = briefing
+        .catalogue
+        .iter()
+        .filter(|entry| entry.available)
+        .map(|entry| entry.kind)
+        .collect();
+    assert_eq!(available, [FaultKind::NetworkLatency]);
+    let accepted = game
+        .engine
+        .attack(first.id, key(1), latency(Service::Notifier))
+        .await
+        .unwrap();
+    assert!(accepted.is_accepted());
+    game.wait_for(Phase::InProgress).await;
+    game.engine
+        .diagnosis(
+            first.id,
+            key(2),
+            diagnosis(Service::Notifier, FaultKind::NetworkLatency),
+        )
+        .await
+        .unwrap();
+    game.wait_for(Phase::Finished).await;
+
+    // Round 2: the models swap sides, and the same kind is played again.
+    let second = loop {
+        let round = game.wait_for(Phase::Attack).await;
+        if round.number == 2 {
+            break round;
+        }
+        tokio::time::sleep(secs(1)).await;
+    };
+    assert_eq!(
+        game.player_seen_by(Side::Red).await,
+        Some(Player::Ai(opus.clone()))
+    );
+    assert_eq!(
+        game.player_seen_by(Side::Blue).await,
+        Some(Player::Ai(sonnet.clone()))
+    );
+    let recorded = game.store.players_of(second.id).unwrap();
+    assert_eq!(recorded.red, RedPlayer::Ai(opus));
+    assert_eq!(recorded.blue, BluePlayer::Ai(sonnet));
+    let other_kind = Attack {
+        kind: FaultKind::CpuStress,
+        target: Service::Tasks,
+        intensity: Some(2),
+        justification: "Another kind.".to_owned(),
+    };
+    let refused = game
+        .engine
+        .attack(second.id, key(3), other_kind)
+        .await
+        .unwrap();
+    assert!(!refused.is_accepted());
+    let accepted = game
+        .engine
+        .attack(second.id, key(4), latency(Service::Notifier))
+        .await
+        .unwrap();
+    assert!(accepted.is_accepted(), "{accepted:?}");
 }
 
 #[tokio::test(start_paused = true)]

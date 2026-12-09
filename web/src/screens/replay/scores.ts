@@ -7,6 +7,7 @@
  * The scale is the same for every step, so a bar that grows is a score that
  * grew.
  */
+import { locale } from "../../i18n/index.ts";
 import type { RoundStep } from "../../types/index.ts";
 
 /** The highest score of either side over `steps`; 0 when none is positive. */
@@ -33,7 +34,7 @@ export function barWidth(points: number, scale: number): string {
   return scale > 0 ? percent(points / scale) : "0%";
 }
 
-const format = new Intl.NumberFormat("en-US");
+const format = new Intl.NumberFormat(locale);
 
 /** Points as the card prints them: `135`, `1,250`, `-10`. */
 export function formatPoints(points: number): string {

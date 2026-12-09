@@ -457,6 +457,40 @@ async fn a_held_status_is_answered_when_the_phase_changes() {
     assert_eq!(moved["status"]["round"]["phase"], "attack");
 }
 
+#[tokio::test(start_paused = true)]
+async fn each_side_is_told_its_own_player_and_nothing_of_the_other() {
+    use common::read_api::{AiPlayer, BluePlayer, Connection, RedPlayer, TournamentConfig};
+
+    let api = Api::new();
+    let (_, idle) = api.get(paths::CURRENT_ROUND, Some(RED_KEY)).await;
+    assert_eq!(idle["status"], json!(null));
+
+    let config = TournamentConfig::new(
+        RedPlayer::Ai(AiPlayer::new("claude-haiku-5-5")),
+        BluePlayer::Ai(AiPlayer {
+            model: "qwen3:8b".to_owned(),
+            connection: Connection::LocalOllama,
+        }),
+    );
+    api.engine().create_tournament(config).await.unwrap();
+    api.wait_for(Phase::Attack).await;
+
+    let (_, red) = api.get(paths::CURRENT_ROUND, Some(RED_KEY)).await;
+    let (_, blue) = api.get(paths::CURRENT_ROUND, Some(BLUE_KEY)).await;
+
+    assert_eq!(
+        red["status"]["player"],
+        json!({ "kind": "ai", "model": "claude-haiku-5-5", "connection": "api_credits" })
+    );
+    assert_eq!(
+        blue["status"]["player"],
+        json!({ "kind": "ai", "model": "qwen3:8b", "connection": "local_ollama" })
+    );
+    assert!(!red.to_string().contains("qwen3"), "{red}");
+    assert!(!red.to_string().contains("local_ollama"), "{red}");
+    assert!(!blue.to_string().contains("claude-haiku-5-5"), "{blue}");
+}
+
 #[tokio::test]
 async fn errors_of_the_engine_keep_their_code() {
     use crate::engine::RequestError;

@@ -9,6 +9,7 @@ import type {
   BluePlayer,
   Connection,
   ConnectionInfo,
+  Contender,
   CreditBalance,
   CreditBudget,
   DefenceStats,
@@ -22,12 +23,14 @@ import type {
   FaultKind,
   FaultStats,
   GradedDiagnosis,
+  HeadToHead,
   JsonValue,
   LlmUsage,
   MatchupResults,
   ModelCatalogue,
   ModelEfficiency,
   ModelInfo,
+  ModelRecord,
   ModelSpeed,
   ModelUsage,
   Phase,
@@ -38,6 +41,7 @@ import type {
   RoundId,
   RoundLog,
   RoundOutcome,
+  RoundPlayers,
   RoundStep,
   RoundSummary,
   RoundsWon,
@@ -176,6 +180,10 @@ export const samples = {
       "connection": "local_ollama",
       "available": false
     },
+  ],
+  Contender: [
+    "a",
+    "b",
   ],
   CreditBalance: [
     {
@@ -648,6 +656,75 @@ export const samples = {
       "attempts_left": 1
     },
   ],
+  HeadToHead: [
+    {
+      "a": {
+        "player": {
+          "model": "claude-sonnet-5-5",
+          "connection": "api_credits"
+        },
+        "points": 65,
+        "rounds_attacking": 1,
+        "won_attacking": 0,
+        "rounds_defending": 1,
+        "won_defending": 0,
+        "defence": {
+          "rounds": 1,
+          "resolved": 0,
+          "detected": 1,
+          "detection_median_ms": 37000,
+          "diagnosed": 0,
+          "recovery_median_ms": null,
+          "useless_actions": 1,
+          "blue_tokens": 24000,
+          "blue_tokens_per_resolved_round": null
+        },
+        "usage": {
+          "calls": 7,
+          "input_tokens": 20300,
+          "output_tokens": 1920,
+          "cache_creation_input_tokens": 3600,
+          "cache_read_input_tokens": 4800,
+          "total_tokens": 30620,
+          "duration_ms": 14800,
+          "cost_micro_usd": 149500
+        }
+      },
+      "b": {
+        "player": {
+          "model": "claude-opus-5-5",
+          "connection": "api_credits"
+        },
+        "points": 265,
+        "rounds_attacking": 1,
+        "won_attacking": 1,
+        "rounds_defending": 1,
+        "won_defending": 1,
+        "defence": {
+          "rounds": 1,
+          "resolved": 1,
+          "detected": 1,
+          "detection_median_ms": 18000,
+          "diagnosed": 1,
+          "recovery_median_ms": 48000,
+          "useless_actions": 0,
+          "blue_tokens": 13710,
+          "blue_tokens_per_resolved_round": 13710
+        },
+        "usage": {
+          "calls": 6,
+          "input_tokens": 17180,
+          "output_tokens": 1550,
+          "cache_creation_input_tokens": 3600,
+          "cache_read_input_tokens": 3600,
+          "total_tokens": 25930,
+          "duration_ms": 12000,
+          "cost_micro_usd": 124650
+        }
+      },
+      "winner": "b"
+    },
+  ],
   JsonValue: [
     null,
     true,
@@ -711,7 +788,8 @@ export const samples = {
             "memory_stress",
             "bad_config",
             "scale_to_zero"
-          ]
+          ],
+          "alternate_roles": false
         },
         "status": "running",
         "created_at": "2026-12-07T14:40:00Z",
@@ -961,6 +1039,18 @@ export const samples = {
               "duration_ms": 8050,
               "cost_micro_usd": 82300
             }
+          },
+          "players": {
+            "red": {
+              "kind": "ai",
+              "model": "claude-sonnet-5-5",
+              "connection": "api_credits"
+            },
+            "blue": {
+              "kind": "ai",
+              "model": "claude-opus-5-5",
+              "connection": "api_credits"
+            }
           }
         },
         {
@@ -1039,6 +1129,18 @@ export const samples = {
               "duration_ms": 12900,
               "cost_micro_usd": 132750
             }
+          },
+          "players": {
+            "red": {
+              "kind": "ai",
+              "model": "claude-sonnet-5-5",
+              "connection": "api_credits"
+            },
+            "blue": {
+              "kind": "ai",
+              "model": "claude-opus-5-5",
+              "connection": "api_credits"
+            }
           }
         },
         {
@@ -1093,9 +1195,22 @@ export const samples = {
               "duration_ms": 5850,
               "cost_micro_usd": 59100
             }
+          },
+          "players": {
+            "red": {
+              "kind": "ai",
+              "model": "claude-sonnet-5-5",
+              "connection": "api_credits"
+            },
+            "blue": {
+              "kind": "ai",
+              "model": "claude-opus-5-5",
+              "connection": "api_credits"
+            }
           }
         }
-      ]
+      ],
+      "head_to_head": null
     },
   ],
   ModelCatalogue: [
@@ -1198,7 +1313,8 @@ export const samples = {
           "memory_stress",
           "bad_config",
           "scale_to_zero"
-        ]
+        ],
+        "alternate_roles": false
       },
       "round_duration_estimate_ms": 1080000
     },
@@ -1266,6 +1382,72 @@ export const samples = {
       "speed": "slow",
       "round_cost_as_red_micro_usd": null,
       "round_cost_as_blue_micro_usd": null
+    },
+  ],
+  ModelRecord: [
+    {
+      "player": {
+        "model": "claude-sonnet-5-5",
+        "connection": "api_credits"
+      },
+      "points": 65,
+      "rounds_attacking": 1,
+      "won_attacking": 0,
+      "rounds_defending": 1,
+      "won_defending": 0,
+      "defence": {
+        "rounds": 1,
+        "resolved": 0,
+        "detected": 1,
+        "detection_median_ms": 37000,
+        "diagnosed": 0,
+        "recovery_median_ms": null,
+        "useless_actions": 1,
+        "blue_tokens": 24000,
+        "blue_tokens_per_resolved_round": null
+      },
+      "usage": {
+        "calls": 7,
+        "input_tokens": 20300,
+        "output_tokens": 1920,
+        "cache_creation_input_tokens": 3600,
+        "cache_read_input_tokens": 4800,
+        "total_tokens": 30620,
+        "duration_ms": 14800,
+        "cost_micro_usd": 149500
+      }
+    },
+    {
+      "player": {
+        "model": "claude-opus-5-5",
+        "connection": "api_credits"
+      },
+      "points": 265,
+      "rounds_attacking": 1,
+      "won_attacking": 1,
+      "rounds_defending": 1,
+      "won_defending": 1,
+      "defence": {
+        "rounds": 1,
+        "resolved": 1,
+        "detected": 1,
+        "detection_median_ms": 18000,
+        "diagnosed": 1,
+        "recovery_median_ms": 48000,
+        "useless_actions": 0,
+        "blue_tokens": 13710,
+        "blue_tokens_per_resolved_round": 13710
+      },
+      "usage": {
+        "calls": 6,
+        "input_tokens": 17180,
+        "output_tokens": 1550,
+        "cache_creation_input_tokens": 3600,
+        "cache_read_input_tokens": 3600,
+        "total_tokens": 25930,
+        "duration_ms": 12000,
+        "cost_micro_usd": 124650
+      }
     },
   ],
   ModelSpeed: [
@@ -1488,6 +1670,18 @@ export const samples = {
             "total_tokens": 27310,
             "duration_ms": 12900,
             "cost_micro_usd": 132750
+          }
+        },
+        "players": {
+          "red": {
+            "kind": "ai",
+            "model": "claude-sonnet-5-5",
+            "connection": "api_credits"
+          },
+          "blue": {
+            "kind": "ai",
+            "model": "claude-opus-5-5",
+            "connection": "api_credits"
           }
         }
       },
@@ -1712,6 +1906,18 @@ export const samples = {
             "duration_ms": 5850,
             "cost_micro_usd": 59100
           }
+        },
+        "players": {
+          "red": {
+            "kind": "ai",
+            "model": "claude-sonnet-5-5",
+            "connection": "api_credits"
+          },
+          "blue": {
+            "kind": "ai",
+            "model": "claude-opus-5-5",
+            "connection": "api_credits"
+          }
         }
       },
       "max_round_duration_ms": 600000,
@@ -1778,6 +1984,41 @@ export const samples = {
     "in_progress_timed_out",
     "recovering_timed_out",
     "stopped",
+  ],
+  RoundPlayers: [
+    {
+      "red": {
+        "kind": "ai",
+        "model": "claude-sonnet-5-5",
+        "connection": "api_credits"
+      },
+      "blue": {
+        "kind": "ai",
+        "model": "claude-opus-5-5",
+        "connection": "api_credits"
+      }
+    },
+    {
+      "red": {
+        "kind": "ai",
+        "model": "claude-sonnet-5-5",
+        "connection": "api_credits"
+      },
+      "blue": {
+        "kind": "runbook"
+      }
+    },
+    {
+      "red": {
+        "kind": "random",
+        "seed": 42
+      },
+      "blue": {
+        "kind": "ai",
+        "model": "claude-opus-5-5",
+        "connection": "api_credits"
+      }
+    },
   ],
   RoundStep: [
     {
@@ -2012,6 +2253,18 @@ export const samples = {
           "duration_ms": 8050,
           "cost_micro_usd": 82300
         }
+      },
+      "players": {
+        "red": {
+          "kind": "ai",
+          "model": "claude-sonnet-5-5",
+          "connection": "api_credits"
+        },
+        "blue": {
+          "kind": "ai",
+          "model": "claude-opus-5-5",
+          "connection": "api_credits"
+        }
       }
     },
     {
@@ -2090,6 +2343,18 @@ export const samples = {
           "duration_ms": 12900,
           "cost_micro_usd": 132750
         }
+      },
+      "players": {
+        "red": {
+          "kind": "ai",
+          "model": "claude-sonnet-5-5",
+          "connection": "api_credits"
+        },
+        "blue": {
+          "kind": "ai",
+          "model": "claude-opus-5-5",
+          "connection": "api_credits"
+        }
       }
     },
     {
@@ -2143,6 +2408,18 @@ export const samples = {
           "total_tokens": 12220,
           "duration_ms": 5850,
           "cost_micro_usd": 59100
+        }
+      },
+      "players": {
+        "red": {
+          "kind": "ai",
+          "model": "claude-sonnet-5-5",
+          "connection": "api_credits"
+        },
+        "blue": {
+          "kind": "ai",
+          "model": "claude-opus-5-5",
+          "connection": "api_credits"
         }
       }
     },
@@ -2198,7 +2475,8 @@ export const samples = {
           "duration_ms": 0,
           "cost_micro_usd": 0
         }
-      }
+      },
+      "players": null
     },
   ],
   RoundsWon: [
@@ -2522,7 +2800,8 @@ export const samples = {
           "memory_stress",
           "bad_config",
           "scale_to_zero"
-        ]
+        ],
+        "alternate_roles": false
       },
       "status": "running",
       "created_at": "2026-12-07T14:40:00Z",
@@ -2557,7 +2836,8 @@ export const samples = {
           "memory_stress",
           "bad_config",
           "scale_to_zero"
-        ]
+        ],
+        "alternate_roles": false
       },
       "status": "finished",
       "created_at": "2026-12-07T13:00:00Z",
@@ -2593,7 +2873,8 @@ export const samples = {
           "memory_stress",
           "bad_config",
           "scale_to_zero"
-        ]
+        ],
+        "alternate_roles": false
       },
       "status": "stopped",
       "created_at": "2026-12-07T09:00:00Z",
@@ -2630,7 +2911,8 @@ export const samples = {
         "memory_stress",
         "bad_config",
         "scale_to_zero"
-      ]
+      ],
+      "alternate_roles": false
     },
     {
       "name": "Red AI vs Blue runbook",
@@ -2658,7 +2940,8 @@ export const samples = {
         "memory_stress",
         "bad_config",
         "scale_to_zero"
-      ]
+      ],
+      "alternate_roles": false
     },
     {
       "name": "Random Red vs Blue AI",
@@ -2687,7 +2970,8 @@ export const samples = {
         "memory_stress",
         "bad_config",
         "scale_to_zero"
-      ]
+      ],
+      "alternate_roles": false
     },
   ],
   TournamentId: [
@@ -2726,7 +3010,8 @@ export const samples = {
                 "memory_stress",
                 "bad_config",
                 "scale_to_zero"
-              ]
+              ],
+              "alternate_roles": false
             },
             "status": "finished",
             "created_at": "2026-12-07T13:00:00Z",
@@ -2976,6 +3261,16 @@ export const samples = {
                   "duration_ms": 1900,
                   "cost_micro_usd": 16750
                 }
+              },
+              "players": {
+                "red": {
+                  "kind": "ai",
+                  "model": "claude-sonnet-5-5",
+                  "connection": "api_credits"
+                },
+                "blue": {
+                  "kind": "runbook"
+                }
               }
             },
             {
@@ -3035,9 +3330,20 @@ export const samples = {
                   "duration_ms": 1900,
                   "cost_micro_usd": 16750
                 }
+              },
+              "players": {
+                "red": {
+                  "kind": "ai",
+                  "model": "claude-sonnet-5-5",
+                  "connection": "api_credits"
+                },
+                "blue": {
+                  "kind": "runbook"
+                }
               }
             }
-          ]
+          ],
+          "head_to_head": null
         },
         {
           "tournament": {
@@ -3070,7 +3376,8 @@ export const samples = {
                 "memory_stress",
                 "bad_config",
                 "scale_to_zero"
-              ]
+              ],
+              "alternate_roles": false
             },
             "status": "running",
             "created_at": "2026-12-07T14:40:00Z",
@@ -3320,6 +3627,18 @@ export const samples = {
                   "duration_ms": 8050,
                   "cost_micro_usd": 82300
                 }
+              },
+              "players": {
+                "red": {
+                  "kind": "ai",
+                  "model": "claude-sonnet-5-5",
+                  "connection": "api_credits"
+                },
+                "blue": {
+                  "kind": "ai",
+                  "model": "claude-opus-5-5",
+                  "connection": "api_credits"
+                }
               }
             },
             {
@@ -3398,6 +3717,18 @@ export const samples = {
                   "duration_ms": 12900,
                   "cost_micro_usd": 132750
                 }
+              },
+              "players": {
+                "red": {
+                  "kind": "ai",
+                  "model": "claude-sonnet-5-5",
+                  "connection": "api_credits"
+                },
+                "blue": {
+                  "kind": "ai",
+                  "model": "claude-opus-5-5",
+                  "connection": "api_credits"
+                }
               }
             },
             {
@@ -3452,9 +3783,22 @@ export const samples = {
                   "duration_ms": 5850,
                   "cost_micro_usd": 59100
                 }
+              },
+              "players": {
+                "red": {
+                  "kind": "ai",
+                  "model": "claude-sonnet-5-5",
+                  "connection": "api_credits"
+                },
+                "blue": {
+                  "kind": "ai",
+                  "model": "claude-opus-5-5",
+                  "connection": "api_credits"
+                }
               }
             }
-          ]
+          ],
+          "head_to_head": null
         }
       ]
     },
@@ -3707,7 +4051,8 @@ export const samples = {
             "memory_stress",
             "bad_config",
             "scale_to_zero"
-          ]
+          ],
+          "alternate_roles": false
         },
         "status": "running",
         "created_at": "2026-12-07T14:40:00Z",
@@ -4054,6 +4399,18 @@ export const samples = {
               "duration_ms": 5850,
               "cost_micro_usd": 59100
             }
+          },
+          "players": {
+            "red": {
+              "kind": "ai",
+              "model": "claude-sonnet-5-5",
+              "connection": "api_credits"
+            },
+            "blue": {
+              "kind": "ai",
+              "model": "claude-opus-5-5",
+              "connection": "api_credits"
+            }
           }
         }
       ]
@@ -4092,7 +4449,8 @@ export const samples = {
             "memory_stress",
             "bad_config",
             "scale_to_zero"
-          ]
+          ],
+          "alternate_roles": false
         },
         "status": "running",
         "created_at": "2026-12-07T14:40:00Z",
@@ -4544,6 +4902,18 @@ export const samples = {
               "duration_ms": 8050,
               "cost_micro_usd": 82300
             }
+          },
+          "players": {
+            "red": {
+              "kind": "ai",
+              "model": "claude-sonnet-5-5",
+              "connection": "api_credits"
+            },
+            "blue": {
+              "kind": "ai",
+              "model": "claude-opus-5-5",
+              "connection": "api_credits"
+            }
           }
         },
         {
@@ -4622,6 +4992,18 @@ export const samples = {
               "duration_ms": 12900,
               "cost_micro_usd": 132750
             }
+          },
+          "players": {
+            "red": {
+              "kind": "ai",
+              "model": "claude-sonnet-5-5",
+              "connection": "api_credits"
+            },
+            "blue": {
+              "kind": "ai",
+              "model": "claude-opus-5-5",
+              "connection": "api_credits"
+            }
           }
         },
         {
@@ -4675,6 +5057,18 @@ export const samples = {
               "total_tokens": 12220,
               "duration_ms": 5850,
               "cost_micro_usd": 59100
+            }
+          },
+          "players": {
+            "red": {
+              "kind": "ai",
+              "model": "claude-sonnet-5-5",
+              "connection": "api_credits"
+            },
+            "blue": {
+              "kind": "ai",
+              "model": "claude-opus-5-5",
+              "connection": "api_credits"
             }
           }
         }
@@ -4914,6 +5308,7 @@ export const samples = {
   BluePlayer: BluePlayer[];
   Connection: Connection[];
   ConnectionInfo: ConnectionInfo[];
+  Contender: Contender[];
   CreditBalance: CreditBalance[];
   CreditBudget: CreditBudget[];
   DefenceStats: DefenceStats[];
@@ -4927,12 +5322,14 @@ export const samples = {
   FaultKind: FaultKind[];
   FaultStats: FaultStats[];
   GradedDiagnosis: GradedDiagnosis[];
+  HeadToHead: HeadToHead[];
   JsonValue: JsonValue[];
   LlmUsage: LlmUsage[];
   MatchupResults: MatchupResults[];
   ModelCatalogue: ModelCatalogue[];
   ModelEfficiency: ModelEfficiency[];
   ModelInfo: ModelInfo[];
+  ModelRecord: ModelRecord[];
   ModelSpeed: ModelSpeed[];
   ModelUsage: ModelUsage[];
   Phase: Phase[];
@@ -4943,6 +5340,7 @@ export const samples = {
   RoundId: RoundId[];
   RoundLog: RoundLog[];
   RoundOutcome: RoundOutcome[];
+  RoundPlayers: RoundPlayers[];
   RoundStep: RoundStep[];
   RoundSummary: RoundSummary[];
   RoundsWon: RoundsWon[];

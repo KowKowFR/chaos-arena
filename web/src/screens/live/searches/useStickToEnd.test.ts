@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { END_SLACK_PX, isAtEnd } from "./useStickToEnd.ts";
 
-// The hook itself is tested through the terminal, in BlueSearches.test.tsx.
+// The hook itself is tested through the timeline, in activity/ActivityTimeline.test.tsx.
 
 describe("isAtEnd", () => {
   const log = (scrollTop: number) => ({

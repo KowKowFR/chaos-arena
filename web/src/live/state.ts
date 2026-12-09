@@ -17,7 +17,9 @@
  * - per round, the SLO series keeps its last {@link MAX_SLO_POINTS} points
  *   (30 minutes at one sample every 2 s);
  * - across rounds, the last {@link MAX_RECENT_CALLS} model calls and the last
- *   {@link MAX_GAPS} gaps.
+ *   {@link MAX_GAPS} gaps;
+ * - the reason kept with a tool call, and the text written since the last
+ *   call, keep their last {@link MAX_REASON_CHARS} characters.
  *
  * Counters and totals are exact whatever was trimmed.
  */
@@ -43,6 +45,7 @@ export const MAX_TOOL_CALLS = 500;
 export const MAX_SLO_POINTS = 900;
 export const MAX_RECENT_CALLS = 50;
 export const MAX_GAPS = 20;
+export const MAX_REASON_CHARS = 1_200;
 
 /** Sums of the `llm.usage` events of one side in one round. */
 export type UsageTotals = {
@@ -67,6 +70,24 @@ export type ToolCallLive = {
   /** `null` while an allowed call runs, and forever for a refused one. */
   result: ToolResult | null;
   resultAt: string | null;
+  /**
+   * What the side wrote between its previous call and this one: the reason
+   * it gave for the call. `""` for a call made in the same turn as the
+   * previous one. Its last {@link MAX_REASON_CHARS} characters.
+   */
+  reason: string;
+  /**
+   * What the side's model calls reported since its previous tool call cost,
+   * in millionths of a US dollar: the thinking that led to this call. Usage
+   * is reported in the background, so a report can land one call late.
+   */
+  spentMicroUsd: number;
+  /**
+   * How the points of the round changed right after this call, before any
+   * other SLO reading: the referee scores the round after every call.
+   * `null` when the score did not move.
+   */
+  scoreDelta: Score | null;
 };
 
 /** One side of a round. */
@@ -80,6 +101,13 @@ export type AgentLive = {
   tools: readonly ToolCallLive[];
   /** How many calls the referee allowed and refused. */
   toolCounts: { allowed: number; refused: number };
+  /**
+   * What the side wrote since its latest tool call: the reason of the next
+   * call, or its latest thought. Its last {@link MAX_REASON_CHARS} characters.
+   */
+  sinceCall: string;
+  /** `usage.costMicroUsd` when the side's latest tool call was received. */
+  costAtCall: number;
 };
 
 /** The round entered `phase` at `at`. */
@@ -128,6 +156,12 @@ export type RoundLive = {
   agents: Record<Side, AgentLive>;
   slo: readonly SloPoint[];
   diagnoses: readonly DiagnosisLive[];
+  /**
+   * The tool call a score change is put down to: the latest call or result
+   * of the round, until an SLO reading comes, after which the referee
+   * scores the round for the time that passed.
+   */
+  scoring: { side: Side; callId: ToolCallId } | null;
   /**
    * `true` when part of the round was not received: the stream was joined
    * after its `round.opened`, or a gap happened while it was played. Text,
@@ -194,6 +228,8 @@ const NO_AGENT: AgentLive = {
   usage: NO_USAGE,
   tools: [],
   toolCounts: { allowed: 0, refused: 0 },
+  sinceCall: "",
+  costAtCall: 0,
 };
 
 export function emptyLiveData(): LiveData {
@@ -226,6 +262,7 @@ function emptyRound(id: RoundId, incomplete: boolean): RoundLive {
     agents: { red: NO_AGENT, blue: NO_AGENT },
     slo: [],
     diagnoses: [],
+    scoring: null,
     incomplete,
   };
 }
@@ -261,6 +298,11 @@ function appendText(text: string, delta: string): string {
   return next.length > MAX_TEXT_CHARS ? next.slice(-MAX_TEXT_CHARS / 2) : next;
 }
 
+/** The end of `text`, at most {@link MAX_REASON_CHARS} characters. */
+function tail(text: string): string {
+  return text.length > MAX_REASON_CHARS ? text.slice(-MAX_REASON_CHARS) : text;
+}
+
 function addUsage(totals: UsageTotals, usage: LlmUsage): UsageTotals {
   return {
     calls: totals.calls + 1,
@@ -276,20 +318,58 @@ function addUsage(totals: UsageTotals, usage: LlmUsage): UsageTotals {
 }
 
 function addToolCall(round: RoundLive, event: LiveEvent, call: ToolCall) {
-  const entry: ToolCallLive = {
-    seq: event.seq,
-    at: event.at,
-    call,
-    result: null,
-    resultAt: null,
-  };
-  return withAgent(round, call.side, (agent) => ({
+  const scored = withAgent(round, call.side, (agent) => {
+    const entry: ToolCallLive = {
+      seq: event.seq,
+      at: event.at,
+      call,
+      result: null,
+      resultAt: null,
+      reason: agent.sinceCall.trim(),
+      spentMicroUsd: agent.usage.costMicroUsd - agent.costAtCall,
+      scoreDelta: null,
+    };
+    return {
+      ...agent,
+      tools: appendCapped(agent.tools, entry, MAX_TOOL_CALLS),
+      toolCounts:
+        call.verdict.status === "allowed"
+          ? { ...agent.toolCounts, allowed: agent.toolCounts.allowed + 1 }
+          : { ...agent.toolCounts, refused: agent.toolCounts.refused + 1 },
+      sinceCall: "",
+      costAtCall: agent.usage.costMicroUsd,
+    };
+  });
+  return { ...scored, scoring: { side: call.side, callId: call.id } };
+}
+
+/**
+ * Puts the change from the round's previous score to `next` down to the
+ * call that caused it, when one did (`RoundLive.scoring`).
+ */
+function addScore(round: RoundLive, next: Score): RoundLive {
+  const { scoring, score } = round;
+  const updated = { ...round, score: next };
+  if (scoring === null || score === null) {
+    return updated;
+  }
+  const delta = { red: next.red - score.red, blue: next.blue - score.blue };
+  if (delta.red === 0 && delta.blue === 0) {
+    return updated;
+  }
+  return withAgent(updated, scoring.side, (agent) => ({
     ...agent,
-    tools: appendCapped(agent.tools, entry, MAX_TOOL_CALLS),
-    toolCounts:
-      call.verdict.status === "allowed"
-        ? { ...agent.toolCounts, allowed: agent.toolCounts.allowed + 1 }
-        : { ...agent.toolCounts, refused: agent.toolCounts.refused + 1 },
+    tools: agent.tools.map((entry) =>
+      entry.call.id === scoring.callId
+        ? {
+            ...entry,
+            scoreDelta: {
+              red: (entry.scoreDelta?.red ?? 0) + delta.red,
+              blue: (entry.scoreDelta?.blue ?? 0) + delta.blue,
+            },
+          }
+        : entry,
+    ),
   }));
 }
 
@@ -307,14 +387,18 @@ function addToolResult(
   if (side === undefined) {
     return round;
   }
-  const answered = withAgent(round, side, (agent) => ({
-    ...agent,
-    tools: agent.tools.map((entry) =>
-      entry.call.id === result.call_id
-        ? { ...entry, result, resultAt: event.at }
-        : entry,
-    ),
-  }));
+  const answered = withAgent(
+    { ...round, scoring: { side, callId: result.call_id } },
+    side,
+    (agent) => ({
+      ...agent,
+      tools: agent.tools.map((entry) =>
+        entry.call.id === result.call_id
+          ? { ...entry, result, resultAt: event.at }
+          : entry,
+      ),
+    }),
+  );
   if (result.diagnosis === null) {
     return answered;
   }
@@ -373,6 +457,7 @@ function reduceRound(round: RoundLive, event: LiveEvent): RoundLive {
       return withAgent(round, event.data.side, (agent) => ({
         ...agent,
         text: appendText(agent.text, event.data.text),
+        sinceCall: tail(agent.sinceCall + event.data.text),
       }));
     case "tool.call":
       return addToolCall(round, event, event.data);
@@ -387,6 +472,8 @@ function reduceRound(round: RoundLive, event: LiveEvent): RoundLive {
     case "slo.sample":
       return {
         ...round,
+        // The next score change is for the time that passed.
+        scoring: null,
         slo: appendCapped(
           round.slo,
           {
@@ -399,7 +486,7 @@ function reduceRound(round: RoundLive, event: LiveEvent): RoundLive {
         ),
       };
     case "score.updated":
-      return { ...round, score: event.data.round };
+      return addScore(round, event.data.round);
     default:
       // A newer referee: the position moves forward, nothing else changes.
       ignoreUnknown(event);

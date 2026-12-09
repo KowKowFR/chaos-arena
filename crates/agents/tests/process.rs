@@ -148,7 +148,7 @@ async fn a_red_process_waits_for_its_turn_and_stops_cleanly_on_sigterm() {
     assert_eq!(started["side"], "red");
     assert_eq!(started["model"], "claude-sonnet-5-5");
     assert_eq!(started["connection"], "api_credits");
-    assert_eq!(started["prompt"], "red-v1");
+    assert_eq!(started["prompt"], "red-v2");
     assert_eq!(started["referee_url"], format!("{}/", referee.uri()));
     log.until("Red agent started; record the prompt and the fallback seed with the results")
         .await;

@@ -8,20 +8,23 @@ import {
   selectAttackedAt,
   selectCurrentRoundId,
   selectPhase,
+  selectRoundNumber,
+  selectRoundTournament,
   selectToolCalls,
   selectWinner,
   useLive,
 } from "../../../live/index.ts";
-import type { RoundId, Side } from "../../../types/index.ts";
+import { modelInRound, swapsInRound } from "../../../format/players.ts";
+import type { RoundId, Side, Tournament } from "../../../types/index.ts";
 import { Card } from "../../../ui/Card.tsx";
 import { classNames } from "../../../ui/classNames.ts";
 import { VisuallyHidden } from "../../../ui/VisuallyHidden.tsx";
+import { ActivityTimeline } from "../activity/ActivityTimeline.tsx";
 import { repairStarted } from "../header/phaseTimeline.ts";
 import { SideScore } from "../scoreboard/SideScore.tsx";
 import styles from "./AgentCard.module.css";
 import { agentState, type AgentState } from "./agentState.ts";
 import { AgentStats } from "./AgentStats.tsx";
-import { ReasoningTerminal } from "./ReasoningTerminal.tsx";
 import { useIsWriting } from "./writing.ts";
 
 const t = messages.live.agents;
@@ -128,13 +131,39 @@ function StateLine({ roundId, side, sample }: SideProps & { sample: boolean }) {
   );
 }
 
-/** The model of the side's latest call, as the stream names it. */
-function ModelId({ roundId, side }: SideProps) {
-  const model = useLive(selectAgentModel(roundId, side));
+interface ModelIdProps extends SideProps {
+  /** The latest tournament, whose configuration names the players. */
+  tournament: Tournament | null;
+}
+
+/**
+ * The model of the side: the one of its latest call, as the stream names
+ * it, or, before its first call, the one the tournament gives the side in
+ * this round. In a tournament that alternates roles, the two models swap
+ * sides every round, which the line says in the even rounds.
+ */
+function ModelId({ roundId, side, tournament }: ModelIdProps) {
+  const streamed = useLive(selectAgentModel(roundId, side));
+  const number = useLive(selectRoundNumber(roundId));
+  const tournamentId = useLive(selectRoundTournament(roundId));
+  const config =
+    tournament !== null && tournamentId === tournament.id
+      ? tournament.config
+      : null;
+  const planned =
+    config !== null && number !== null
+      ? modelInRound(config, number, side)
+      : null;
+  const model = streamed ?? planned;
+  const swapped =
+    config !== null && number !== null && swapsInRound(config, number);
 
   return (
     <p className={styles.model}>
-      <VisuallyHidden>{t.model.label}: </VisuallyHidden>
+      <VisuallyHidden>
+        {t.model.label}
+        {messages.punctuation.colon}
+      </VisuallyHidden>
       {model === null ? (
         <>
           <span aria-hidden="true">{t.empty}</span>
@@ -143,19 +172,28 @@ function ModelId({ roundId, side }: SideProps) {
       ) : (
         model
       )}
+      {swapped && <span className={styles.swapped}> · {t.model.swapped}</span>}
     </p>
   );
 }
 
 /**
  * Card of one agent (design/DESIGN.md §6.4, item 2): its name and state, its
- * score and model, its reasoning typed as it arrives (Red's, like its
- * attack, masked until the round is over) and its numbers.
+ * score and model, its activity timeline (every step with its command,
+ * reason, verdict, result, points and cost; Red's, like its attack, masked
+ * until the round is over) and its numbers.
  *
- * Each part subscribes to what it shows: a text delta renders the terminal
- * of its side and nothing else, and nothing of the other card.
+ * Each part subscribes to what it shows: a text delta renders the latest
+ * thought of its side and nothing else, and nothing of the other card.
  */
-export function AgentCard({ side }: { side: Side }) {
+export function AgentCard({
+  side,
+  tournament = null,
+}: {
+  side: Side;
+  /** The latest tournament, which names the players of each round. */
+  tournament?: Tournament | null;
+}) {
   const titleId = useId();
   const roundId = useLive(selectCurrentRoundId);
   const sample = useSampleRound();
@@ -175,10 +213,10 @@ export function AgentCard({ side }: { side: Side }) {
         </div>
         <div className={styles.scoreboard}>
           <SideScore side={side} />
-          <ModelId roundId={roundId} side={side} />
+          <ModelId roundId={roundId} side={side} tournament={tournament} />
         </div>
       </div>
-      <ReasoningTerminal roundId={roundId} side={side} />
+      <ActivityTimeline roundId={roundId} side={side} />
       <AgentStats roundId={roundId} side={side} />
     </Card>
   );

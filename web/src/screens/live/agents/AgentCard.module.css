@@ -1,7 +1,10 @@
-/* Agent card (design/reference/03-live.dc.html): a header with the icon
-   tile, the name, the state line, the score and the model, then the
-   reasoning terminal and the numbers. */
+/* Agent card (design/DESIGN.md §6.4): a header with the icon tile, the
+   name, the state line, the score and the model, then the activity
+   timeline and the numbers. A column, so the timeline takes the room. */
 .card {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
   overflow: hidden;
 }
 
@@ -104,4 +107,9 @@
   font-family: var(--font-mono);
   font-size: 11.5px;
   overflow-wrap: anywhere;
+}
+
+/* "roles swapped", after the model of a round played the other way round. */
+.swapped {
+  color: var(--mu);
 }

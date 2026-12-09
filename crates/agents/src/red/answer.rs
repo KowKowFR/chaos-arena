@@ -263,6 +263,27 @@ pub enum InvalidAnswer {
         /// Every problem found, never empty.
         problems: Vec<Problem>,
     },
+    /// The model asked to observe once observing was over.
+    #[error("the model asked to observe once it could not any more: {why}")]
+    ObservationClosed {
+        /// Why it could not.
+        why: ObservationClosed,
+    },
+}
+
+/// Why Red's observations of a turn are over: the agent runs none after
+/// this, and tells the model to attack.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
+pub enum ObservationClosed {
+    /// Red's tool calls of the round are spent.
+    #[error("its observation calls are spent")]
+    Calls,
+    /// What is left of the turn is kept for the attack.
+    #[error("the end of the turn is kept for the attack")]
+    Time,
+    /// The model observed in as many answers as a turn allows.
+    #[error("it observed in as many answers as a turn allows")]
+    Answers,
 }
 
 /// Reads the input of a [`SUBMIT_ATTACK`] call as an attack that `briefing`
@@ -531,7 +552,41 @@ pub(super) fn correction(invalid: &InvalidAnswer) -> String {
              `{SUBMIT_ATTACK}` again.",
             join(problems)
         ),
+        InvalidAnswer::ObservationClosed { why } => observation_closed(*why, ""),
     }
+}
+
+/// What the model is told about an observation call that was not run because
+/// observing is over: why, then `left` (what is left, when known).
+#[must_use]
+pub(super) fn observation_closed(why: ObservationClosed, left: &str) -> String {
+    let reason = match why {
+        ObservationClosed::Calls => "your observation calls are spent",
+        ObservationClosed::Time => "the rest of your turn is kept for your attack",
+        ObservationClosed::Answers => "you have observed as long as a turn allows",
+    };
+    let mut text = format!(
+        "Not run, it cost nothing: {reason}. Decide now with what you have seen and call \
+         `{SUBMIT_ATTACK}`."
+    );
+    if !left.is_empty() {
+        text.push_str("\n\n");
+        text.push_str(left);
+    }
+    text
+}
+
+/// What the model of a version that observes is told when it called a tool
+/// it does not have: its tools are the observation tools and
+/// [`SUBMIT_ATTACK`]. The call was not sent: the referee would refuse it,
+/// and a refused call costs points.
+#[must_use]
+pub(super) fn unknown_tool_observing(name: &str) -> String {
+    format!(
+        "There is no tool `{name}` for you: nothing was run and it cost nothing. You observe \
+         with `promql`, `pods`, `logs`, `events`, `describe` and `rollout_history`, and you \
+         attack with `{SUBMIT_ATTACK}`."
+    )
 }
 
 /// What the model is told when it called a tool that does not exist.
@@ -968,6 +1023,24 @@ mod tests {
                  bounds, both included. null for a kind that takes none (`bad_config`)."
             )
         );
+    }
+
+    #[test]
+    fn a_closed_observation_says_why_and_to_attack() {
+        assert_eq!(
+            observation_closed(ObservationClosed::Time, "0 of 12 observation calls left."),
+            "Not run, it cost nothing: the rest of your turn is kept for your attack. Decide \
+             now with what you have seen and call `submit_attack`.\n\n0 of 12 observation \
+             calls left."
+        );
+        assert_eq!(
+            correction(&InvalidAnswer::ObservationClosed {
+                why: ObservationClosed::Calls
+            }),
+            "Not run, it cost nothing: your observation calls are spent. Decide now with what \
+             you have seen and call `submit_attack`."
+        );
+        assert!(unknown_tool_observing("restart").starts_with("There is no tool `restart` for you"));
     }
 
     #[test]

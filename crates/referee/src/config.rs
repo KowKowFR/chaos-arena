@@ -15,6 +15,9 @@
 //! | `SLO_MAX_LATENCY_P95_MS` | no       | `150`          | milliseconds, greater than `0`                |
 //! | `API_CREDITS_USD`        | no       |                | US dollars, `0.000001` to `1000000`           |
 //! | `API_CREDITS_SINCE`      | no       |                | RFC 3339 instant, e.g. `2026-12-08T00:00:00Z` |
+//! | `ARENA_SYNC`             | no       | `argocd`       | `argocd`, `off`                               |
+//! | `ARGOCD_NAMESPACE`       | no       | `argocd`       | Kubernetes namespace name                     |
+//! | `ARGOCD_APPLICATION`     | no       | `arena`        | Kubernetes object name                        |
 //!
 //! `TEXT_BATCH_WINDOW_MS` is how long the reasoning text of an agent is
 //! collected before it is stored and streamed as one `agent.text` event
@@ -42,6 +45,12 @@
 //! the API credits count against it (see [`crate::read_api::usage`]). Both
 //! or neither. Without them the usage report has no balance and shows the
 //! credits used in the month alone.
+//!
+//! `ARENA_SYNC` is how the cleanup of a round brings `arena` back to Git
+//! (see [`crate::argocd`]): `argocd` asks Argo CD for a sync of the
+//! application `ARGOCD_APPLICATION` of the namespace `ARGOCD_NAMESPACE` and
+//! waits for it; `off` only logs, for a referee run without Argo CD, and
+//! leaves what Blue changed in place.
 //!
 //! A variable that is set to an empty value counts as not set.
 //!
@@ -77,6 +86,9 @@ const SLO_MAX_ERROR_RATE: &str = "SLO_MAX_ERROR_RATE";
 const SLO_MAX_LATENCY_P95_MS: &str = "SLO_MAX_LATENCY_P95_MS";
 const API_CREDITS_USD: &str = "API_CREDITS_USD";
 const API_CREDITS_SINCE: &str = "API_CREDITS_SINCE";
+const ARENA_SYNC: &str = "ARENA_SYNC";
+const ARGOCD_NAMESPACE: &str = "ARGOCD_NAMESPACE";
+const ARGOCD_APPLICATION: &str = "ARGOCD_APPLICATION";
 
 /// Largest amount `API_CREDITS_USD` accepts, in US dollars: far above any
 /// credits the arena buys, and far below what the web UI reads exactly.
@@ -126,6 +138,22 @@ pub struct Config {
     pub slo_thresholds: SloThresholds,
     /// The prepaid API credits; `None` when neither variable is set.
     pub api_credits: Option<ApiCredits>,
+    /// How `arena` is brought back to Git after a round.
+    pub arena_sync: ArenaSyncConfig,
+}
+
+/// How the cleanup of a round brings `arena` back to Git.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ArenaSyncConfig {
+    /// An Argo CD sync of one application ([`crate::argocd::ArgoCdSync`]).
+    ArgoCd {
+        /// The namespace of Argo CD.
+        namespace: String,
+        /// The application of the target.
+        application: String,
+    },
+    /// No sync: it is only logged ([`crate::engine::LogOnlySync`]).
+    Off,
 }
 
 impl Config {
@@ -185,6 +213,11 @@ impl Config {
             read(&lookup, API_CREDITS_USD)?,
             read(&lookup, API_CREDITS_SINCE)?,
         )?;
+        let arena_sync = parse_arena_sync(
+            read(&lookup, ARENA_SYNC)?,
+            read(&lookup, ARGOCD_NAMESPACE)?,
+            read(&lookup, ARGOCD_APPLICATION)?,
+        )?;
 
         Ok(Self {
             listen_addr,
@@ -196,6 +229,7 @@ impl Config {
             agent_keys,
             slo_thresholds,
             api_credits,
+            arena_sync,
         })
     }
 }
@@ -321,6 +355,58 @@ where
     value
         .parse()
         .map_err(|reason| ConfigError::Invalid { name, reason })
+}
+
+fn parse_arena_sync(
+    mode: Option<String>,
+    namespace: Option<String>,
+    application: Option<String>,
+) -> Result<ArenaSyncConfig, ConfigError> {
+    match mode.as_deref().map(str::to_ascii_lowercase).as_deref() {
+        None | Some("argocd") => Ok(ArenaSyncConfig::ArgoCd {
+            namespace: parse_object_name(
+                ARGOCD_NAMESPACE,
+                namespace
+                    .as_deref()
+                    .unwrap_or(crate::argocd::DEFAULT_NAMESPACE),
+                63,
+            )?,
+            application: parse_object_name(
+                ARGOCD_APPLICATION,
+                application
+                    .as_deref()
+                    .unwrap_or(crate::argocd::DEFAULT_APPLICATION),
+                253,
+            )?,
+        }),
+        Some("off") => Ok(ArenaSyncConfig::Off),
+        Some(_) => Err(ConfigError::Invalid {
+            name: ARENA_SYNC,
+            reason: format!("{:?} is not one of argocd, off", mode.unwrap_or_default()),
+        }),
+    }
+}
+
+/// A Kubernetes name: lowercase letters, digits and `-`, starting and ending
+/// with a letter or a digit, `max` characters at most.
+fn parse_object_name(name: &'static str, value: &str, max: usize) -> Result<String, ConfigError> {
+    let valid = value.len() <= max
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
+        && !value.starts_with('-')
+        && !value.ends_with('-');
+    if valid {
+        Ok(value.to_owned())
+    } else {
+        Err(ConfigError::Invalid {
+            name,
+            reason: format!(
+                "{value:?} is not a Kubernetes name: lowercase letters, digits and `-`, \
+                 {max} characters at most"
+            ),
+        })
+    }
 }
 
 fn parse_listen_addr(value: &str) -> Result<SocketAddr, ConfigError> {
@@ -539,6 +625,57 @@ mod tests {
         );
         assert_eq!(config.slo_thresholds, SloThresholds::default());
         assert_eq!(config.api_credits, None);
+        assert_eq!(
+            config.arena_sync,
+            ArenaSyncConfig::ArgoCd {
+                namespace: "argocd".to_owned(),
+                application: "arena".to_owned(),
+            }
+        );
+    }
+
+    #[test]
+    fn the_sync_of_arena_can_name_another_application_or_be_off() {
+        let config = load(&[
+            ("DATABASE_URL", URL),
+            ("ARGOCD_NAMESPACE", "gitops"),
+            ("ARGOCD_APPLICATION", "arena-staging"),
+        ])
+        .unwrap();
+        assert_eq!(
+            config.arena_sync,
+            ArenaSyncConfig::ArgoCd {
+                namespace: "gitops".to_owned(),
+                application: "arena-staging".to_owned(),
+            }
+        );
+
+        let off = load(&[("DATABASE_URL", URL), ("ARENA_SYNC", "Off")]).unwrap();
+        assert_eq!(off.arena_sync, ArenaSyncConfig::Off);
+    }
+
+    #[test]
+    fn an_invalid_sync_setting_is_rejected() {
+        let reason = invalid_reason(
+            load(&[("DATABASE_URL", URL), ("ARENA_SYNC", "kubectl")]),
+            "ARENA_SYNC",
+        );
+        assert_eq!(reason, "\"kubectl\" is not one of argocd, off");
+
+        for (name, value) in [
+            ("ARGOCD_NAMESPACE", "Argo CD"),
+            ("ARGOCD_NAMESPACE", "-argocd"),
+            ("ARGOCD_APPLICATION", "arena/other"),
+            ("ARGOCD_APPLICATION", "arena-"),
+        ] {
+            let reason = invalid_reason(load(&[("DATABASE_URL", URL), (name, value)]), name);
+            assert!(reason.contains("is not a Kubernetes name"), "{reason}");
+        }
+        let long = "a".repeat(64);
+        invalid_reason(
+            load(&[("DATABASE_URL", URL), ("ARGOCD_NAMESPACE", &long)]),
+            "ARGOCD_NAMESPACE",
+        );
     }
 
     const RED_KEY: &str = "0123456789abcdef0123456789abcdef0123456789abcdef";

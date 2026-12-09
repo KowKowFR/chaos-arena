@@ -226,7 +226,8 @@ mod tests {
                         "memory_stress",
                         "bad_config",
                         "scale_to_zero"
-                    ]
+                    ],
+                    "alternate_roles": false
                 },
                 "status": "stopped",
                 "created_at": "2026-12-07T14:40:00Z",

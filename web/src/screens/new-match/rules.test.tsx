@@ -2,33 +2,34 @@ import { screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 import { answer, fakeApi, sampleAnswers } from "../../api/fakeApi.ts";
+import { messages } from "../../i18n/index.ts";
 import { renderApp } from "../../test/renderApp.tsx";
 import type { ModelCatalogue } from "../../types/index.ts";
 import { catalogueWith, sampleCatalogue } from "./testing.ts";
 
 const FAULTS = [
-  ["Pod killed", "PodChaos"],
-  ["Network latency", "NetworkChaos delay"],
-  ["Packet loss", "NetworkChaos loss"],
-  ["Error responses", "HTTPChaos abort"],
-  ["CPU saturated", "StressChaos CPU"],
-  ["Memory saturated", "StressChaos memory"],
-  ["Bad configuration", "wrong variable"],
-  ["Service stopped", "replicas = 0"],
+  ["Pod tué", "PodChaos"],
+  ["Latence réseau", "NetworkChaos delay"],
+  ["Perte de paquets", "NetworkChaos loss"],
+  ["Réponses en erreur", "HTTPChaos abort"],
+  ["CPU saturé", "StressChaos CPU"],
+  ["Mémoire saturée", "StressChaos mémoire"],
+  ["Mauvaise configuration", "variable erronée"],
+  ["Service arrêté", "replicas = 0"],
 ] as const;
 
-const LAST_FAULT = "At least one fault stays allowed.";
+const LAST_FAULT = "Au moins une panne reste autorisée.";
 
 async function openRules(catalogue: ModelCatalogue = sampleCatalogue()) {
   const api = fakeApi({ ...sampleAnswers(), models: answer.json(catalogue) });
   renderApp("/new-match", { api });
-  await screen.findByRole("region", { name: "Rules" });
+  await screen.findByRole("region", { name: "Règles" });
 }
 
-const rules = () => within(screen.getByRole("region", { name: "Rules" }));
-const rounds = () => within(rules().getByRole("group", { name: "Rounds" }));
+const rules = () => within(screen.getByRole("region", { name: "Règles" }));
+const rounds = () => within(rules().getByRole("group", { name: "Manches" }));
 const faults = () =>
-  within(rules().getByRole("group", { name: "Faults allowed for Red" }));
+  within(rules().getByRole("group", { name: "Pannes autorisées pour Red" }));
 const fault = (name: string) => faults().getByRole("button", { name });
 const pressed = (group: ReturnType<typeof rounds>) =>
   group
@@ -66,13 +67,39 @@ describe("rules of the New match screen", () => {
     expect(rounds().queryAllByRole("button", { pressed: true })).toEqual([]);
   });
 
+  it("swaps the roles of the two models when the switch is pressed, and says why the rounds must be even", async () => {
+    const user = userEvent.setup();
+    await openRules();
+    const swap = rules().getByRole("button", {
+      name: messages.newMatch.rules.alternateRoles.label,
+    });
+
+    expect(swap).toHaveAttribute("aria-pressed", "false");
+    expect(swap).toHaveAccessibleDescription(
+      messages.newMatch.rules.alternateRoles.description,
+    );
+    await user.click(swap);
+    expect(swap).toHaveAttribute("aria-pressed", "true");
+
+    await user.click(rounds().getByRole("button", { name: "5" }));
+    expect(
+      await screen.findByText(
+        messages.newMatch.problems.alternateRolesOddRounds(5),
+      ),
+    ).toBeInTheDocument();
+    await user.click(rounds().getByRole("button", { name: "10" }));
+    expect(
+      screen.queryByText(messages.newMatch.problems.alternateRolesOddRounds(5)),
+    ).not.toBeInTheDocument();
+  });
+
   it("shows the max round duration and Blue's budget of the default configuration, as text", async () => {
     await openRules();
 
-    expect(rules().getByText("Max round duration")).toBeInTheDocument();
+    expect(rules().getByText("Durée max d'une manche")).toBeInTheDocument();
     expect(rules().getByText("10 min")).toBeInTheDocument();
-    expect(rules().getByText("Blue budget")).toBeInTheDocument();
-    expect(rules().getByText("30 calls · 4 actions")).toBeInTheDocument();
+    expect(rules().getByText("Budget de Blue")).toBeInTheDocument();
+    expect(rules().getByText("30 appels · 4 actions")).toBeInTheDocument();
     // Not editable: the design has no control for them.
     expect(rules().queryByRole("textbox")).not.toBeInTheDocument();
     expect(rules().queryByRole("spinbutton")).not.toBeInTheDocument();
@@ -89,7 +116,7 @@ describe("rules of the New match screen", () => {
     );
 
     expect(rules().getByText("90 s")).toBeInTheDocument();
-    expect(rules().getByText("1 call · 0 actions")).toBeInTheDocument();
+    expect(rules().getByText("1 appel · 0 action")).toBeInTheDocument();
   });
 
   it("lists the eight faults, each named and described by its technique, all allowed", async () => {
@@ -108,15 +135,15 @@ describe("rules of the New match screen", () => {
     const user = userEvent.setup();
     await openRules();
 
-    await user.click(fault("Packet loss"));
+    await user.click(fault("Perte de paquets"));
 
-    expect(fault("Packet loss")).toHaveAttribute("aria-pressed", "false");
+    expect(fault("Perte de paquets")).toHaveAttribute("aria-pressed", "false");
     expect(rules().getByText("7 / 8")).toBeInTheDocument();
 
-    fault("Packet loss").focus();
+    fault("Perte de paquets").focus();
     await user.keyboard(" ");
 
-    expect(fault("Packet loss")).toHaveAttribute("aria-pressed", "true");
+    expect(fault("Perte de paquets")).toHaveAttribute("aria-pressed", "true");
     expect(rules().getByText("8 / 8")).toBeInTheDocument();
   });
 
@@ -127,7 +154,7 @@ describe("rules of the New match screen", () => {
       await user.click(fault(label));
     }
 
-    const last = fault("Pod killed");
+    const last = fault("Pod tué");
     expect(rules().getByText("1 / 8")).toBeInTheDocument();
     expect(last).toHaveAttribute("aria-pressed", "true");
     expect(last).toHaveAttribute("aria-disabled", "true");
@@ -144,7 +171,7 @@ describe("rules of the New match screen", () => {
     expect(last).toHaveAttribute("aria-pressed", "true");
     expect(last).toHaveFocus();
 
-    await user.click(fault("Service stopped"));
+    await user.click(fault("Service arrêté"));
 
     expect(rules().getByText("2 / 8")).toBeInTheDocument();
     expect(last).not.toHaveAttribute("aria-disabled");
@@ -161,7 +188,7 @@ describe("rules of the New match screen", () => {
         .getAllByRole("button", { pressed: true })
         .map((button) => button.getAttribute("aria-labelledby"))
         .map((id) => document.getElementById(id ?? "")?.textContent),
-    ).toEqual(["Pod killed", "Error responses"]);
+    ).toEqual(["Pod tué", "Réponses en erreur"]);
     expect(rules().getByText("2 / 8")).toBeInTheDocument();
   });
 });

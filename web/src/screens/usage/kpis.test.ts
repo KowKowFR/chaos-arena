@@ -8,21 +8,21 @@ const [roundReport, tournamentReport, monthReport] =
 
 describe("periodLine", () => {
   it("says which round, and whether it is still played", () => {
-    expect(periodLine(roundReport)).toBe("Round 03 · in progress");
+    expect(periodLine(roundReport)).toBe("Manche 03 · en cours");
 
     const [summary] = roundReport.rounds;
     const over: UsageReport = {
       ...roundReport,
       rounds: [{ ...summary, round: { ...summary.round, phase: "finished" } }],
     };
-    expect(periodLine(over)).toBe("Round 03 · finished");
+    expect(periodLine(over)).toBe("Manche 03 · terminé");
     expect(periodLine({ ...roundReport, rounds: [] })).toBe(
-      "No round played yet",
+      "Aucune manche jouée pour l'instant",
     );
   });
 
   it("counts the rounds of the tournament and says where it stands", () => {
-    expect(periodLine(tournamentReport)).toBe("3 of 20 rounds · in progress");
+    expect(periodLine(tournamentReport)).toBe("3 manches sur 20 · en cours");
 
     const tournament = tournamentReport.tournament;
     if (tournament === null) {
@@ -32,30 +32,34 @@ describe("periodLine", () => {
       ...tournamentReport,
       tournament: { ...tournament, status: "finished" },
     };
-    expect(periodLine(finished)).toBe("3 of 20 rounds · finished");
+    expect(periodLine(finished)).toBe("3 manches sur 20 · terminé");
     expect(periodLine({ ...tournamentReport, tournament: null })).toBe(
-      "No tournament played yet",
+      "Aucun tournoi joué pour l'instant",
     );
   });
 
   it("counts the tournaments and rounds of the month", () => {
-    expect(periodLine(monthReport)).toBe("0 tournaments · 0 rounds");
+    expect(periodLine(monthReport)).toBe("0 tournoi · 0 manche");
     expect(
       periodLine({ ...monthReport, tournament_count: 1, round_count: 1 }),
-    ).toBe("1 tournament · 1 round");
+    ).toBe("1 tournoi · 1 manche");
   });
 });
 
 describe("costLine", () => {
   it("splits the cost between the sides", () => {
-    expect(costLine(tournamentReport)).toBe("Red $0.05 · Blue $0.22");
-    expect(costLine(monthReport)).toBe("No model call yet");
+    expect(costLine(tournamentReport)).toBe(
+      "Red 0,05\u00a0$ · Blue 0,22\u00a0$",
+    );
+    expect(costLine(monthReport)).toBe("Aucun appel de modèle pour l'instant");
   });
 });
 
 describe("perWinLine", () => {
   it("says when no round was resolved", () => {
-    expect(perWinLine(tournamentReport)).toBe("Blue, average over the period");
-    expect(perWinLine(roundReport)).toBe("No round resolved yet");
+    expect(perWinLine(tournamentReport)).toBe("Blue, moyenne sur la période");
+    expect(perWinLine(roundReport)).toBe(
+      "Aucune manche résolue pour l'instant",
+    );
   });
 });

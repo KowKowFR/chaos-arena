@@ -14,9 +14,9 @@ const MODELS = [
   "Local model (Ollama)",
 ];
 
-const API_NOTE = /^Recommended for the arena/;
-const SESSION_NOTE = /^Easy to set up, but a 20-round tournament/;
-const OLLAMA_NOTE = /^Useful in development/;
+const API_NOTE = /^Recommandé pour l'arène/;
+const SESSION_NOTE = /^Simple à mettre en place, mais un tournoi de 20 manches/;
+const OLLAMA_NOTE = /^Utile en développement/;
 
 /**
  * Opens the screen inside the real shell, with a referee that serves
@@ -25,18 +25,18 @@ const OLLAMA_NOTE = /^Useful in development/;
 async function openNewMatch(catalogue: ModelCatalogue = sampleCatalogue()) {
   const api = fakeApi({ ...sampleAnswers(), models: answer.json(catalogue) });
   renderApp("/new-match", { api });
-  await screen.findByRole("region", { name: "Red · attack" });
+  await screen.findByRole("region", { name: "Red · attaque" });
 }
 
 /** A catalogue where the referee can use every connection. */
 const everyConnection = () =>
   catalogueWith({ available: { local_ollama: true } });
 
-const red = () => within(screen.getByRole("region", { name: "Red · attack" }));
+const red = () => within(screen.getByRole("region", { name: "Red · attaque" }));
 const blue = () =>
-  within(screen.getByRole("region", { name: "Blue · defence" }));
+  within(screen.getByRole("region", { name: "Blue · défense" }));
 const connection = () =>
-  within(screen.getByRole("region", { name: "Claude connection" }));
+  within(screen.getByRole("region", { name: "Connexion Claude" }));
 
 type Region = ReturnType<typeof red>;
 
@@ -50,7 +50,7 @@ const selected = (region: Region) =>
         document.getElementById(radio.getAttribute("aria-labelledby") ?? "")
           ?.textContent,
     );
-const kind = (region: Region, name: "AI" | "Baseline") =>
+const kind = (region: Region, name: "IA" | "Référence") =>
   region.getByRole("button", { name });
 
 describe("NewMatchPage", () => {
@@ -58,10 +58,10 @@ describe("NewMatchPage", () => {
     await openNewMatch();
 
     expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
-    expect(screen.getByText("Set up the matchup")).toBeInTheDocument();
+    expect(screen.getByText("Composer l'affiche")).toBeInTheDocument();
     expect(
       screen.getByText(
-        "Pick the brain of each side, the Claude connection and the rules.",
+        "Choisissez le cerveau de chaque camp, la connexion Claude et les règles.",
       ),
     ).toBeInTheDocument();
   });
@@ -70,8 +70,8 @@ describe("NewMatchPage", () => {
     await openNewMatch();
 
     for (const side of [red(), blue()]) {
-      expect(kind(side, "AI")).toHaveAttribute("aria-pressed", "true");
-      expect(kind(side, "Baseline")).toHaveAttribute("aria-pressed", "false");
+      expect(kind(side, "IA")).toHaveAttribute("aria-pressed", "true");
+      expect(kind(side, "Référence")).toHaveAttribute("aria-pressed", "false");
       expect(radioCount(side)).toBe(5);
     }
     expect(selected(red())).toEqual(["Claude Sonnet 5.5"]);
@@ -89,34 +89,34 @@ describe("NewMatchPage", () => {
     expect(
       blue().getByRole("radio", { name: "Claude Opus 5.5" }),
     ).toHaveAccessibleDescription(
-      "Recommended for Blue The most reliable for multi-step investigations Speed 1 of 3",
+      "Recommandé pour Blue Le plus fiable pour les investigations en plusieurs étapes Vitesse 1 sur 3",
     );
     expect(
       red().getByRole("radio", { name: "Claude Haiku 5.5" }),
     ).toHaveAccessibleDescription(
-      "Fastest Answers in a few seconds, shorter reasoning Speed 3 of 3",
+      "Le plus rapide Répond en quelques secondes, raisonnement plus court Vitesse 3 sur 3",
     );
     expect(
       red().getByRole("radio", { name: "Local model (Ollama)" }),
     ).toHaveAccessibleDescription(
-      "Offline Free, but less reliable tool calls Not offered on Plan API credits Speed 1 of 3",
+      "Hors ligne Gratuit, mais appels d'outils moins fiables Non proposé sur Crédits API du forfait Vitesse 1 sur 3",
     );
   });
 
   it("names the controls of each side after the side", async () => {
     await openNewMatch();
 
-    expect(red().getByRole("group", { name: "Red player" })).toContainElement(
-      kind(red(), "AI"),
+    expect(red().getByRole("group", { name: "Joueur Red" })).toContainElement(
+      kind(red(), "IA"),
     );
-    expect(blue().getByRole("group", { name: "Blue player" })).toContainElement(
-      kind(blue(), "Baseline"),
+    expect(blue().getByRole("group", { name: "Joueur Blue" })).toContainElement(
+      kind(blue(), "Référence"),
     );
     expect(
-      red().getByRole("radiogroup", { name: "Red · attack Model" }),
+      red().getByRole("radiogroup", { name: "Red · attaque Modèle" }),
     ).toBeInTheDocument();
     expect(
-      blue().getByRole("radiogroup", { name: "Blue · defence Model" }),
+      blue().getByRole("radiogroup", { name: "Blue · défense Modèle" }),
     ).toBeInTheDocument();
   });
 
@@ -125,12 +125,12 @@ describe("NewMatchPage", () => {
 
     expect(
       red().getByText(
-        "An AI picks the fault that will hurt the most and justifies its choice.",
+        "Une IA choisit la panne qui fera le plus mal et justifie son choix.",
       ),
     ).toBeInTheDocument();
     expect(
       blue().getByText(
-        "The on-call agent under evaluation: it investigates through tool calls and files a diagnosis.",
+        "L'agent d'astreinte évalué : il enquête par appels d'outils et rend un diagnostic.",
       ),
     ).toBeInTheDocument();
   });
@@ -148,7 +148,7 @@ describe("NewMatchPage", () => {
     const user = userEvent.setup();
     await openNewMatch();
 
-    kind(blue(), "Baseline").focus();
+    kind(blue(), "Référence").focus();
     await user.tab();
     expect(
       blue().getByRole("radio", { name: "Claude Opus 5.5" }),
@@ -167,44 +167,50 @@ describe("NewMatchPage", () => {
     // The list is one Tab stop: the next one is the connection card.
     await user.tab();
     expect(
-      connection().getByRole("radio", { name: "Plan API credits" }),
+      connection().getByRole("radio", { name: "Crédits API du forfait" }),
     ).toHaveFocus();
   });
 
   it("switches Red to its baseline: the random Red replaces the model list", async () => {
     await openNewMatch();
 
-    await userEvent.click(kind(red(), "Baseline"));
+    await userEvent.click(kind(red(), "Référence"));
 
-    expect(kind(red(), "Baseline")).toHaveAttribute("aria-pressed", "true");
-    expect(kind(red(), "AI")).toHaveAttribute("aria-pressed", "false");
-    expect(selected(red())).toEqual(["Random Red"]);
+    expect(kind(red(), "Référence")).toHaveAttribute("aria-pressed", "true");
+    expect(kind(red(), "IA")).toHaveAttribute("aria-pressed", "false");
+    expect(selected(red())).toEqual(["Red aléatoire"]);
     expect(radioCount(red())).toBe(1);
     expect(
-      red().getByRole("radio", { name: "Random Red" }),
-    ).toHaveAccessibleDescription("Baseline Draws a fault at random");
+      red().getByRole("radio", { name: "Red aléatoire" }),
+    ).toHaveAccessibleDescription("Référence Tire une panne au hasard");
     expect(
-      red().getByRole("radiogroup", { name: "Red · attack Baseline opponent" }),
+      red().getByRole("radiogroup", {
+        name: "Red · attaque Adversaire de référence",
+      }),
     ).toBeInTheDocument();
     expect(
-      red().getByText("Baseline opponent to measure the value of Red AI."),
+      red().getByText(
+        "Adversaire de référence pour mesurer l'apport de Red IA.",
+      ),
     ).toBeInTheDocument();
     // Blue is untouched.
-    expect(kind(blue(), "AI")).toHaveAttribute("aria-pressed", "true");
+    expect(kind(blue(), "IA")).toHaveAttribute("aria-pressed", "true");
     expect(radioCount(blue())).toBe(5);
   });
 
   it("switches Blue to its baseline: the runbook replaces the model list", async () => {
     await openNewMatch();
 
-    await userEvent.click(kind(blue(), "Baseline"));
+    await userEvent.click(kind(blue(), "Référence"));
 
     expect(selected(blue())).toEqual(["Blue runbook"]);
     expect(
       blue().getByRole("radio", { name: "Blue runbook" }),
-    ).toHaveAccessibleDescription("Baseline Fixed-rule script, no AI");
+    ).toHaveAccessibleDescription("Référence Script à règles fixes, sans IA");
     expect(
-      blue().getByText("Baseline opponent to measure the value of Blue AI."),
+      blue().getByText(
+        "Adversaire de référence pour mesurer l'apport de Blue IA.",
+      ),
     ).toBeInTheDocument();
     expect(radioCount(red())).toBe(5);
   });
@@ -213,8 +219,8 @@ describe("NewMatchPage", () => {
     await openNewMatch();
     await userEvent.click(red().getByText("Claude Haiku 5.5"));
 
-    await userEvent.click(kind(red(), "Baseline"));
-    await userEvent.click(kind(red(), "AI"));
+    await userEvent.click(kind(red(), "Référence"));
+    await userEvent.click(kind(red(), "IA"));
 
     expect(radioCount(red())).toBe(5);
     expect(selected(red())).toEqual(["Claude Haiku 5.5"]);
@@ -224,13 +230,13 @@ describe("NewMatchPage", () => {
     const user = userEvent.setup();
     await openNewMatch();
 
-    kind(red(), "AI").focus();
+    kind(red(), "IA").focus();
     await user.tab();
-    expect(kind(red(), "Baseline")).toHaveFocus();
+    expect(kind(red(), "Référence")).toHaveFocus();
     await user.keyboard("{Enter}");
 
-    expect(selected(red())).toEqual(["Random Red"]);
-    expect(kind(red(), "Baseline")).toHaveFocus();
+    expect(selected(red())).toEqual(["Red aléatoire"]);
+    expect(kind(red(), "Référence")).toHaveFocus();
   });
 
   it("opens on the recommended connection mode and its note", async () => {
@@ -241,7 +247,7 @@ describe("NewMatchPage", () => {
         .getAllByRole("radio")
         .map((radio) => radio.getAttribute("value")),
     ).toEqual(["api_credits", "claude_code_session", "local_ollama"]);
-    expect(selected(connection())).toEqual(["Plan API credits"]);
+    expect(selected(connection())).toEqual(["Crédits API du forfait"]);
     expect(connection().getByText(API_NOTE)).toBeInTheDocument();
     expect(connection().queryByText(SESSION_NOTE)).not.toBeInTheDocument();
     expect(connection().queryByText(OLLAMA_NOTE)).not.toBeInTheDocument();
@@ -251,21 +257,21 @@ describe("NewMatchPage", () => {
     await openNewMatch(everyConnection());
 
     expect(
-      connection().getByRole("radio", { name: "Plan API credits" }),
+      connection().getByRole("radio", { name: "Crédits API du forfait" }),
     ).toHaveAccessibleDescription(
-      "Max and Ultra include monthly API credits ($100 on Max). Console API key linked to the plan.",
+      "Max et Ultra incluent des crédits API mensuels (100 $ sur Max). Clé API Console liée au forfait.",
     );
     expect(
       connection().getByRole("radio", {
-        name: "Claude Code session (claude -p)",
+        name: "Session Claude Code (claude -p)",
       }),
     ).toHaveAccessibleDescription(
-      "Signed in with your account: every call counts against the plan limits (5-hour session and weekly).",
+      "Connecté avec votre compte : chaque appel compte dans les limites du forfait (session de 5 heures et hebdomadaire).",
     );
     expect(
-      connection().getByRole("radio", { name: "Local Ollama" }),
+      connection().getByRole("radio", { name: "Ollama en local" }),
     ).toHaveAccessibleDescription(
-      "No account needed. Handy for developing without spending anything.",
+      "Aucun compte requis. Pratique pour développer sans rien dépenser.",
     );
   });
 
@@ -273,13 +279,13 @@ describe("NewMatchPage", () => {
     const user = userEvent.setup();
     await openNewMatch(everyConnection());
 
-    await user.click(connection().getByText("Local Ollama"));
-    expect(selected(connection())).toEqual(["Local Ollama"]);
+    await user.click(connection().getByText("Ollama en local"));
+    expect(selected(connection())).toEqual(["Ollama en local"]);
     expect(connection().getByText(OLLAMA_NOTE)).toBeInTheDocument();
     expect(connection().queryByText(API_NOTE)).not.toBeInTheDocument();
 
     await user.keyboard("{ArrowLeft}");
-    expect(selected(connection())).toEqual(["Claude Code session (claude -p)"]);
+    expect(selected(connection())).toEqual(["Session Claude Code (claude -p)"]);
     expect(connection().getByText(SESSION_NOTE)).toBeInTheDocument();
     expect(connection().queryByText(OLLAMA_NOTE)).not.toBeInTheDocument();
   });
@@ -296,17 +302,19 @@ describe("NewMatchPage", () => {
   it("says the account is connected when the referee can use the connection", async () => {
     await openNewMatch();
 
-    expect(connection().getByText("Account connected")).toBeInTheDocument();
-    expect(connection().queryByText("Sample data")).not.toBeInTheDocument();
+    expect(connection().getByText("Compte connecté")).toBeInTheDocument();
+    expect(
+      connection().queryByText("Données d'exemple"),
+    ).not.toBeInTheDocument();
   });
 
   it("keeps the choices of the sides when the connection mode changes", async () => {
     await openNewMatch();
-    await userEvent.click(kind(blue(), "Baseline"));
+    await userEvent.click(kind(blue(), "Référence"));
     await userEvent.click(red().getByText("Claude Haiku 5.5"));
 
     await userEvent.click(
-      connection().getByText("Claude Code session (claude -p)"),
+      connection().getByText("Session Claude Code (claude -p)"),
     );
 
     expect(selected(blue())).toEqual(["Blue runbook"]);

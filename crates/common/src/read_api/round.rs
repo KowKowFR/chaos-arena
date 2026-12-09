@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::UsageBySide;
+use super::{RoundPlayers, UsageBySide};
 use crate::wire::wire_names;
 use crate::{Attack, DiagnosisOutcome, GradedDiagnosis, Phase, Round};
 
@@ -103,7 +103,8 @@ impl RoundOutcome {
 ///   "recovery_ms": null,
 ///   "diagnoses": [],
 ///   "useless_actions": 1,
-///   "usage": { "red": { "...": "..." }, "blue": { "...": "..." }, "total": { "...": "..." } }
+///   "usage": { "red": { "...": "..." }, "blue": { "...": "..." }, "total": { "...": "..." } },
+///   "players": { "red": { "kind": "ai", "...": "..." }, "blue": { "kind": "ai", "...": "..." } }
 /// }
 /// ```
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -135,6 +136,13 @@ pub struct RoundSummary {
     pub useless_actions: u32,
     /// The model calls made for the round.
     pub usage: UsageBySide,
+    /// Who played each side of the round, as the referee recorded it when
+    /// it opened the round: in a tournament that
+    /// [alternates roles](super::TournamentConfig::alternate_roles), the two
+    /// models swap sides every round. `null` for a round recorded before the
+    /// referee kept it; its players are then those of the configuration
+    /// ([`TournamentConfig::players_in_round`](super::TournamentConfig::players_in_round)).
+    pub players: Option<RoundPlayers>,
 }
 
 impl RoundSummary {
@@ -228,6 +236,10 @@ mod tests {
     fn running_round_json() {
         let running = samples::running_round();
         let usage = serde_json::to_value(running.usage).unwrap();
+        let players = json!({
+            "red": { "kind": "ai", "model": "claude-sonnet-5-5", "connection": "api_credits" },
+            "blue": { "kind": "ai", "model": "claude-opus-5-5", "connection": "api_credits" }
+        });
 
         assert_json(
             &running,
@@ -249,7 +261,8 @@ mod tests {
                 "recovery_ms": null,
                 "diagnoses": [],
                 "useless_actions": 0,
-                "usage": usage
+                "usage": usage,
+                "players": players
             }),
         );
     }
@@ -258,6 +271,7 @@ mod tests {
     fn finished_round_json() {
         let lost = samples::lost_round();
         let usage = serde_json::to_value(lost.usage).unwrap();
+        let players = serde_json::to_value(&lost.players).unwrap();
 
         assert_json(
             &lost,
@@ -297,7 +311,8 @@ mod tests {
                     }
                 ],
                 "useless_actions": 1,
-                "usage": usage
+                "usage": usage,
+                "players": players
             }),
         );
     }

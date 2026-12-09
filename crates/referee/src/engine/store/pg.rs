@@ -2,7 +2,7 @@
 
 use async_trait::async_trait;
 use common::agent_api::{IdempotencyKey, PastAttack};
-use common::read_api::Tournament;
+use common::read_api::{RoundPlayers, Tournament};
 use common::{
     Attack, Event, FaultKind, Phase, Round, RoundId, Score, Side, Timestamp, ToolVerdict,
     TournamentId,
@@ -105,8 +105,12 @@ impl GameStore for PgGameStore {
         Ok(rounds::find_stored(&self.pool, id).await?)
     }
 
-    async fn open_round(&self, round: &Round) -> Result<(), StoreError> {
-        Ok(rounds::insert(&self.pool, round).await?)
+    async fn open_round(&self, round: &Round, players: &RoundPlayers) -> Result<(), StoreError> {
+        let mut tx = self.pool.begin().await.map_err(DbError::from)?;
+        rounds::insert(&mut *tx, round).await?;
+        rounds::record_players(&mut *tx, round.id, players).await?;
+        tx.commit().await.map_err(DbError::from)?;
+        Ok(())
     }
 
     async fn set_phase(

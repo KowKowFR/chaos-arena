@@ -6,30 +6,30 @@
  * a `day` point is one UTC day and the month of the budget is the UTC
  * calendar month.
  */
-import { messages } from "../../i18n/index.ts";
+import { locale, messages } from "../../i18n/index.ts";
 import type { LlmUsage, Tournament } from "../../types/index.ts";
 
 const t = messages.usage;
 
-const COMPACT = new Intl.NumberFormat("en-US", {
+const COMPACT = new Intl.NumberFormat(locale, {
   notation: "compact",
   maximumSignificantDigits: 2,
 });
-const DAY = new Intl.DateTimeFormat("en-US", {
+const DAY = new Intl.DateTimeFormat(locale, {
   month: "short",
   day: "numeric",
   timeZone: "UTC",
 });
-const LONG_DAY = new Intl.DateTimeFormat("en-US", {
+const LONG_DAY = new Intl.DateTimeFormat(locale, {
   month: "long",
   day: "numeric",
   timeZone: "UTC",
 });
-const MONTH = new Intl.DateTimeFormat("en-US", {
+const MONTH = new Intl.DateTimeFormat(locale, {
   month: "long",
   timeZone: "UTC",
 });
-const TIME = new Intl.DateTimeFormat("en-US", {
+const TIME = new Intl.DateTimeFormat(locale, {
   hour: "2-digit",
   minute: "2-digit",
   second: "2-digit",

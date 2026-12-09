@@ -43,7 +43,7 @@ An agent acts only on its turn. The referee is waiting for Red in `attack` and f
 | Phase | Red may | Blue may |
 | --- | --- | --- |
 | `open` | watch, send text, report usage | watch, send text, report usage |
-| `attack` | read its briefing, attack, send text, report usage | watch, send text, report usage |
+| `attack` | read its briefing, observe with its tools, attack, send text, report usage | watch, send text, report usage |
 | `in_progress` | watch, send text, report usage | call tools, declare, send text, report usage |
 | `recovering` | watch, send text, report usage | watch, send text, report usage |
 | `finished` | watch, report usage | watch, report usage |
@@ -92,7 +92,8 @@ Response, `CurrentRound`:
       "calls": { "used": 0, "limit": 30 },
       "actions": { "used": 0, "limit": 4 },
       "diagnoses": { "used": 0, "limit": 3 }
-    }
+    },
+    "player": { "kind": "ai", "model": "claude-opus-5-5", "connection": "api_credits" }
   }
 }
 ```
@@ -105,8 +106,11 @@ Response, `CurrentRound`:
 | `status.round.score` | `{ "red": 0, "blue": 0 }` until the round is finished, for both sides; its final score once it is |
 | `status.phase_deadline` | When the phase times out and the round ends. `null` once the round is finished |
 | `status.budget` | What the calling side has used in this round, so that an agent restarted in the middle of a round resumes without overspending |
+| `status.player` | Who plays the calling side in this round, from the configuration of the round's tournament (`TournamentConfig::players_in_round`: in a tournament that alternates roles, the two models swap sides every round): `{"kind": "ai", "model", "connection"}` for a model, `{"kind": "random", "seed"}` for Red's baseline, `{"kind": "runbook"}` for Blue's (the JSON of `RedPlayer` and `BluePlayer` of `common::read_api`, `agent_api::Player` in Rust). Only the calling side's own player, never the other side's. `null`, or left out by an older referee, when the referee does not tell |
 
 Nothing here reveals Red's attack, whichever side asks.
+
+**The model of the round.** An agent plays each round with the model `status.player` names, on its connection, and logs which one. It falls back to the model of its own configuration (`RED_MODEL`, `BLUE_MODEL`) only when `player` is `null`. The agents keep the model of the previous round while the next one names the same model on the same connection, so the prompt cache (M4-15) carries over; a round with another model starts a cache of its own. A model the agents cannot serve (`claude_code_session`, a model its connection does not offer, no key for `api_credits`), and a baseline, which the model agents do not play, are logged at ERROR for that round, which is played without a model: Red's fallback draws the attack, Blue sends nothing and the round times out. The next round is tried afresh; the process does not restart for it. An Ollama that does not answer shows as failed model calls of the round. The usage records name the model each call was made with, so the Results and Usage screens show the model that played.
 
 **Why no live score.** The score of a round moves while it is played (`docs/scoring.md`), and it follows from the answer sheet: a useless action costs Blue at once, and a `partial` declaration that names the right service brings Blue the points of the detection, while one that names the right kind does not. An agent that read the score so far would learn whether an action addressed the cause and which half of a `partial` was right, which its grades never say. So the referee serves a zero score to both sides until the round is finished (`engine::Snapshot::current`); spectators get the live score from the stream (`score.updated`), which never reaches an agent.
 
@@ -186,7 +190,7 @@ The checks are made in that order and the first one that fails is the reason.
 
 ## `POST /agents/rounds/{id}/tools`
 
-One tool call (M3-07, M3-08, M3-09). The caller's turn only. The body is a `ToolRequest`:
+One tool call (M3-07, M3-08, M3-09). The caller's turn only: Red's observations in `attack`, before its attack, and Blue's calls in `in_progress`. The body is a `ToolRequest`:
 
 ```json
 { "tool": "logs", "args": { "service": "tasks", "lines": 50 } }
@@ -244,7 +248,7 @@ A service is `"gateway"`, `"tasks"` or `"notifier"`. A `?` marks an optional arg
 
 ### Guardrails
 
-Red has no tool in this version: every tool call with Red's key is refused with `tool_not_allowed`. Blue's allow-list is the eleven tools above.
+Red's allow-list is the six observation tools (`promql`, `pods`, `logs`, `events`, `describe`, `rollout_history`): Red may look at the cluster in its own turn, the `attack` phase, before it attacks, on a budget of 12 calls. An action or a `declare` with Red's key is refused with `tool_not_allowed`. Blue's allow-list is the eleven tools above. Both sides go through the same executor and the same secrecy filters: Red sees the target application, never the objects the referee creates (the Chaos Mesh objects and their events, of this round or of an earlier one). Red's turn ends with its attack, so Red never observes the fault it applied.
 
 The referee checks a call in this order, and the first check that fails is the reason of the refusal:
 
@@ -478,8 +482,8 @@ The round engine (`crates/referee/src/engine/`) implements `GET /agents/rounds/c
 | --- | --- | --- |
 | Keys | `RED_AGENT_KEY` and `BLUE_AGENT_KEY` from the environment (the secret `agent-keys` of `arena-deploy`), at least 32 printable characters, different, compared in constant time. Without them every request is `unauthorized`. They do not change per tournament | `config.rs`, `auth.rs` |
 | Held requests | `wait_ms` is capped at 25 s, under the 30 s the client waits on top of it; a shutdown answers them at once | `engine/settings.rs` |
-| Phase timeouts | `max_round_duration_ms` of the tournament split in tenths: 1 for `open`, 1 for `attack`, 5 for `in_progress`, the rest for `recovering` (1, 1, 5 and 3 minutes for ten) | `engine::settings::round_config` |
-| Red's budget | 30 calls, no action, no diagnosis: Red has no tool | `engine/settings.rs` |
+| Phase timeouts | `max_round_duration_ms` of the tournament split in tenths: 1 for `open`, 2 for `attack`, 5 for `in_progress`, the rest for `recovering` (1, 2, 5 and 2 minutes for ten). Red's phase has two tenths because Red observes the cluster before it attacks; the tenth comes from `recovering`, which only waits for the SLOs to come back once the fault is lifted (about 40 s) | `engine::settings::round_config` |
+| Red's budget | 12 observation calls, no action, no diagnosis. A sweep of the three services fits (`pods`, `events`, a `promql` per service, the `logs` of each, a `describe` or two), and so does the time: a call answers in a second or two and a model answer takes 5 to 15 s, so a Red that reads the results between two batches of calls gets four to six answers in its two minutes | `engine::settings::RED_CALL_BUDGET` |
 | `cluster_state` | The ready and desired replicas of each service, then the last reading of the gateway error rate and p95 | `engine::rules::cluster_state` |
 | Intensity | An attack without intensity on a kind that takes one is refused (`invalid_intensity`): the default intensity of the catalogue is not applied to Red | `engine::rules::AttackRules` |
 | Same kind twice | Refused (`kind_unavailable`), unless the tournament allows a single kind of fault: it is then played every round | `engine::rules::AttackRules` |
@@ -506,10 +510,10 @@ What each side can learn:
 
 | | Red | Blue |
 | --- | --- | --- |
-| `GET /agents/rounds/current` | The round (number, phase, deadline, winner and score once finished), its own budget | The same, its own budget |
+| `GET /agents/rounds/current` | The round (number, phase, deadline, winner and score once finished), its own budget, its own player | The same, its own budget and its own player |
 | Briefing | The catalogue with what it may choose, the replicas of each service and the last SLO reading, its attacks in the finished rounds of the tournament with Blue's last grade and the winner | Nothing: `wrong_side` |
 | Attack | Its verdict | Nothing: `wrong_side` |
-| Tools | `tool_not_allowed` for every call, and its budget | The verdict, the output of the target application (never the objects the referee creates), the grade of a `declare`, and its budget |
+| Tools | In `attack`: the output of the observation tools on the target application (never the objects the referee creates), `tool_not_allowed` for an action or a `declare`, and its budget | The verdict, the output of the target application (never the objects the referee creates), the grade of a `declare`, and its budget |
 | Diagnosis | Nothing: `wrong_side` | The verdict, the grade (`correct`, `partial`, `wrong`) and its budget |
 | Text | The highest number of its own chunks the referee accepted in the round | The same |
 | Usage | Nothing: `204`, whatever the phase | The same |
@@ -519,16 +523,16 @@ Nothing an agent can call reads the answer sheet, the faults the referee applied
 
 ## Open points
 
-Nothing below is decided by the roadmap; the [referee's choices](#in-the-referee) settle points 4, 5, 12 and 14 for now, the tool executor settles point 13 (100 lines, at most 500; the pod in the worst state, or for `previous` the one that restarted most), and prompt caching (M4-15) settles point 17. The referee implements points 8, 10 and 11 as written. The contract carries each of them as data the referee fills, or leaves it out, and none of the numbers in the examples is a decision.
+Nothing below is decided by the roadmap; point 1 is settled by the contract itself, the [referee's choices](#in-the-referee) settle points 4, 5, 12 and 14 for now, the tool executor settles point 13 (100 lines, at most 500; the pod in the worst state, or for `previous` the one that restarted most), and prompt caching (M4-15) settles point 17. The referee implements points 8, 10 and 11 as written. The contract carries each of them as data the referee fills, or leaves it out, and none of the numbers in the examples is a decision.
 
-1. **How an agent learns what to play.** The tournament configuration chooses, per side, a model or a baseline (M5-06, M6-02). Nothing says how the agents process learns it. `CurrentRound` does not carry it, and the read API that serves the configuration is on the referee's port 8080, which the network policies close to the agents. Until the contract carries it, the agents process reads the model of its side from its environment (`RED_MODEL`, `BLUE_MODEL`, see `agents::process::config`), with the players of the default configuration as defaults: a tournament with other players needs the agents' Deployments changed. Proposal: add the side's player (`RedPlayer` or `BluePlayer` of `common::read_api`) to `RoundStatus`.
+1. **How an agent learns what to play.** Settled (#187): `RoundStatus.player` carries the calling side's own player, which the referee fills from the configuration of the round's tournament (`engine::Snapshot::current`), and the agents play the model it names round by round. `RED_MODEL` and `BLUE_MODEL` are fallbacks for a status without a player. See [`GET /agents/rounds/current`](#get-agentsroundscurrent).
 2. **The constants of the game for the prompts.** Blue's prompt needs the SLO thresholds, the name of the per-service latency series, the time Blue has and the scoring table as text. This API serves none of them. Proposal: a `GET /agents/rules` once M2-12 and M3-11 have fixed them, or the agents' own configuration. The agents process does the latter for now: `SLO_MAX_ERROR_RATE` and `SLO_MAX_LATENCY_P95_MS` with the referee's names and defaults, `BLUE_ROUND_TIME_LIMIT_MS`, `BLUE_SERVICE_LATENCY_SERIES`, and `BLUE_SCORING_TABLE`, whose default is the text of the referee's default table, kept equal to it by a test through `docs/scoring.md`. A table chosen per tournament would need the endpoint.
 3. **The scoring table** (M3-11). Not part of this API. In particular it does not say whether a refused call, a `partial` or an unused attempt costs points.
-4. **The per-phase timeouts.** The state machine has defaults (1, 1, 5 and 3 minutes) that it documents as its own choice. The API only carries `phase_deadline`.
+4. **The per-phase timeouts.** The state machine has defaults (1, 2, 5 and 2 minutes) that it documents as its own choice. The API only carries `phase_deadline`.
 5. **What `cluster_state` contains for Red.** Free text here. It could become a structure (pods per service, last SLO sample) once someone decides what Red should see.
 6. **The fault bounds and units** (M3-05). `IntensityBounds` carries whatever the catalogue says; whether every kind may hit every service is carried by `targets`.
 7. **What Red's history contains.** Here: the attack, the grade of Blue's last diagnosis and the winner. Whether Red should also see the scores or Blue's time to diagnose is open.
-8. **Tools for Red.** None in this version, so "Red cannot call Blue tools" is "Red can call no tool". If Red gets observation tools later, only its allow-list changes.
+8. **Tools for Red.** The observation tools, in Red's own turn, on a budget of its own (issue #201). Red's calls are published as `tool.call` and `tool.result` of side `red`, like its attack: the live stream is for spectators and is never served to an agent, and it carries Red's answer sheet (`red.attack`) in clear already, which the UI masks until the round is finished. The UI shows nothing of Red's calls but their number while the round is played, and the round log (`GET /api/rounds/{id}/log`) serves Red's steps, its observations included, only once the round is finished. What Red looked at can hint at what it attacks, so it is treated like the attack. Their events are not held back like Red's reasoning: the scoring reads them (a refused call of Red costs points), and so does the replay, in the order they happened.
 9. **Whether refused attacks are limited.** Red may resubmit until the `attack` phase times out. M3-09's "30 calls per round" is applied to tool calls only.
 10. **What counts against each quota.** The counting table above is this contract's reading of M3-08 to M3-10 and of the Blue prompt. The alternative for `actions` and `diagnoses` (count refused ones too) is stricter and would also agree with the prompt.
 11. **Tools in `recovering`.** Blue can do nothing after a correct diagnosis, not even observe. The prompt tells it to stop, so nothing is lost, but letting it watch the recovery is a possible change.
