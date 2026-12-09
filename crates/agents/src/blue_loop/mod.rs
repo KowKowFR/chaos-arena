@@ -116,7 +116,7 @@
 //! | A model call fails otherwise | `ModelFailed` | Stops |
 //! | The referee does not answer a call | | Sends it again with the same key, at most [`BlueConfig::resend_limit`] times, then `RefereeFailed` |
 //! | The model made [`BlueConfig::max_turns`] calls | `TurnLimit` | Stops |
-//! | The round's player is the runbook | what the runbook came to: `Solved`, `RunbookUnsolved`, `RoundFinished` or `RefereeFailed` | Plays the round with the [runbook](crate::runbook) instead of a model: no model call, no usage |
+//! | The round's player is the runbook | what the runbook came to: `Solved`, `RunbookUnsolved`, `RoundFinished` or `RefereeFailed` | Plays the round with the [runbook](crate::runbook::play_round) instead of a model: no model call, no usage |
 //! | The model the round names cannot be used here (a connection the agents do not serve, an unknown model, no key) | `NoModel` | Asks no model and sends nothing: the round times out, and the next round is tried afresh |
 //! | The referee rejects the key, or the model is unusable (client misconfigured, key, permission or model rejected, credits spent) | | [`BlueAgent::play_next_round`] returns a [`BlueError`]: every round would fail the same way |
 //!
