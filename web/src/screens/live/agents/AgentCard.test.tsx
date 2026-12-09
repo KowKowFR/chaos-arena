@@ -348,7 +348,7 @@ describe("AgentCard, Red's reasoning", () => {
   const MASK = "████████ ██████ ███ ███████";
   /** What Red writes first in the sample round (demo/sampleRound.ts). */
   const SAMPLE_START =
-    "Reading the history: Blue missed 2 network faults out of 6.";
+    "Je relis l'historique : Blue a raté 2 pannes réseau sur 6.";
 
   /**
    * The page as HTML, without the service traffic map, which names the three
@@ -537,7 +537,7 @@ describe("AgentCard, Red's reasoning", () => {
     expect(maskedThought()).not.toBeNull();
     expect(
       within(terminal("blue")).getByText(
-        "All green. I am watching the p95 and the errors.",
+        "Tout est vert. Je surveille le p95 et les erreurs.",
       ),
     ).toBeInTheDocument();
   });
@@ -566,7 +566,7 @@ describe("AgentCard, Red's reasoning", () => {
       terminal("red").querySelector(`.${activityStyles.reason}`),
     ).toHaveTextContent(SAMPLE_START);
     expect(thought("red")).toContain(
-      "Blue found it. Preparing the next round.",
+      "Blue l'a trouvé. Je prépare la manche suivante.",
     );
 
     advance(SAMPLE_PAUSE_MS);

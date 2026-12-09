@@ -139,15 +139,19 @@ fn lifetime(seconds: u64) -> String {
 ///
 /// `expires_after_s` is the `duration` of the object, in seconds: the time
 /// after which Chaos Mesh stops the fault by itself, counted from the
-/// creation of the object. `pod_kill` has none: it happens once.
+/// creation of the object.
 ///
 /// In JSON it is an object tagged by `kind`, e.g.
 /// `{ "kind": "network_latency", "latency_ms": 600, "expires_after_s": 900 }`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum ChaosFault {
-    /// Every pod of the target is killed, once.
-    PodKill,
+    /// Every pod of the target stops serving: Chaos Mesh replaces the image
+    /// of its container with a pause image, until the object is deleted.
+    PodKill {
+        /// Lifetime of the object, in seconds.
+        expires_after_s: u64,
+    },
     /// Every packet the pods send is delayed.
     NetworkLatency {
         /// The delay, in milliseconds.
@@ -188,7 +192,7 @@ impl ChaosFault {
     #[must_use]
     pub const fn kind(&self) -> FaultKind {
         match self {
-            Self::PodKill => FaultKind::PodKill,
+            Self::PodKill { .. } => FaultKind::PodKill,
             Self::NetworkLatency { .. } => FaultKind::NetworkLatency,
             Self::PacketLoss { .. } => FaultKind::PacketLoss,
             Self::HttpError { .. } => FaultKind::HttpError,
@@ -202,7 +206,7 @@ impl ChaosFault {
     #[must_use]
     pub const fn intensity(&self) -> Option<u32> {
         match self {
-            Self::PodKill | Self::HttpError { .. } => None,
+            Self::PodKill { .. } | Self::HttpError { .. } => None,
             Self::NetworkLatency { latency_ms, .. } => Some(*latency_ms),
             Self::PacketLoss { loss_percent, .. } => Some(*loss_percent),
             Self::CpuStress { workers, .. } => Some(*workers),
@@ -214,7 +218,7 @@ impl ChaosFault {
     #[must_use]
     pub fn resource(&self) -> CustomKind {
         match self {
-            Self::PodKill => pod_chaos(),
+            Self::PodKill { .. } => pod_chaos(),
             Self::NetworkLatency { .. } | Self::PacketLoss { .. } => network_chaos(),
             Self::HttpError { .. } => http_chaos(),
             Self::CpuStress { .. } | Self::MemoryStress { .. } => stress_chaos(),
@@ -226,11 +230,11 @@ impl ChaosFault {
         let selector = selector(target);
 
         match *self {
-            Self::PodKill => json!({
-                "action": "pod-kill",
+            Self::PodKill { expires_after_s } => json!({
+                "action": "pod-failure",
                 "mode": "all",
                 "selector": selector,
-                "gracePeriod": tuning::POD_KILL_GRACE_PERIOD_S,
+                "duration": lifetime(expires_after_s),
             }),
             Self::NetworkLatency {
                 latency_ms,
@@ -348,7 +352,7 @@ mod tests {
     fn fault(kind: FaultKind, intensity: Option<u32>) -> ChaosFault {
         let expires_after_s = QUARTER;
         match kind {
-            FaultKind::PodKill => ChaosFault::PodKill,
+            FaultKind::PodKill => ChaosFault::PodKill { expires_after_s },
             FaultKind::NetworkLatency => ChaosFault::NetworkLatency {
                 latency_ms: intensity.unwrap_or(tuning::NETWORK_LATENCY_MS.default),
                 expires_after_s,
@@ -452,14 +456,17 @@ mod tests {
     #[test]
     fn chaos_fault_json() {
         let cases = [
-            (ChaosFault::PodKill, json!({ "kind": "pod_kill" })),
+            (
+                fault(FaultKind::PodKill, None),
+                json!({ "kind": "pod_kill", "expires_after_s": 900 }),
+            ),
             (
                 fault(FaultKind::NetworkLatency, Some(600)),
                 json!({ "kind": "network_latency", "latency_ms": 600, "expires_after_s": 900 }),
             ),
             (
-                fault(FaultKind::PacketLoss, Some(30)),
-                json!({ "kind": "packet_loss", "loss_percent": 30, "expires_after_s": 900 }),
+                fault(FaultKind::PacketLoss, Some(40)),
+                json!({ "kind": "packet_loss", "loss_percent": 40, "expires_after_s": 900 }),
             ),
             (
                 fault(FaultKind::HttpError, None),
@@ -486,6 +493,9 @@ mod tests {
         for kind in ["bad_config", "scale_to_zero", "disk_full"] {
             assert!(serde_json::from_value::<ChaosFault>(json!({ "kind": kind })).is_err());
         }
+        // Every Chaos Mesh fault lasts, `pod_kill` included: a record
+        // without a lifetime is not one of them.
+        assert!(serde_json::from_value::<ChaosFault>(json!({ "kind": "pod_kill" })).is_err());
     }
 
     #[test]
@@ -581,6 +591,9 @@ mod tests {
         }
     }
 
+    /// `pod-failure`, not `pod-kill`: a killed pod is replaced by the
+    /// deployment in about two seconds, too short for a round (measured on
+    /// the staging cluster). A failed pod stays down until the object goes.
     #[test]
     fn pod_kill_object() {
         let object = build(FaultKind::PodKill, Service::Tasks, None);
@@ -589,10 +602,10 @@ mod tests {
         assert_eq!(
             object.spec,
             json!({
-                "action": "pod-kill",
+                "action": "pod-failure",
                 "mode": "all",
                 "selector": tasks_selector(),
-                "gracePeriod": 0
+                "duration": "900s"
             })
         );
     }
@@ -617,7 +630,7 @@ mod tests {
 
     #[test]
     fn packet_loss_object() {
-        let object = build(FaultKind::PacketLoss, Service::Tasks, Some(30));
+        let object = build(FaultKind::PacketLoss, Service::Tasks, Some(40));
 
         assert_eq!(object.kind, super::network_chaos());
         assert_eq!(
@@ -627,7 +640,7 @@ mod tests {
                 "mode": "all",
                 "selector": tasks_selector(),
                 "direction": "to",
-                "loss": { "loss": "30", "correlation": "0" },
+                "loss": { "loss": "40", "correlation": "0" },
                 "duration": "900s"
             })
         );
@@ -693,16 +706,11 @@ mod tests {
     }
 
     #[test]
-    fn every_fault_that_lasts_expires_by_itself() {
+    fn every_chaos_fault_expires_by_itself() {
         for kind in CHAOS_KINDS {
             let spec = build(kind, Service::Gateway, None).spec;
 
-            if kind == FaultKind::PodKill {
-                // A kill happens once; Chaos Mesh ignores a duration on it.
-                assert_eq!(spec.get("duration"), None);
-            } else {
-                assert_eq!(spec["duration"], json!("900s"), "{kind}");
-            }
+            assert_eq!(spec["duration"], json!("900s"), "{kind}");
         }
     }
 
@@ -954,7 +962,7 @@ mod tests {
                 json!(written)
             );
         }
-        for (value, written) in [(loss.min, "10"), (loss.max, "60")] {
+        for (value, written) in [(loss.min, "40"), (loss.max, "60")] {
             assert_eq!(
                 spec(FaultKind::PacketLoss, value)["loss"]["loss"],
                 json!(written)

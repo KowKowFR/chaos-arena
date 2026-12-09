@@ -51,14 +51,20 @@ pub enum BluePromptVersion {
     /// `prompts/blue-v1.md`: the on-call method (confirm the symptom, find the
     /// faulty service, find the cause, take the smallest action, declare).
     V1,
+    /// `prompts/blue-v2.md`: the method of `blue-v1`, with every sentence for
+    /// the spectators in French, and the eight faults described as they were
+    /// measured on the staging cluster, with the repair of each (issue #194).
+    V2,
 }
 
 impl BluePromptVersion {
     /// Every version, oldest first.
-    pub const ALL: [Self; 1] = [Self::V1];
+    pub const ALL: [Self; 2] = [Self::V1, Self::V2];
 
-    /// The version an agent uses when its configuration names none.
-    pub const DEFAULT: Self = Self::V1;
+    /// The version an agent uses when its configuration names none:
+    /// `blue-v2`, which writes for the spectators in French and knows the
+    /// faults as measured (issue #194).
+    pub const DEFAULT: Self = Self::V2;
 
     /// The identifier of this version: the name of its file without the
     /// extension, e.g. `"blue-v1"`. Record it with every result produced with
@@ -67,6 +73,7 @@ impl BluePromptVersion {
     pub const fn id(self) -> &'static str {
         match self {
             Self::V1 => "blue-v1",
+            Self::V2 => "blue-v2",
         }
     }
 
@@ -75,6 +82,7 @@ impl BluePromptVersion {
     pub const fn template(self) -> &'static str {
         match self {
             Self::V1 => include_str!("../prompts/blue-v1.md"),
+            Self::V2 => include_str!("../prompts/blue-v2.md"),
         }
     }
 
@@ -83,7 +91,7 @@ impl BluePromptVersion {
     #[must_use]
     pub const fn placeholders(self) -> &'static [Placeholder] {
         match self {
-            Self::V1 => &Placeholder::ALL,
+            Self::V1 | Self::V2 => &Placeholder::ALL,
         }
     }
 
@@ -451,6 +459,10 @@ mod tests {
         "slo:gateway_latency_p95:30s",
     ];
 
+    /// The sentence that states the language rule in every prompt that
+    /// writes for the spectators in French.
+    const FRENCH_RULE: &str = "Every sentence you write for them is in natural, fluent French";
+
     fn input() -> BluePromptInput {
         BluePromptInput {
             round_time_limit: Duration::from_secs(600),
@@ -491,7 +503,8 @@ mod tests {
     fn version_identifiers_are_stable() {
         assert_eq!(BluePromptVersion::V1.id(), "blue-v1");
         assert_eq!(BluePromptVersion::V1.to_string(), "blue-v1");
-        assert_eq!(BluePromptVersion::DEFAULT, BluePromptVersion::V1);
+        assert_eq!(BluePromptVersion::V2.id(), "blue-v2");
+        assert_eq!(BluePromptVersion::DEFAULT, BluePromptVersion::V2);
     }
 
     #[test]
@@ -528,7 +541,13 @@ mod tests {
             .map(|version| (version.id(), version.fingerprint()))
             .collect();
 
-        assert_eq!(fingerprints, [("blue-v1", "25eee7ccc2479a48".to_owned())]);
+        assert_eq!(
+            fingerprints,
+            [
+                ("blue-v1", "25eee7ccc2479a48".to_owned()),
+                ("blue-v2", "05947d02f4575aa0".to_owned()),
+            ]
+        );
     }
 
     #[test]
@@ -552,6 +571,7 @@ mod tests {
         }
 
         assert_eq!(BluePromptVersion::V1.placeholders(), Placeholder::ALL);
+        assert_eq!(BluePromptVersion::V2.placeholders(), Placeholder::ALL);
     }
 
     #[test]
@@ -600,6 +620,21 @@ mod tests {
             );
             assert_eq!(prompt, version.render(&input()).unwrap());
         }
+    }
+
+    /// From `blue-v2`, everything Blue writes for the spectators is in
+    /// French, while the instructions stay in English.
+    #[test]
+    fn prompts_from_v2_ask_for_french() {
+        for version in BluePromptVersion::ALL {
+            let text = version.template();
+            let asks = text.contains(FRENCH_RULE)
+                && text.contains("This rule has no exception.")
+                && text.contains("never translated");
+
+            assert_eq!(asks, version >= BluePromptVersion::V2, "{version}");
+        }
+        assert!(BluePromptVersion::DEFAULT.template().contains(FRENCH_RULE));
     }
 
     #[test]

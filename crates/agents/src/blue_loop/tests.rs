@@ -402,7 +402,7 @@ async fn solves_a_scripted_fault_by_observing_acting_and_declaring() {
     assert_eq!((summary.round, summary.round_number), (round, 1));
     assert_eq!(
         (summary.model.as_str(), summary.prompt),
-        (MODEL, BluePromptVersion::V1)
+        (MODEL, BluePromptVersion::V2)
     );
     assert_eq!(
         summary.calls,

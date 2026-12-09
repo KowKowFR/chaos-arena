@@ -22,8 +22,8 @@
 //! 2. Open a conversation: the system prompt, the [`SUBMIT_ATTACK`] tool
 //!    bounded by the briefing, and the briefing as the first message. A
 //!    prompt version that [observes](prompt::RedPromptVersion::observes)
-//!    (`red-v2`) also gets the six observation tools, and the first message
-//!    says what Red has left to observe with ([`Scouting`]).
+//!    (`red-v2` and later) also gets the six observation tools, and the
+//!    first message says what Red has left to observe with ([`Scouting`]).
 //! 3. While the model asks for observation calls and no attack, run them
 //!    through the referee one after the other and hand the results back,
 //!    each with what is left. A call of a tool Red does not have is answered
