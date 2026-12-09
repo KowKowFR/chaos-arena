@@ -47,6 +47,7 @@ export const roundLogShape: ResponseShape<RoundLog> = {
     summary: "object",
     max_round_duration_ms: "number",
     steps: "array",
+    markers: "array",
     analysis: "string|null",
   },
 };

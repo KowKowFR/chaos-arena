@@ -1496,6 +1496,52 @@ export const en = {
       live: "Watch it live",
     },
 
+    // The timeline card (src/screens/replay/timeline.ts): every step and
+    // every marker of the referee, in order, with times and durations.
+    timeline: {
+      title: "Timeline",
+      intro:
+        "Every step of the round in order, with its time and how long it lasted until the next one.",
+      columns: {
+        time: "Time",
+        clock: "Clock",
+        who: "Who",
+        what: "What",
+        duration: "Duration",
+        model: "Thinking",
+      },
+      // Spoken on a step line, which opens the step in the player.
+      open: (what: string) => `Show this step: ${what}`,
+      summary: {
+        firstAction: "First action of Blue",
+        diagnosis: "Correct diagnosis after",
+        recovery: "Back to green after",
+        modelRed: "Red's model thought",
+        modelBlue: "Blue's model thought",
+        none: "—",
+      },
+      phases: {
+        open: "Round opened",
+        attack: "Red's turn begins",
+        in_progress: "Fault applied: the clock of Blue starts",
+        recovering: "Fault removed by the referee",
+        finished: "Round over",
+      },
+      slo: {
+        who: "SLOs",
+        red: "SLOs turn red",
+        green: "SLOs back to green",
+        errors: (percent: string) => `errors ${percent} %`,
+        latency: (ms: number) => `p95 ${ms} ms`,
+      },
+      units: {
+        ms: (ms: number) => `${ms} ms`,
+        s: (seconds: string) => `${seconds} s`,
+        min: (minutes: number, seconds: string) =>
+          `${minutes} min ${seconds} s`,
+      },
+    },
+
     // The player card (src/screens/replay/Player.tsx).
     player: {
       label: "Round playback",

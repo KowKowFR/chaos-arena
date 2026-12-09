@@ -70,7 +70,7 @@ pub use config::{
     TournamentConfig,
 };
 pub use error::{ErrorBody, ErrorCode, ErrorDetail};
-pub use log::{Actor, RoundLog, RoundStep, StepDetail};
+pub use log::{Actor, MarkerDetail, RoundLog, RoundMarker, RoundStep, SloColour, StepDetail};
 pub use models::{ConnectionInfo, ModelCatalogue, ModelInfo, ModelSpeed, TournamentEstimate};
 pub use results::{
     median, AttackStats, Contender, DefenceStats, FaultStats, HeadToHead, MatchupResults,

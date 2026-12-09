@@ -396,6 +396,38 @@ describe("ReplayPage, stepping", () => {
   });
 });
 
+describe("ReplayPage, timeline", () => {
+  it("lists the steps and the markers of the referee in one table", async () => {
+    await openReplay();
+
+    const card = screen.getByRole("region", { name: "Déroulé" });
+    const rows = within(card).getAllByRole("row");
+    // The header, six steps and four markers.
+    expect(rows).toHaveLength(11);
+    expect(card).toHaveTextContent("Les SLO passent au rouge");
+    expect(card).toHaveTextContent("Panne appliquée");
+    expect(card).toHaveTextContent("Première action de Blue37 s");
+  });
+
+  it("opens a step of the timeline in the player", async () => {
+    await openReplay();
+
+    const card = screen.getByRole("region", { name: "Déroulé" });
+    fireEvent.click(
+      within(card).getByRole("button", {
+        name: "Voir cette étape : Diagnostic 2 · Latence réseau sur tasks",
+      }),
+    );
+
+    expect(counter()).toBe("Étape 5 sur 6");
+    expect(
+      within(card)
+        .getAllByRole("row")
+        .filter((row) => row.getAttribute("aria-current") === "step"),
+    ).toHaveLength(1);
+  });
+});
+
 describe("ReplayPage, playing", () => {
   it("plays one step every 1.8 s and stops on the last one", async () => {
     await openReplay();

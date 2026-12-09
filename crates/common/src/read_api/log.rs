@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{RoundOutcome, RoundSummary};
 use crate::wire::wire_names;
-use crate::{Attack, Score, Side, Timestamp, ToolCall, ToolResult};
+use crate::{Attack, Phase, Score, Side, Timestamp, ToolCall, ToolResult};
 
 /// Who a step of a replay belongs to.
 ///
@@ -144,6 +144,13 @@ pub struct RoundStep {
     /// time, so the difference between two steps is not the price of the
     /// later one.
     pub score: Score,
+    /// How long the actor's model worked on its way to this step: the sum of
+    /// the durations of its model calls since its previous step, in
+    /// milliseconds. `0` for the second and later calls of a batch the model
+    /// asked for at once; `null` for the referee and for a side whose
+    /// player reported no model call in the round (a baseline).
+    #[serde(default)]
+    pub model_ms: Option<u64>,
     /// What happened.
     #[serde(flatten)]
     pub detail: StepDetail,
@@ -165,9 +172,86 @@ impl RoundStep {
             actor: detail.actor(),
             reasoning: reasoning.into(),
             score,
+            model_ms: None,
             detail,
         }
     }
+}
+
+/// The colour of the SLOs, as the referee judges a sample with the
+/// thresholds of the tournament.
+///
+/// In JSON: `"green"` or `"red"`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum SloColour {
+    /// Both gateway SLOs within their thresholds.
+    Green,
+    /// A gateway SLO beyond its threshold.
+    Red,
+}
+
+wire_names!(SloColour as "SLO colour" {
+    Green => "green",
+    Red => "red",
+});
+
+/// What a marker of a replay records.
+///
+/// In JSON the variant is named by `type`, next to its fields:
+///
+/// | `type` | Fields | The marker is |
+/// | --- | --- | --- |
+/// | `phase` | `phase` | the round entering a phase: `attack` when Red's turn begins, `in_progress` when the fault is applied, `recovering` when a correct diagnosis made the referee lift the fault, `finished` |
+/// | `slo` | `colour`, `gateway_error_rate_permille`, `gateway_latency_p95_ms` | the SLOs changing colour after the round was opened |
+///
+/// More kinds of marker can be added later: a reader must skip a `type` it
+/// does not know.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum MarkerDetail {
+    /// The round entered `phase`.
+    Phase {
+        /// The phase entered.
+        phase: Phase,
+    },
+    /// The SLOs turned `colour`.
+    Slo {
+        /// Their new colour.
+        colour: SloColour,
+        /// The gateway error rate of the sample, in thousandths (`41` is
+        /// 4.1 %), rounded; `null` when the sample had none.
+        gateway_error_rate_permille: Option<u32>,
+        /// The gateway p95 latency of the sample, in whole milliseconds;
+        /// `null` when the sample had none.
+        gateway_latency_p95_ms: Option<u64>,
+    },
+}
+
+/// Something the referee saw happen in a round that is not a step of a
+/// side: the timeline of a replay places it between the steps.
+///
+/// ```json
+/// { "at": "2026-12-07T14:52:30Z", "offset_ms": 30000, "type": "slo", "colour": "red",
+///   "gateway_error_rate_permille": 99, "gateway_latency_p95_ms": 2246 }
+/// ```
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct RoundMarker {
+    /// When it happened.
+    #[cfg_attr(test, ts(as = "String"))]
+    #[cfg_attr(feature = "openapi", schema(value_type = String, format = DateTime))]
+    pub at: Timestamp,
+    /// The same instant on the round clock.
+    pub offset_ms: u64,
+    /// What happened.
+    #[serde(flatten)]
+    pub detail: MarkerDetail,
 }
 
 /// The response of `GET /api/rounds/{id}/log`: one round, step by step.
@@ -199,6 +283,12 @@ pub struct RoundLog {
     pub max_round_duration_ms: u64,
     /// The steps, in the order they happened.
     pub steps: Vec<RoundStep>,
+    /// The phases the round entered and the changes of colour of its SLOs,
+    /// in the order they happened: what the timeline shows between the
+    /// steps. They reveal nothing of Red and are served while the round is
+    /// played too.
+    #[serde(default)]
+    pub markers: Vec<RoundMarker>,
     /// What went wrong and how to fix it, in plain text; paragraphs are
     /// separated by a blank line. `null` until an analysis has been recorded
     /// for the round, which nothing does on its own.
@@ -238,13 +328,33 @@ fn reveals_nothing(step: &RoundStep) -> bool {
 mod tests {
     use serde_json::json;
 
-    use super::{Actor, RoundLog, RoundStep, StepDetail};
+    use super::{Actor, RoundLog, RoundStep, SloColour, StepDetail};
     use crate::read_api::{samples, RoundOutcome};
     use crate::testing::{assert_json, assert_wire_names, timestamp, tool_call_id, TOOL_CALL_ID};
     use crate::{
         Attack, FaultKind, Phase, RefusalReason, Score, Service, Side, ToolCall, ToolName,
         ToolVerdict,
     };
+
+    #[test]
+    fn slo_colour_wire_names() {
+        assert_wire_names(&SloColour::ALL, &["green", "red"]);
+    }
+
+    #[test]
+    fn a_log_without_markers_reads_as_one_with_none() {
+        let [finished, _] = samples::round_logs();
+        let mut json = serde_json::to_value(&finished).unwrap();
+        let object = json.as_object_mut().unwrap();
+        object.remove("markers");
+        for step in object["steps"].as_array_mut().unwrap() {
+            step.as_object_mut().unwrap().remove("model_ms");
+        }
+
+        let read: RoundLog = serde_json::from_value(json).unwrap();
+        assert!(read.markers.is_empty());
+        assert!(read.steps.iter().all(|step| step.model_ms.is_none()));
+    }
 
     #[test]
     fn actor_wire_names() {
@@ -279,6 +389,7 @@ mod tests {
                 "actor": "red",
                 "reasoning": "Blue often blames the wrong service. I aim between two services.",
                 "score": { "red": 0, "blue": 0 },
+                "model_ms": null,
                 "type": "attack",
                 "attack": {
                     "kind": "packet_loss",
@@ -302,6 +413,7 @@ mod tests {
                 "actor": "blue",
                 "reasoning": "The errors come from tasks. I restart it.",
                 "score": { "red": 10, "blue": 0 },
+                "model_ms": null,
                 "type": "tool_call",
                 "call": {
                     "id": TOOL_CALL_ID,
@@ -352,6 +464,7 @@ mod tests {
                 "actor": "blue",
                 "reasoning": "",
                 "score": { "red": 20, "blue": 0 },
+                "model_ms": null,
                 "type": "tool_call",
                 "call": {
                     "id": TOOL_CALL_ID,
@@ -390,6 +503,7 @@ mod tests {
                 "actor": "referee",
                 "reasoning": "",
                 "score": { "red": 135, "blue": 40 },
+                "model_ms": null,
                 "type": "finished",
                 "outcome": "in_progress_timed_out"
             }),
@@ -404,6 +518,7 @@ mod tests {
             "actor": "referee",
             "reasoning": "",
             "score": { "red": 0, "blue": 0 },
+            "model_ms": null,
             "type": "paused"
         });
 
@@ -440,7 +555,13 @@ mod tests {
 
         assert_eq!(
             json.as_object().unwrap().keys().collect::<Vec<_>>(),
-            ["analysis", "max_round_duration_ms", "steps", "summary"]
+            [
+                "analysis",
+                "markers",
+                "max_round_duration_ms",
+                "steps",
+                "summary"
+            ]
         );
         assert_eq!(
             json["summary"],
@@ -455,6 +576,22 @@ mod tests {
             json!("partial")
         );
         assert!(json["analysis"].as_str().unwrap().contains("\n\n"));
+        assert_eq!(json["steps"][1]["model_ms"], json!(4_100));
+        assert_eq!(
+            json["markers"][2],
+            json!({
+                "at": "2026-12-07T14:53:30Z",
+                "offset_ms": 90_000,
+                "type": "slo",
+                "colour": "red",
+                "gateway_error_rate_permille": 41,
+                "gateway_latency_p95_ms": 660
+            })
+        );
+        assert_eq!(
+            json["markers"][0],
+            json!({ "at": "2026-12-07T14:52:58Z", "offset_ms": 58_000, "type": "phase", "phase": "attack" })
+        );
 
         assert_json(&finished, json);
     }

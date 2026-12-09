@@ -61,7 +61,15 @@ reasoning: string,
  * time, so the difference between two steps is not the price of the
  * later one.
  */
-score: Score, } & ({ "type": "attack", 
+score: Score, 
+/**
+ * How long the actor's model worked on its way to this step: the sum of
+ * the durations of its model calls since its previous step, in
+ * milliseconds. `0` for the second and later calls of a batch the model
+ * asked for at once; `null` for the referee and for a side whose
+ * player reported no model call in the round (a baseline).
+ */
+model_ms: number | null, } & ({ "type": "attack", 
 /**
  * The attack: the answer sheet.
  */
