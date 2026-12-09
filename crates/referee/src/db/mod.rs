@@ -25,6 +25,9 @@
 //! | [`idempotency_keys`] | `idempotency_keys` | the answers given to the agents' keyed requests |
 //! | [`read_api`]    | several       | the read-only queries of the read API, which join tables |
 //!
+//! [`engine_lock`] holds no table: it is the advisory lock that keeps a
+//! second engine from playing on the same database.
+//!
 //! A new query goes next to the others of its table. Every function is one SQL
 //! statement and accepts any executor: the pool (`&state.db`), a connection or
 //! a transaction (`&mut *tx`), so callers decide what is atomic.
@@ -62,6 +65,7 @@ use crate::config::DatabaseUrl;
 
 pub mod attacks;
 pub mod diagnoses;
+pub mod engine_lock;
 pub mod events;
 pub mod idempotency_keys;
 pub mod injections;

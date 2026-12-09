@@ -565,6 +565,31 @@ describe("AgentCard, Red's reasoning", () => {
     );
   });
 
+  it("shows the masked line from Red's first model call while its text is held", async () => {
+    await openLive();
+    connect();
+    receive(opened(1), phase(2, "attack"));
+
+    // The referee holds Red's text until the round is finished: a model
+    // call, which is public, is all the page receives of Red's writing.
+    receive(usage(3, "red"));
+
+    expect(
+      within(terminal("red")).queryByText("Nothing written yet."),
+    ).toBeNull();
+    expect(maskedLine()?.textContent).toBe(
+      `› ${MASK}Hidden until the round is over.`,
+    );
+    expectReasoningHidden();
+
+    // At the end of the round its text is released and shown, as before.
+    receive(text(4, "red", `${PLAN.join("\n")}\n${LAST_WORDS}`), finished(5));
+
+    expect(maskedLine()).toBeNull();
+    expect(pastLines("red")).toEqual(PLAN);
+    expect(typed("red")).toBe(LAST_WORDS);
+  });
+
   it("leaves Blue's reasoning as it was", async () => {
     await openLive();
     connect();
