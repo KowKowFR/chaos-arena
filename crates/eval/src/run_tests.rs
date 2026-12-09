@@ -746,6 +746,26 @@ fn progress_and_end_lines_read_at_a_glance() {
 }
 
 #[test]
+fn the_end_line_of_a_head_to_head_names_each_model_and_the_winner() {
+    let id = tournament_id(1);
+    let config = TournamentConfig {
+        alternate_roles: true,
+        ..ai_vs_ai()
+    };
+    let over = crate::testing::matchup_over(finished(id, config));
+    let line = end_line("h2h", &over);
+
+    let (_, phrase) = line.split_once(" | head to head: ").unwrap();
+    assert!(phrase.starts_with("claude-sonnet-5-5 won "), "{phrase}");
+    assert!(phrase.contains("; claude-opus-5-5 won "), "{phrase}");
+    assert!(phrase.contains(" | winner: "), "{phrase}");
+    assert_eq!(
+        super::head_to_head_phrase(&crate::testing::matchup_over(finished(id, ai_vs_ai()))),
+        ""
+    );
+}
+
+#[test]
 fn every_outcome_has_its_exit_code() {
     let error = ApiError::Config("x".to_owned());
     let outcomes = [

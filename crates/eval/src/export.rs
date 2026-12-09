@@ -507,7 +507,10 @@ pub fn models_csv(label: &str, matchup: &MatchupResults) -> String {
             (Contender::B, &head_to_head.b),
         ] {
             let winner = head_to_head.winner == Some(contender);
-            push_row(&mut csv, &model_row(label, matchup, contender, winner, record));
+            push_row(
+                &mut csv,
+                &model_row(label, matchup, contender, winner, record),
+            );
         }
     }
     csv
@@ -889,9 +892,7 @@ mod tests {
         assert_eq!(rows[2][2], "b");
         assert_eq!(rows[2][3], record.b.player.model);
         let winners: Vec<&str> = rows[1..].iter().map(|row| row[5]).collect();
-        let expected = |contender| {
-            (record.winner == Some(contender)).to_string()
-        };
+        let expected = |contender| (record.winner == Some(contender)).to_string();
         assert_eq!(
             winners,
             [
@@ -1015,7 +1016,13 @@ mod tests {
         };
         assert_eq!(
             names,
-            [FAULTS_FILE, MATCHUPS_FILE, MODELS_FILE, RESULTS_FILE, ROUNDS_FILE]
+            [
+                FAULTS_FILE,
+                MATCHUPS_FILE,
+                MODELS_FILE,
+                RESULTS_FILE,
+                ROUNDS_FILE
+            ]
         );
         assert_eq!(exported_tournament(&folder), Some(id));
         let files = matchup_files(&provenance, &document).unwrap();
