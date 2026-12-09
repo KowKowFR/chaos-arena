@@ -64,8 +64,8 @@ export function LivePage() {
       <LiveHeader sample={sample} tournament={tournament} />
 
       <div className={`ca-up ${styles.delay1} ${styles.pair}`}>
-        <AgentCard side="red" />
-        <AgentCard side="blue" />
+        <AgentCard side="red" tournament={tournament} />
+        <AgentCard side="blue" tournament={tournament} />
       </div>
 
       <div className={`ca-up ${styles.delay2} ${styles.split}`}>

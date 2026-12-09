@@ -2,6 +2,7 @@ import { screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 import { answer, fakeApi, sampleAnswers } from "../../api/fakeApi.ts";
+import { messages } from "../../i18n/index.ts";
 import { renderApp } from "../../test/renderApp.tsx";
 import type { ModelCatalogue } from "../../types/index.ts";
 import { catalogueWith, sampleCatalogue } from "./testing.ts";
@@ -64,6 +65,32 @@ describe("rules of the New match screen", () => {
     await openRules(catalogueWith({ defaults: { rounds: 3 } }));
 
     expect(rounds().queryAllByRole("button", { pressed: true })).toEqual([]);
+  });
+
+  it("swaps the roles of the two models when the switch is pressed, and says why the rounds must be even", async () => {
+    const user = userEvent.setup();
+    await openRules();
+    const swap = rules().getByRole("button", {
+      name: messages.newMatch.rules.alternateRoles.label,
+    });
+
+    expect(swap).toHaveAttribute("aria-pressed", "false");
+    expect(swap).toHaveAccessibleDescription(
+      messages.newMatch.rules.alternateRoles.description,
+    );
+    await user.click(swap);
+    expect(swap).toHaveAttribute("aria-pressed", "true");
+
+    await user.click(rounds().getByRole("button", { name: "5" }));
+    expect(
+      await screen.findByText(
+        messages.newMatch.problems.alternateRolesOddRounds(5),
+      ),
+    ).toBeInTheDocument();
+    await user.click(rounds().getByRole("button", { name: "10" }));
+    expect(
+      screen.queryByText(messages.newMatch.problems.alternateRolesOddRounds(5)),
+    ).not.toBeInTheDocument();
   });
 
   it("shows the max round duration and Blue's budget of the default configuration, as text", async () => {

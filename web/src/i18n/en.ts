@@ -365,6 +365,13 @@ export const en = {
       // Under the toggles while one fault only is allowed: why it cannot be
       // turned off.
       lastFault: "At least one fault stays allowed.",
+      // The switch that has the two models swap sides every round
+      // (alternate_roles), to compare them head to head.
+      alternateRoles: {
+        label: "Swap roles every round",
+        description:
+          "Red's model attacks in odd rounds and Blue's in even rounds. Each pair of rounds uses the same fault, so the two models are compared on equal terms.",
+      },
       // Keyed by fault kind (FaultKind in src/types): the name of the fault
       // and how the referee injects it (crates/common/src/fault.rs).
       kinds: {
@@ -429,6 +436,9 @@ export const en = {
       roundDuration: "The max round duration must be longer than zero.",
       toolCalls: "Blue budget must allow at least one call.",
       noFault: "Allow at least one fault.",
+      alternateRolesNeedModels: "Swapping roles needs an AI on both sides.",
+      alternateRolesOddRounds: (rounds: number) =>
+        `Swapping roles needs an even number of rounds, not ${rounds}.`,
       unknownModel: (side: string, model: string) =>
         `${side} plays ${model}, a model the referee does not offer.`,
       noModel: (connection: string) =>
@@ -609,6 +619,9 @@ export const en = {
       model: {
         label: "Model",
         unknown: "not known yet",
+        // After the model, in the even rounds of a match that swaps roles:
+        // the two models play the other way round.
+        swapped: "roles swapped",
       },
 
       // The state line, keyed by state (src/screens/live/agents/agentState.ts).
@@ -1220,6 +1233,29 @@ export const en = {
       random_vs_ai:
         "No Red AI vs Blue AI matchup with the same Blue model in this series yet: these are Blue's numbers against random Red alone.",
     },
+    // The comparison of the two models of a match that swaps roles every
+    // round (MatchupResults.head_to_head, src/screens/results/HeadToHead.tsx).
+    headToHead: {
+      title: "Head to head",
+      caption:
+        "The two models swapped sides every round. Each pair of rounds used the same fault. Points, wins and cost count every round a model played. The medians cover the rounds it defended.",
+      // Accessible name of the column of the row labels.
+      metric: "Measure",
+      winner: (model: string) => `Winner: ${model}`,
+      // Read after the model that won, in the header of its column.
+      winnerSpoken: ", winner",
+      draw: "Draw: neither model is ahead",
+      rows: {
+        points: "Points",
+        wonAttacking: "Rounds won attacking",
+        wonDefending: "Rounds won defending",
+        detection: "Detection median",
+        recovery: "Recovery median",
+        cost: "Cost",
+      },
+      count: (won: number, of: number) => `${won} / ${of}`,
+      countSpoken: (won: number, of: number) => `${won} of ${of}`,
+    },
     // The label of a matchup outside the three, when its tournament has no
     // name.
     players: {
@@ -1628,6 +1664,10 @@ export const en = {
       title: "Points at this step",
       red: "Red",
       blue: "Blue",
+      // Before the model that played the side, for screen readers.
+      playedBy: ", played by ",
+      // The side was played by its baseline.
+      baseline: { red: "random baseline", blue: "runbook" },
     },
 
     // The side card with the analysis of the round.

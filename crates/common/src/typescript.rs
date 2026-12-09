@@ -34,7 +34,7 @@ use ts_rs::{Config, TypeVisitor, TS};
 
 use crate::read_api::samples as read_api_samples;
 use crate::read_api::{
-    Actor, Connection, ErrorBody, ErrorCode, ModelSpeed, RoundOutcome, RoundSummary,
+    Actor, Connection, Contender, ErrorBody, ErrorCode, ModelSpeed, RoundOutcome, RoundSummary,
     TournamentStatus, UsageBucket, UsagePeriod, UsageQuery,
 };
 use crate::testing::{round_id, timestamp, tool_call_id, tournament_id};
@@ -366,6 +366,11 @@ fn read_api(bindings: &mut Bindings) {
     bindings.add(samples::blue_players());
     bindings.add(samples::tournament_configs().map(|config| config.blue_budget));
     bindings.add(samples::tournament_configs());
+    bindings.add(
+        samples::tournament_configs()
+            .iter()
+            .map(|config| config.players_in_round(1)),
+    );
 
     // `GET /api/models` and `POST /api/tournaments`.
     let catalogue = samples::model_catalogue();
@@ -379,6 +384,14 @@ fn read_api(bindings: &mut Bindings) {
     let results = samples::tournament_results();
     let [matchup, _] = samples::matchups();
     bindings.add(round_summaries());
+    bindings.add(Contender::ALL);
+    let head_to_heads = samples::head_to_heads();
+    bindings.add(
+        head_to_heads
+            .iter()
+            .flat_map(|compared| [compared.a.clone(), compared.b.clone()]),
+    );
+    bindings.add(head_to_heads);
     bindings.add([matchup.overall, Default::default()]);
     bindings.add(matchup.by_fault.iter().copied().take(3));
     bindings.add(results.matchups.iter().map(|matchup| matchup.red.clone()));
@@ -733,6 +746,7 @@ fn every_public_wire_type_is_exported_once() {
             "BluePlayer",
             "Connection",
             "ConnectionInfo",
+            "Contender",
             "CreditBalance",
             "CreditBudget",
             "DefenceStats",
@@ -746,12 +760,14 @@ fn every_public_wire_type_is_exported_once() {
             "FaultKind",
             "FaultStats",
             "GradedDiagnosis",
+            "HeadToHead",
             "JsonValue",
             "LlmUsage",
             "MatchupResults",
             "ModelCatalogue",
             "ModelEfficiency",
             "ModelInfo",
+            "ModelRecord",
             "ModelSpeed",
             "ModelUsage",
             "Phase",
@@ -762,6 +778,7 @@ fn every_public_wire_type_is_exported_once() {
             "RoundId",
             "RoundLog",
             "RoundOutcome",
+            "RoundPlayers",
             "RoundStep",
             "RoundSummary",
             "RoundsWon",

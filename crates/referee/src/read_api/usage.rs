@@ -83,6 +83,8 @@ pub struct SideCost {
     pub round: RoundId,
     /// The tournament of the round.
     pub tournament: TournamentId,
+    /// The number of the round in its tournament.
+    pub number: u32,
     /// The side whose agent made the calls.
     pub side: Side,
     /// Whether the round is finished.
@@ -218,7 +220,7 @@ impl UsageInputs {
         let used_micro_usd = self
             .month_calls
             .iter()
-            .filter(|group| self.on_api_credits(group.tournament, group.side))
+            .filter(|group| self.model_on_api_credits(group.tournament, group.side, &group.model))
             .map(|group| group.totals.cost_micro_usd)
             .fold(0, u64::saturating_add);
 
@@ -274,11 +276,41 @@ impl UsageInputs {
         }
     }
 
-    /// Whether `side` of `tournament` is a model played on the API credits.
-    fn on_api_credits(&self, tournament: TournamentId, side: Side) -> bool {
+    /// Whether `side` of round `number` of `tournament` is a model played on
+    /// the API credits. In a tournament that alternates roles, each side is
+    /// played by the model of the round.
+    fn on_api_credits(&self, tournament: TournamentId, number: u32, side: Side) -> bool {
         self.configs
             .get(&tournament)
-            .and_then(|config| config.ai(side))
+            .and_then(|config| {
+                config
+                    .players_in_round(number)
+                    .ai(side)
+                    .map(|player| player.connection)
+            })
+            .is_some_and(|connection| connection == Connection::ApiCredits)
+    }
+
+    /// Whether `model` playing `side` in `tournament` is played on the API
+    /// credits: the connection of the player of that side with that model,
+    /// in either order when the tournament alternates roles.
+    fn model_on_api_credits(&self, tournament: TournamentId, side: Side, model: &str) -> bool {
+        let Some(config) = self.configs.get(&tournament) else {
+            return false;
+        };
+        let orders: &[u32] = if config.alternate_roles {
+            &[1, 2]
+        } else {
+            &[1]
+        };
+        let players: Vec<_> = orders
+            .iter()
+            .filter_map(|number| config.players_in_round(*number).ai(side).cloned())
+            .collect();
+        players
+            .iter()
+            .find(|player| player.model == model)
+            .or_else(|| players.first())
             .is_some_and(|player| player.connection == Connection::ApiCredits)
     }
 
@@ -293,7 +325,7 @@ impl UsageInputs {
         for cost in self
             .credit_costs
             .iter()
-            .filter(|cost| self.on_api_credits(cost.tournament, cost.side))
+            .filter(|cost| self.on_api_credits(cost.tournament, cost.number, cost.side))
         {
             used_micro_usd = used_micro_usd.saturating_add(cost.cost_micro_usd);
             if cost.finished {
@@ -381,13 +413,43 @@ impl UsageInputs {
     }
 
     /// One entry per model Blue plays in the tournament of the report or in
-    /// a round of the period, over the rounds of the period that count.
+    /// a round of the period, over the rounds of the period that count. In a
+    /// tournament that alternates roles both models defend, each in its
+    /// rounds.
     fn blue_efficiency(&self, by_model: &[ModelUsage]) -> Vec<ModelEfficiency> {
-        let blue_model = |tournament: TournamentId| {
+        let blue_models = |tournament: TournamentId| -> Vec<String> {
             self.configs
                 .get(&tournament)
-                .and_then(|config| config.ai(Side::Blue))
-                .map(|player| player.model.clone())
+                .map(|config| {
+                    let mut models: Vec<String> = [1, 2]
+                        .into_iter()
+                        .filter(|number| *number == 1 || config.alternate_roles)
+                        .filter_map(|number| {
+                            config
+                                .players_in_round(number)
+                                .ai(Side::Blue)
+                                .map(|player| player.model.clone())
+                        })
+                        .collect();
+                    models.dedup();
+                    models
+                })
+                .unwrap_or_default()
+        };
+        let blue_model = |record: &RoundRecord| -> Option<String> {
+            let recorded = record.players.as_ref().map(|players| players.blue.ai());
+            match recorded {
+                Some(player) => player.map(|player| player.model.clone()),
+                None => self
+                    .configs
+                    .get(&record.round.tournament_id)
+                    .and_then(|config| {
+                        config
+                            .players_in_round(record.round.number)
+                            .ai(Side::Blue)
+                            .map(|player| player.model.clone())
+                    }),
+            }
         };
 
         let empty = |model: String| ModelEfficiency {
@@ -409,13 +471,13 @@ impl UsageInputs {
                     .map(|record| record.round.tournament_id),
             )
             .collect();
-        for model in tournaments.into_iter().filter_map(blue_model) {
+        for model in tournaments.into_iter().flat_map(blue_models) {
             efficiency
                 .entry(model.clone())
                 .or_insert_with(|| empty(model));
         }
         for record in self.period_rounds.iter().filter(|record| record.counts()) {
-            let Some(model) = blue_model(record.round.tournament_id) else {
+            let Some(model) = blue_model(record) else {
                 continue;
             };
             let stats = efficiency
@@ -919,6 +981,10 @@ pub(crate) mod tests {
                 None => costs.push(SideCost {
                     round: group.round,
                     tournament: group.tournament,
+                    number: records
+                        .iter()
+                        .find(|record| record.round.id == group.round)
+                        .map_or(1, |record| record.round.number),
                     side: group.side,
                     finished,
                     cost_micro_usd: group.totals.cost_micro_usd,

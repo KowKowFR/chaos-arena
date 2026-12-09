@@ -9,6 +9,7 @@ import {
 import {
   ROUND_7,
   ROUND_8,
+  TOURNAMENT,
   attack,
   event,
   finished,
@@ -29,7 +30,7 @@ import {
 import { messages } from "../../../i18n/index.ts";
 import { initialLiveState } from "../../../live/store.ts";
 import { renderApp } from "../../../test/renderApp.tsx";
-import type { Phase, Side } from "../../../types/index.ts";
+import type { Phase, Side, Tournament } from "../../../types/index.ts";
 import { SAMPLE_PAUSE_MS, playSampleMatch } from "../demo/playSampleMatch.ts";
 import { SAMPLE_ROUND_MS } from "../demo/sampleRound.ts";
 import { AgentCard } from "./AgentCard.tsx";
@@ -979,5 +980,71 @@ describe("AgentCard, rendering", () => {
     unmount();
 
     expect(vi.getTimerCount()).toBe(0);
+  });
+});
+
+describe("AgentCard, the model of the side", () => {
+  const swapping: Tournament = {
+    id: TOURNAMENT,
+    config: {
+      name: null,
+      series: null,
+      red: {
+        kind: "ai",
+        model: "claude-sonnet-5-5",
+        connection: "api_credits",
+      },
+      blue: { kind: "ai", model: "claude-opus-5-5", connection: "api_credits" },
+      rounds: 10,
+      max_round_duration_ms: 600_000,
+      blue_budget: { tool_calls: 30, actions: 4 },
+      faults: ["pod_kill"],
+      alternate_roles: true,
+    },
+    status: "running",
+    created_at: "2026-12-07T14:40:00Z",
+    ended_at: null,
+    stop_reason: null,
+  };
+
+  function renderCards(tournament: Tournament | null) {
+    render(
+      <MemoryRouter initialEntries={["/live"]}>
+        <AgentCard side="red" tournament={tournament} />
+        <AgentCard side="blue" tournament={tournament} />
+      </MemoryRouter>,
+    );
+  }
+
+  const MODEL = {
+    ...messages.live.agents.model,
+    empty: messages.live.agents.empty,
+  };
+  const LABEL = `${MODEL.label}${messages.punctuation.colon}`;
+  const SWAPPED = MODEL.swapped;
+
+  const modelLine = (side: Side) =>
+    cardOf(side).querySelector(`.${cardStyles.model}`)?.textContent;
+
+  it("names the model the tournament gives each side in the round, swapped in an even round", () => {
+    renderCards(swapping);
+
+    receive(opened(1, ROUND_7, 7));
+    expect(modelLine("red")).toBe(`${LABEL}claude-sonnet-5-5`);
+    expect(modelLine("blue")).toBe(`${LABEL}claude-opus-5-5`);
+
+    receive(opened(2, ROUND_8, 8));
+    expect(modelLine("red")).toBe(`${LABEL}claude-opus-5-5 · ${SWAPPED}`);
+    expect(modelLine("blue")).toBe(`${LABEL}claude-sonnet-5-5 · ${SWAPPED}`);
+  });
+
+  it("prefers the model of the side's calls, and knows nothing of another tournament", () => {
+    renderCards({ ...swapping, id: "another-tournament" });
+
+    receive(opened(1, ROUND_7, 7));
+    expect(modelLine("red")).toBe(`${LABEL}${MODEL.empty}${MODEL.unknown}`);
+
+    receive(usage(2, "red"));
+    expect(modelLine("red")).toBe(`${LABEL}claude-red`);
   });
 });

@@ -88,3 +88,11 @@
 .fix {
   color: var(--tx);
 }
+
+/* The model that played the side, after its name. */
+.player {
+  color: var(--mu);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}

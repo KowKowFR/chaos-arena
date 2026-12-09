@@ -108,3 +108,8 @@
   font-size: 11.5px;
   overflow-wrap: anywhere;
 }
+
+/* "roles swapped", after the model of a round played the other way round. */
+.swapped {
+  color: var(--mu);
+}

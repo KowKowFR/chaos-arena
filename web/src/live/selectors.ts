@@ -7,7 +7,14 @@
  * its id (`null` while there is none) and answer `null`, `0`, `""` or an
  * empty list for a round the store does not hold.
  */
-import type { Attack, Phase, RoundId, Score, Side } from "../types/index.ts";
+import type {
+  Attack,
+  Phase,
+  RoundId,
+  Score,
+  Side,
+  TournamentId,
+} from "../types/index.ts";
 import type {
   AgentLive,
   DiagnosisLive,
@@ -76,6 +83,12 @@ export const selectRoundNumber =
   (id: RoundId | null): Selector<number | null> =>
   (state) =>
     roundOf(state, id)?.number ?? null;
+
+/** The tournament of the round, as its `round.opened` named it. */
+export const selectRoundTournament =
+  (id: RoundId | null): Selector<TournamentId | null> =>
+  (state) =>
+    roundOf(state, id)?.tournamentId ?? null;
 
 export const selectPhase =
   (id: RoundId | null): Selector<Phase | null> =>

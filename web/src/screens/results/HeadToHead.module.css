@@ -1,0 +1,70 @@
+/* The head-to-head comparison of a match that swaps roles: a card like the
+   per-fault table (design/reference/04-results.dc.html). */
+.head {
+  padding: 20px 24px 14px;
+}
+
+.title {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 500;
+}
+
+.caption {
+  margin: 4px 0 0;
+  color: var(--mu);
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+
+.verdict {
+  margin: 12px 0 0;
+}
+
+/* Wider than a phone: the table scrolls inside its card. */
+.scroll {
+  overflow-x: auto;
+}
+
+.table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 14px;
+}
+
+.table thead tr {
+  background: var(--sf2);
+  color: var(--mu);
+  font-size: 12.5px;
+  text-align: left;
+}
+
+.table th,
+.table td {
+  padding: 12px 24px;
+  text-align: left;
+}
+
+.table thead th {
+  padding: 10px 24px;
+  font-weight: 500;
+}
+
+.table tbody tr + tr {
+  border-top: 1px solid var(--bd);
+}
+
+.table tbody th {
+  color: var(--mu);
+  font-weight: 400;
+}
+
+.model {
+  font-family: var(--font-mono);
+  overflow-wrap: anywhere;
+}
+
+.value {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
