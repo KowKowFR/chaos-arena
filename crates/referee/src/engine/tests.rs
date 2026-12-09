@@ -662,8 +662,8 @@ async fn an_attack_at_the_deadline_of_the_phase_is_too_late() {
     let game = Game::new().await;
     let round = game.red_to_play(1).await;
 
-    // Red's minute, to the instant.
-    tokio::time::sleep(secs(60)).await;
+    // Red's two minutes, to the instant.
+    tokio::time::sleep(secs(120)).await;
     let late = game
         .engine
         .attack(round.id, key(1), latency(Service::Tasks))
@@ -674,7 +674,7 @@ async fn an_attack_at_the_deadline_of_the_phase_is_too_late() {
         "{late:?}"
     );
     let finished = game.wait_for(Phase::Finished).await;
-    assert_eq!(finished.finished_at, Some(at(12 + 60)));
+    assert_eq!(finished.finished_at, Some(at(12 + 120)));
     // Red forfeits.
     assert_eq!(finished.winner, Some(Side::Blue));
     assert!(game.cluster.objects().is_empty());
@@ -1070,7 +1070,7 @@ async fn a_declare_through_the_tools_endpoint_is_the_same_operation() {
         Some(RefusalReason::ToolNotAllowed)
     );
     assert_eq!(red.budget.calls.used, 1);
-    assert_eq!(red.budget.calls.limit, 30);
+    assert_eq!(red.budget.calls.limit, 12);
 
     game.engine
         .attack(round.id, key(2), latency(Service::Notifier))
@@ -1644,8 +1644,8 @@ async fn the_phases_follow_the_longest_round_of_the_configuration() {
 
     let deadline = game.engine.snapshot().phase_deadline.unwrap();
 
-    // Red gets a tenth of five minutes.
-    assert_eq!(deadline, at(12 + 30));
+    // Red gets two tenths of five minutes.
+    assert_eq!(deadline, at(12 + 60));
     let finished = game.wait_for(Phase::Finished).await;
     assert_eq!(finished.id, round.id);
 }
@@ -1782,7 +1782,7 @@ async fn the_status_shows_each_side_its_own_budget() {
     assert_eq!((blue.calls.used, blue.calls.limit), (1, 30));
     assert_eq!((blue.actions.used, blue.actions.limit), (0, 4));
     assert_eq!((blue.diagnoses.used, blue.diagnoses.limit), (1, 3));
-    assert_eq!((red.calls.used, red.calls.limit), (0, 30));
+    assert_eq!((red.calls.used, red.calls.limit), (0, 12));
     assert_eq!(red.diagnoses.limit, 0);
 }
 

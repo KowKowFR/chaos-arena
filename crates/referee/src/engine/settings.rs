@@ -26,6 +26,9 @@ pub const DIAGNOSIS_ATTEMPTS: u8 = 3;
 /// calls still running when the round ended.
 pub const TOOL_TIMEOUT: Duration = Duration::from_secs(25);
 
+/// Red's tool calls per round: see [`Settings::red_call_budget`].
+pub const RED_CALL_BUDGET: u32 = 12;
+
 /// The tunables of the engine.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Settings {
@@ -65,9 +68,15 @@ pub struct Settings {
     /// `wait_ms`, and short enough that a request held through a shutdown
     /// is not missed for long.
     pub max_wait: Duration,
-    /// Red's tool calls per round. Red has no tool in this version: every
-    /// call it makes is refused and counted against these 30, the budget of
-    /// M3-09. Blue's budget is in the tournament configuration.
+    /// Red's tool calls per round: observation calls in its `attack` phase,
+    /// to look at the cluster before it chooses (refused calls count too).
+    /// 12: a sweep of the three services (`pods`, `events`, one `promql`
+    /// per service, `logs` of each, a `describe` or two) fits, and it fits
+    /// in the phase: a call answers in a second or two, a model answer
+    /// takes 5 to 15 s, so a Red that reads the results between two
+    /// batches of calls gets four to six answers in its two minutes. Fewer
+    /// than Blue's 30: Red only scouts, it has nothing to find. Blue's
+    /// budget is in the tournament configuration.
     pub red_call_budget: u32,
 }
 
@@ -82,7 +91,7 @@ impl Default for Settings {
             retry_delay: Duration::from_secs(2),
             sweep_interval: Duration::from_secs(30),
             max_wait: Duration::from_secs(25),
-            red_call_budget: 30,
+            red_call_budget: RED_CALL_BUDGET,
         }
     }
 }
@@ -92,16 +101,28 @@ impl Default for Settings {
 ///
 /// The configuration gives one duration; the state machine has four
 /// timeouts. They are split in tenths, as the defaults of
-/// [`RoundConfig`]: 1 for `open`, 1 for `attack`, 5 for `in_progress` and the
+/// [`RoundConfig`]: 1 for `open`, 2 for `attack`, 5 for `in_progress` and the
 /// rest for `recovering`, so that the four always add up to exactly
-/// `max_round_duration`. Ten minutes give the defaults: 1, 1, 5 and
-/// 3 minutes.
+/// `max_round_duration`. Ten minutes give the defaults: 1, 2, 5 and
+/// 2 minutes.
+///
+/// - `attack` has two tenths since Red observes the cluster before it
+///   attacks: a few batches of observation calls, each followed by an
+///   answer of its model, then the attack and maybe a correction. One
+///   minute left Red time for one answer and no look at the cluster.
+/// - The tenth comes from `recovering`, which only waits for the SLOs to
+///   come back once the fault is lifted: the 30 s windows of the series to
+///   empty, then 10 s of green. Two minutes are three times that; the
+///   median time from the attack to the recovery was 59 s in the
+///   tournament of 2026-12-08, the correct declaration included.
+/// - `in_progress`, Blue's time, keeps its five tenths, which Blue's
+///   prompt states.
 #[must_use]
 pub fn round_config(max_round_duration: Duration) -> RoundConfig {
     let total = max_round_duration;
     let tenth = total / 10;
     let open_timeout = tenth;
-    let attack_timeout = tenth;
+    let attack_timeout = tenth * 2;
     let in_progress_timeout = tenth * 5;
     let recovering_timeout = total
         .saturating_sub(open_timeout)
@@ -121,6 +142,15 @@ mod tests {
     use std::time::Duration;
 
     use super::{round_config, Settings, DIAGNOSIS_ATTEMPTS, TOOL_TIMEOUT};
+
+    #[test]
+    fn red_gets_two_minutes_to_observe_and_attack_in_a_default_round() {
+        let config = round_config(Duration::from_secs(600));
+
+        assert_eq!(config.attack_timeout, Duration::from_secs(120));
+        assert_eq!(config.in_progress_timeout, Duration::from_secs(300));
+        assert_eq!(config.recovering_timeout, Duration::from_secs(120));
+    }
     use crate::round::RoundConfig;
 
     #[test]
@@ -148,9 +178,9 @@ mod tests {
         let config = round_config(Duration::from_secs(300));
 
         assert_eq!(config.open_timeout, Duration::from_secs(30));
-        assert_eq!(config.attack_timeout, Duration::from_secs(30));
+        assert_eq!(config.attack_timeout, Duration::from_secs(60));
         assert_eq!(config.in_progress_timeout, Duration::from_secs(150));
-        assert_eq!(config.recovering_timeout, Duration::from_secs(90));
+        assert_eq!(config.recovering_timeout, Duration::from_secs(60));
     }
 
     #[test]
@@ -160,7 +190,7 @@ mod tests {
         assert_eq!(settings.slo_poll_interval, Duration::from_secs(2));
         assert_eq!(settings.green_period, Duration::from_secs(60));
         assert_eq!(settings.green_timeout, Duration::from_secs(180));
-        assert_eq!(settings.red_call_budget, 30);
+        assert_eq!(settings.red_call_budget, 12);
         assert_eq!(DIAGNOSIS_ATTEMPTS, 3);
     }
 

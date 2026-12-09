@@ -22,7 +22,9 @@
 //!    SLOs are read every 2 s and published (`slo.sample`, until the round
 //!    ends). Ten seconds of green readings in a row are the calm: the round
 //!    moves to `attack` (`round.phase`).
-//! 3. **`attack`**, Red's turn. Red reads its briefing and attacks
+//! 3. **`attack`**, Red's turn. Red reads its briefing, may observe the
+//!    cluster with the observation tools ([`Engine::tool`], published as
+//!    `tool.call` and `tool.result` of side `red`), and attacks
 //!    ([`Engine::attack`]). A valid attack is planned, its fault stored,
 //!    applied, and recorded as the answer sheet with the move to
 //!    `in_progress`, in one transaction (`red.attack`, then `round.phase`).
@@ -601,8 +603,9 @@ impl Engine {
     }
 
     /// `POST /agents/rounds/{id}/tools`: one tool call of `side`, whichever
-    /// side: Red has no tool, and every call it makes is refused with
-    /// `tool_not_allowed`.
+    /// side, in its own turn: Red may observe in `attack`, before it attacks
+    /// (an action or a `declare` of Red is refused with `tool_not_allowed`),
+    /// Blue may call its eleven tools in `in_progress`.
     ///
     /// A `declare` goes to [`declare`](Self::declare) with
     /// [`tools_fingerprint`](Self::tools_fingerprint): the one place a

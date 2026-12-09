@@ -124,7 +124,7 @@ async fn the_request_is_checked_in_the_order_of_the_contract() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn red_gets_a_verdict_for_every_tool_and_blue_waits_for_its_turn() {
+async fn red_observes_in_its_turn_and_blue_waits_for_its_own() {
     let api = Api::new();
     let round = api.round_in(Phase::Attack).await;
 
@@ -137,21 +137,31 @@ async fn red_gets_a_verdict_for_every_tool_and_blue_waits_for_its_turn() {
             r#"{ "tool": "declare", "args": { "service": "tasks", "kind": "pod_kill" } }"#,
         )
         .await;
-    let (blue, early) = api.tool(round.id, BLUE_KEY, 3, PODS).await;
+    let (_, restart) = api
+        .tool(
+            round.id,
+            RED_KEY,
+            3,
+            r#"{ "tool": "restart", "args": { "service": "tasks" } }"#,
+        )
+        .await;
+    let (blue, early) = api.tool(round.id, BLUE_KEY, 4, PODS).await;
 
     assert_eq!(status, StatusCode::OK);
     assert_eq!(pods["call"]["side"], "red");
-    assert_eq!(
-        pods["call"]["verdict"],
-        json!({ "status": "refused", "reason": "tool_not_allowed", "message": "`pods` is not a red tool" })
-    );
-    assert_eq!(pods["result"], json!(null));
-    assert_eq!(pods["budget"]["calls"], json!({ "used": 1, "limit": 30 }));
+    assert_eq!(pods["call"]["verdict"], json!({ "status": "allowed" }));
+    assert_eq!(pods["result"]["is_error"], json!(false));
+    assert_eq!(pods["budget"]["calls"], json!({ "used": 1, "limit": 12 }));
     assert_eq!(declare["call"]["verdict"]["reason"], "tool_not_allowed");
     assert_eq!(declare["budget"]["calls"]["used"], 2);
+    assert_eq!(
+        restart["call"]["verdict"],
+        json!({ "status": "refused", "reason": "tool_not_allowed", "message": "`restart` is not a red tool" })
+    );
+    assert_eq!(restart["result"], json!(null));
     assert_eq!((blue, code(&early)), (StatusCode::CONFLICT, "wrong_phase"));
     let (_, current) = api.get(paths::CURRENT_ROUND, Some(RED_KEY)).await;
-    assert_eq!(current["status"]["budget"]["calls"]["used"], 2);
+    assert_eq!(current["status"]["budget"]["calls"]["used"], 3);
 }
 
 #[tokio::test(start_paused = true)]
