@@ -329,8 +329,8 @@ names the variable.
 
 ## What each fault looks like (M2-12, M2-13)
 
-Measured on the staging cluster on 2026-12-08 for the Chaos Mesh faults (the
-fault smoke test, M2-13): one node with 4 CPUs, one replica per service, the
+Measured on the staging cluster on 2026-12-08 and 2026-12-09 for the Chaos
+Mesh faults (the fault smoke test, M2-13), one fault at a time: one node with 4 CPUs, one replica per service, the
 load of M2-11 through the gateway Service (20 requests per second, a fifth
 of them creations), the probes of the manifests (the gateway readiness
 follows `tasks`). Each fault was the object the referee generates
@@ -341,13 +341,13 @@ A cell without "measured" is still worked out from the code.
 
 | Fault             | On `tasks`                                                                       | On `notifier`                                                                          | On `gateway`                                                                               |
 |-------------------|----------------------------------------------------------------------------------|----------------------------------------------------------------------------------------|--------------------------------------------------------------------------------------------|
-| `pod_kill`        | measured: ER 1 from 7 s and for the whole fault (the gateway turns unready too)  | measured: ER 0.21 and p95 2.35 s from 9 s and for the whole fault (creates time out)   | measured: ER 1 from 7 s and for the whole fault (nothing served)                           |
+| `pod_kill`        | measured: ER 1 from 7 s and for the whole fault (the gateway turns unready too)  | measured: ER 0.21 and p95 2.35 s from 9 s and for the whole fault (creates time out)   | measured: ER 1 from 7 s and for the whole fault (nothing served); green 9 s after the removal |
 | `scale_to_zero`   | `502` on everything: ER = 1, p95 a few ms                                        | `502` on every create: ER = share of creates                                           | nothing served: ER = 1                                                                     |
-| `network_latency` | every request slower: p95 up; `504` once a request passes 2 s                    | creates slower; 200 ms not measured yet                                                | measured at 600 ms: p95 0.74 to 1.28 s                                                     |
-| `packet_loss`     | retransmissions: p95 tail, some `502`/`504`                                      | same, on creates only; 10 % not measured yet                                           | measured at 30 %: p95 0.47 to 0.61 s                                                       |
-| `http_error`      | aborted calls: `502` at the gateway, ER up; `tasks` itself counts nothing         | `502` on creates; not measured yet                                                     | measured: ER 1, open connections aborted too                                               |
-| `cpu_stress`      | measured: 1 worker p95 0.117 s, green; 4 workers p95 0.26 to 0.40 s from 9 s     | measured: 1 worker no change; 4 workers p95 0.19 to 0.23 s from 17 s                   | measured: 2 workers p95 0.083 s, green; 16 workers ER up to 1, p95 up to 8.2 s; 4 and 8 not measured yet |
-| `memory_stress`   | one OOM kill, then as a restart of `tasks`; not measured yet                     | one OOM kill, then as a restart of `notifier`; not measured yet                        | measured: one OOM kill, about 3 s without answers, never red                               |
+| `network_latency` | every request slower: p95 up; `504` once a request passes 2 s                    | measured at 200 ms: p95 0.29 to 0.44 s from 9 s and for the whole fault                | measured at 600 ms: p95 0.74 to 1.28 s                                                     |
+| `packet_loss`     | retransmissions: p95 tail, some `502`/`504`                                      | measured: 10 % and 20 % never red; 30 % red from 25 s with short dips; 40 % p95 0.27 to 0.39 s from 18 s and for the whole fault | measured at 30 %: p95 0.47 to 0.61 s                                                       |
+| `http_error`      | aborted calls: `502` at the gateway, ER up; `tasks` itself counts nothing         | measured: ER about 0.2 (every create fails) from 5 s and for the whole fault            | measured: ER 1, open connections aborted too                                               |
+| `cpu_stress`      | measured: 1 worker p95 0.117 s, green; 4 workers p95 0.19 to 0.40 s and 8 workers 0.18 to 0.34 s, red within 20 s and for the whole fault | measured: 1 worker no change; 4 workers p95 0.19 to 0.23 s from 17 s and for the whole fault | not offered: 2 to 12 workers never held red (12 workers: p95 up to 0.150 s); 16 workers ER up to 1, p95 up to 8.2 s |
+| `memory_stress`   | measured at 256 MiB: one OOM kill, p95 0.40 to 0.52 s for about 25 s, then green with the object still in place | one OOM kill, then as a restart of `notifier`; not measured                            | measured: one OOM kill, about 3 s without answers, never red                               |
 | `bad_config`      | depends on the variable, see below                                               | depends on the variable, see below                                                     | depends on the variable, see below                                                         |
 
 What the measurements showed:
@@ -364,15 +364,22 @@ What the measurements showed:
    picks its pods once and applies a stress once per container. A replaced
    pod is healthy (31 s back to green after replacing the pod of a
    `pod_kill` on `notifier`), and `memory_stress` ends with the first OOM
-   kill, which takes the stress with it. A memory fault that lasts needs the
-   stress applied again after each restart.
-3. **`cpu_stress` needs one worker per CPU of the node.** With fewer the
-   container is throttled in every period yet the service still finds CPU
-   time; with 4 workers on the 4-CPU node `tasks` and `notifier` turned red
-   and stayed red; with 16 on the gateway every request failed.
+   kill, which takes the stress with it: on `tasks`, 25 s of red out of 90.
+   A memory fault that lasts needs the stress applied again after each
+   restart; whether to build that is issue #195.
+3. **`cpu_stress` needs one worker per CPU of the node, and does not hold on
+   the gateway.** With fewer workers the container is throttled in every
+   period yet the service still finds CPU time; with 4 to 8 workers on the
+   4-CPU node `tasks` and `notifier` turned red and stayed red. The gateway,
+   which only forwards requests, went red for a few seconds to a minute at
+   best with 4, 8 or 12 workers and then settled just under the threshold;
+   with 16 every request failed. The catalogue offers `cpu_stress` on `tasks`
+   and `notifier` only.
 4. **Faults on `notifier` only touch creates**, a fifth of the load: ER tops
-   at about 0.2, and the p95 moves only through them. That was enough for
-   `pod_kill` and `cpu_stress`.
+   at about 0.2, and the p95 moves only once more than 5 % of all requests
+   are slowed. That was enough for `pod_kill`, `cpu_stress`, `http_error`
+   and `network_latency` at 200 ms, but not for `packet_loss` below 40 %:
+   its minimum is now 40 %.
 5. **`bad_config` only hurts when the broken pod receives traffic.** The
    manifests use `maxUnavailable: 1`, so the broken pod replaces the old one
    (arena-deploy, `arena/target-app/README.md`), and the catalogue picks

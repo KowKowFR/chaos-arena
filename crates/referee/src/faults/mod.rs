@@ -47,15 +47,16 @@
 //!
 //! # The eight faults
 //!
-//! Every kind may target any of the three services.
+//! Every kind may target any of the three services, except `cpu_stress`,
+//! which does not hold on `gateway` and targets `tasks` and `notifier` only.
 //!
 //! | Kind | Intensity (default) | Becomes | Removed by |
 //! | --- | --- | --- | --- |
 //! | `pod_kill` | none | `PodChaos`, `pod-failure`: the image of every pod of the service swapped for a pause image | deleting the object; Chaos Mesh puts the image back |
 //! | `network_latency` | 200 to 1,000 ms (600) | `NetworkChaos`, `delay` on everything the pods send | deleting the object |
-//! | `packet_loss` | 10 to 60 % (30) | `NetworkChaos`, `loss` on everything the pods send | deleting the object |
+//! | `packet_loss` | 40 to 60 % (40) | `NetworkChaos`, `loss` on everything the pods send | deleting the object |
 //! | `http_error` | none | `HTTPChaos`, `abort` of the requests on port 8080 and path `/api/*` (`/events` on notifier) | deleting the object |
-//! | `cpu_stress` | 4 to 8 workers (4) | `StressChaos`, CPU stressor at 100 % load | deleting the object |
+//! | `cpu_stress` | 4 to 8 workers (4), not on `gateway` | `StressChaos`, CPU stressor at 100 % load | deleting the object |
 //! | `memory_stress` | 256 to 1,024 MiB (512) | `StressChaos`, memory stressor with one worker | deleting the object |
 //! | `bad_config` | none | strategic merge patch: one environment variable of the deployment | putting the previous value back, if the wrong one is still there |
 //! | `scale_to_zero` | none | merge patch: `spec.replicas = 0` | putting the previous count back, if it is still zero |
@@ -140,9 +141,10 @@
 //! # Measured on the staging cluster
 //!
 //! The fault smoke test (M2-13) applied the Chaos Mesh faults to the staging
-//! cluster on 2026-12-08: one node with 4 CPUs, k3s 1.37, Chaos Mesh 2.8.9,
-//! one replica per service, the load generator at 20 requests per second (a
-//! fifth of them creations), the network policies in force. Each object was
+//! cluster on 2026-12-08 and 2026-12-09: one node with 4 CPUs, k3s 1.37,
+//! Chaos Mesh 2.8.9, one replica per service, the load generator at 20
+//! requests per second (a fifth of them creations), the network policies in
+//! force. Each object was
 //! the one [`ChaosFault::object`] builds, created as the referee's service
 //! account. "Red" is the referee's rule: an error rate above 0.01, or a
 //! gateway p95 above 150 ms or absent. Without a fault: error rate 0, p95
@@ -150,14 +152,25 @@
 //!
 //! | Kind | Target | Red | Peak | Back to green |
 //! | --- | --- | --- | --- | --- |
-//! | `pod_kill` | `gateway` | from 7 s, the whole 300 s | error rate 1, no p95 | not measured: a start of the referee deleted the object |
+//! | `pod_kill` | `gateway` | from 7 s, the whole fault (300 s, then 120 s in a second run) | error rate 1, no p95 | 9 s after the removal |
 //! | `pod_kill` | `tasks` | from 7 s, the whole 240 s | error rate 1 | 7 s after the removal |
 //! | `pod_kill` | `notifier` | from 9 s, the whole 240 s | error rate 0.21, p95 2.35 s | 31 s after the pod was replaced, object still there |
+//! | `network_latency`, 200 ms | `notifier` | from 9 s, the whole 120 s | p95 0.44 s | 22 s after the removal |
+//! | `packet_loss`, 10 % | `notifier` | never, in 120 s | p95 0.072 s | |
+//! | `packet_loss`, 20 % | `notifier` | never, in 120 s | p95 0.074 s | |
+//! | `packet_loss`, 30 % | `notifier` | from 25 s, with short green dips | p95 0.33 s | 9 s after the removal |
+//! | `packet_loss`, 40 % | `notifier` | from 18 s, the whole 120 s | p95 0.39 s, error rate under 0.005 | 12 s after the removal |
+//! | `http_error` | `notifier` | from 5 s, the whole 120 s | error rate 0.21 | 29 s after the removal |
 //! | `cpu_stress`, 1 worker | `tasks` | never, in 123 s | p95 0.117 s | |
 //! | `cpu_stress`, 1 worker | `notifier` | never, in 180 s | p95 0.073 s | |
-//! | `cpu_stress`, 4 workers | `tasks` | from 9 s, the whole 150 s | p95 0.40 s | 22 s after the removal |
+//! | `cpu_stress`, 4 workers | `tasks` | from 9 s, the whole 150 s; from 10 s, the whole 212 s in a second run | p95 0.40 s | 22 s after the removal |
 //! | `cpu_stress`, 4 workers | `notifier` | from 17 s, the whole 150 s | p95 0.23 s | 18 s after the removal |
+//! | `cpu_stress`, 8 workers | `tasks` | from 12 s, the whole 120 s | p95 0.34 s | 22 s after the removal |
+//! | `cpu_stress`, 4 workers | `gateway` | a third of the 120 s, in bursts | p95 0.18 s | 6 s after the removal |
+//! | `cpu_stress`, 8 workers | `gateway` | the first 20 s of 120 s only | p95 0.18 s | |
+//! | `cpu_stress`, 12 workers | `gateway` | never, in 116 s | p95 0.150 s | |
 //! | `cpu_stress`, 16 workers | `gateway` | from 5 s, the whole 150 s | error rate 1, p95 8.2 s | 27 s after the removal |
+//! | `memory_stress`, 256 MiB | `tasks` | from 10 s, for about 25 s of 90 s | p95 0.52 s, one `OOMKilled` | by itself, object still in place |
 //!
 //! Measured earlier the same day, with the objects as they were then, all on
 //! `gateway`: `network_latency` 600 ms red (p95 0.74 to 1.28 s),
@@ -165,12 +178,12 @@
 //! 1), `pod_kill` as a `pod-kill` red for 2 s only, `cpu_stress` with 2
 //! workers never red (p95 0.083 s), `memory_stress` never red.
 //!
-//! Not measured yet: `cpu_stress` at 4 and 8 workers on `gateway` (the run
-//! at 4 was cut by a redeployment of the application), the minimums of
-//! `network_latency`, `packet_loss` and `http_error` on `notifier`, the
-//! weakest path, and `memory_stress` on `tasks` and `notifier`. The two
-//! deployment faults are outside the smoke test: it only creates Chaos Mesh
-//! objects.
+//! Measured on 2026-12-09, on the same cluster, with no other Chaos Mesh
+//! object in place: the second `pod_kill` on `gateway` (with the new pause
+//! image), every `notifier` row but `pod_kill` and `cpu_stress`, `cpu_stress`
+//! with 8 workers on `tasks` and with 4 to 12 on `gateway`, the second run
+//! at 4 on `tasks` and `memory_stress`. The two deployment faults are
+//! outside the smoke test: it only creates Chaos Mesh objects.
 //!
 //! What the measurements settled or corrected:
 //!
@@ -202,10 +215,14 @@
 //!   An outage shorter than a few seconds (the old `pod-kill`, an OOM kill)
 //!   does not show at all.
 //! - **The pause image of `pod-failure`** configured in the Chaos Mesh
-//!   deployment, `gcr.io/google-containers/pause:latest`, cannot be pulled
-//!   any more (403): the failed containers wait in `ErrImagePull` instead of
-//!   running it. The outage is the same, but that error is what Blue sees
-//!   until the deployment names a pause image the node has.
+//!   deployment used to be `gcr.io/google-containers/pause:latest`, which
+//!   cannot be pulled any more (403): the failed containers waited in
+//!   `ErrImagePull`. The deployment now names the sandbox image of k3s
+//!   (arena-deploy#27): the containers run it, are not ready, and are
+//!   restarted by their liveness probe every half minute or so, with no
+//!   image error.
+//! - **`cpu_stress` does not hold on `gateway`**: see
+//!   [`tuning::CPU_STRESS_WORKERS`]. The catalogue leaves the gateway out.
 //! - **A start of the referee lifts any fault in place**: its start-up
 //!   cleanup deletes every object with its labels.
 
