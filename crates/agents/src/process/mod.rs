@@ -53,14 +53,24 @@
 //! [`SERVICE`] and the `side` of the process on every line written by the
 //! agent. `LOG_FORMAT=text` gives readable lines for a terminal.
 //!
+//! # The model of each round
+//!
+//! The referee tells each side, in the status of every round, the player
+//! its tournament configures (`docs/agent-api.md`, open point 1). The agent
+//! plays the round with that model, and logs it with each round; `RED_MODEL`
+//! and `BLUE_MODEL` are only played in the rounds whose player the referee
+//! does not name. A model the agents cannot serve (`claude_code_session`, a
+//! model the connection does not offer, no key) is logged at ERROR for its
+//! round, which is played without it (Red's fallback draws the attack, Blue
+//! sits the round out), and the next round is tried afresh: the process
+//! does not restart for it.
+//!
 //! # What the agent API does not give yet
 //!
-//! The model of each side and the facts Blue's prompt states (the time
-//! limit, the SLO thresholds, the latency series, the scoring table) belong
-//! to the tournament and to the referee, and the agent API serves none of
-//! them (`docs/agent-api.md`, open points 1 and 2). The process reads them
-//! from its configuration until it does: a change of model is a change of
-//! the Deployment and a restart.
+//! The facts Blue's prompt states (the time limit, the SLO thresholds, the
+//! latency series, the scoring table) belong to the referee, and the agent
+//! API serves none of them (`docs/agent-api.md`, open point 2). The process
+//! reads them from its configuration until it does.
 
 mod agent;
 pub mod config;

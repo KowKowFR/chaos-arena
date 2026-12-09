@@ -3,12 +3,13 @@
 use std::fmt;
 use std::time::Duration;
 
-use common::agent_api::Budget;
+use common::agent_api::{Budget, RoundStatus};
 use common::{DiagnosisOutcome, GradedDiagnosis, RefusalReason, RoundId, ToolName};
 
 use super::live::TextStats;
 use crate::blue_prompt::BluePromptVersion;
 use crate::llm::{LlmErrorKind, TokenUsage, Truncation};
+use crate::runbook;
 
 /// Why Blue's work on a round ended.
 ///
@@ -66,6 +67,18 @@ pub enum RoundEnd {
     /// The model made as many calls as
     /// [`BlueConfig::max_turns`](super::BlueConfig::max_turns) allows.
     TurnLimit,
+    /// No model could play the round: the model the referee named cannot be
+    /// used by the agents, or a baseline other than the runbook is named
+    /// (the runbook plays its own rounds). Nothing was asked and nothing was
+    /// sent.
+    NoModel {
+        /// Why.
+        reason: String,
+    },
+    /// The runbook played the round ([`crate::runbook`]) and its rules ran
+    /// out without a `correct` declaration: one was graded `wrong`, or the
+    /// kinds of its plan or the declarations were spent.
+    RunbookUnsolved,
 }
 
 impl RoundEnd {
@@ -85,6 +98,8 @@ impl RoundEnd {
             Self::ModelFailed { .. } => "model_failed",
             Self::RefereeFailed { .. } => "referee_failed",
             Self::TurnLimit => "turn_limit",
+            Self::NoModel { .. } => "no_model",
+            Self::RunbookUnsolved => "runbook_unsolved",
         }
     }
 
@@ -203,6 +218,77 @@ pub struct RoundSummary {
 }
 
 impl RoundSummary {
+    /// The summary of a round Blue did not play: no call, no token, no
+    /// text, the budget the status gave.
+    #[must_use]
+    pub(super) fn without_model(
+        status: &RoundStatus,
+        model: String,
+        prompt: BluePromptVersion,
+        end: RoundEnd,
+    ) -> Self {
+        Self {
+            round: status.round.id,
+            round_number: status.round.number,
+            model,
+            prompt,
+            end,
+            diagnoses: Vec::new(),
+            calls: CallStats::default(),
+            refusals: Vec::new(),
+            budget: status.budget,
+            turns: 0,
+            reminders: 0,
+            tokens: TokenUsage::default(),
+            uncounted_turns: 0,
+            cost_micro_usd: 0,
+            model_time: Duration::ZERO,
+            duration: Duration::ZERO,
+            time_to_solve: None,
+            text: TextStats::default(),
+        }
+    }
+
+    /// The summary of a round the runbook played: `turn`, which took
+    /// `duration`. No model, no token, no cost.
+    #[must_use]
+    pub(super) fn of_runbook(
+        status: &RoundStatus,
+        prompt: BluePromptVersion,
+        turn: &runbook::Turn,
+        duration: Duration,
+    ) -> Self {
+        let end = match turn.end {
+            runbook::TurnEnd::Solved => RoundEnd::Solved,
+            runbook::TurnEnd::Unsolved => RoundEnd::RunbookUnsolved,
+            runbook::TurnEnd::OutOfTurn => RoundEnd::RoundFinished,
+            runbook::TurnEnd::RefereeFailed => RoundEnd::RefereeFailed {
+                message: "the referee did not answer a call of the runbook".to_owned(),
+            },
+        };
+        let refused = u32::try_from(turn.refusals.len()).unwrap_or(u32::MAX);
+        let calls = CallStats {
+            requested: turn.calls,
+            allowed: turn.calls.saturating_sub(refused),
+            refused,
+            ..CallStats::default()
+        };
+        Self {
+            diagnoses: turn.declarations.clone(),
+            calls,
+            refusals: turn
+                .refusals
+                .iter()
+                .map(|(tool, reason)| RefusedCall {
+                    tool: tool.clone(),
+                    reason: *reason,
+                })
+                .collect(),
+            duration,
+            ..Self::without_model(status, "runbook".to_owned(), prompt, end)
+        }
+    }
+
     /// Whether a declaration was graded `correct`.
     #[must_use]
     pub fn solved(&self) -> bool {

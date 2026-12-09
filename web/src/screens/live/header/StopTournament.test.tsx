@@ -60,7 +60,7 @@ function referee(
 /** Opens the Live screen, connected, and waits for the latest tournament. */
 async function openLive(api: FakeApi, path = "/live") {
   renderApp(path, { api });
-  await screen.findByRole("heading", { level: 1, name: "Live" });
+  await screen.findByRole("heading", { level: 1, name: "En direct" });
   await act(async () => {});
   act(() => FakeEventSource.latest.open());
   await waitFor(() => expect(api.requestsTo("usage")).toHaveLength(1));
@@ -68,11 +68,11 @@ async function openLive(api: FakeApi, path = "/live") {
 }
 
 const stopButton = () =>
-  screen.getByRole("button", { name: "Stop the tournament" });
+  screen.getByRole("button", { name: "Arrêter le tournoi" });
 const queryStopButton = () =>
-  screen.queryByRole("button", { name: "Stop the tournament" });
+  screen.queryByRole("button", { name: "Arrêter le tournoi" });
 const dialog = () =>
-  screen.getByRole("alertdialog", { name: "Stop the tournament?" });
+  screen.getByRole("alertdialog", { name: "Arrêter le tournoi ?" });
 const status = () => within(screen.getByRole("main")).getByRole("status");
 
 beforeEach(() => {
@@ -90,7 +90,7 @@ describe("StopTournament, on the Live screen", () => {
     await openLive(referee([running]));
 
     const button = await screen.findByRole("button", {
-      name: "Stop the tournament",
+      name: "Arrêter le tournoi",
     });
     expect(button).toHaveAttribute("aria-expanded", "false");
     expect(button).toHaveAttribute("aria-haspopup", "dialog");
@@ -108,20 +108,22 @@ describe("StopTournament, on the Live screen", () => {
     await act(async () => {});
 
     expect(queryStopButton()).not.toBeInTheDocument();
-    expect(status()).toHaveTextContent("Sample data");
+    expect(status()).toHaveTextContent("Données d'exemple");
   });
 
   it("asks for a confirmation first, which can be declined", async () => {
     const user = userEvent.setup();
     const api = await openLive(referee([running]));
 
-    await user.click(await screen.findByRole("button", { name: /^Stop/ }));
+    await user.click(await screen.findByRole("button", { name: /^Arrêter/ }));
 
     expect(dialog()).toHaveAccessibleDescription(
-      "The round being played ends now as stopped and its fault is removed from the cluster. No other round starts, and a stopped tournament cannot be resumed.",
+      "La manche en cours se termine immédiatement comme arrêtée et sa panne est retirée du cluster. Aucune autre manche ne démarre, et un tournoi arrêté ne peut pas être repris.",
     );
     expect(stopButton()).toHaveAttribute("aria-expanded", "true");
-    const keep = within(dialog()).getByRole("button", { name: "Keep playing" });
+    const keep = within(dialog()).getByRole("button", {
+      name: "Continuer à jouer",
+    });
     expect(keep).toHaveFocus();
 
     await user.click(keep);
@@ -140,15 +142,17 @@ describe("StopTournament, on the Live screen", () => {
     const stop = answer.held();
     const api = await openLive(referee([running, stoppedByOperator], stop));
 
-    await user.click(await screen.findByRole("button", { name: /^Stop/ }));
-    const confirm = within(dialog()).getByRole("button", { name: "Stop now" });
+    await user.click(await screen.findByRole("button", { name: /^Arrêter/ }));
+    const confirm = within(dialog()).getByRole("button", {
+      name: "Arrêter maintenant",
+    });
     await user.click(confirm);
 
     // Sent once, and the button waits for the answer with the focus.
     expect(api.requestsTo("stopTournament")).toEqual([
       expect.objectContaining({ method: "POST", id: TOURNAMENT }),
     ]);
-    expect(confirm).toHaveTextContent("Stopping…");
+    expect(confirm).toHaveTextContent("Arrêt en cours…");
     expect(confirm).toHaveAttribute("aria-disabled", "true");
     expect(confirm).toHaveFocus();
     await user.click(confirm);
@@ -156,12 +160,12 @@ describe("StopTournament, on the Live screen", () => {
 
     await act(async () => stop.release(answer.json(stoppedByTheOperator)));
 
-    const done = await screen.findByText("The tournament is stopped.");
+    const done = await screen.findByText("Le tournoi est arrêté.");
     expect(done).toHaveFocus();
     expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
     expect(queryStopButton()).not.toBeInTheDocument();
     expect(status()).toHaveTextContent(
-      "StoppedThe tournament was stopped: stopped by the operator. No other round will start.",
+      "ArrêtéLe tournoi a été arrêté : stopped by the operator. Aucune autre manche ne démarrera.",
     );
     // The report is asked for again, and says the same.
     await waitFor(() => expect(api.requestsTo("usage")).toHaveLength(2));
@@ -180,22 +184,22 @@ describe("StopTournament, on the Live screen", () => {
       ),
     );
 
-    await user.click(await screen.findByRole("button", { name: /^Stop/ }));
+    await user.click(await screen.findByRole("button", { name: /^Arrêter/ }));
     await user.click(
-      within(dialog()).getByRole("button", { name: "Stop now" }),
+      within(dialog()).getByRole("button", { name: "Arrêter maintenant" }),
     );
 
     const alert = await screen.findByRole("alert");
-    expect(alert).toHaveTextContent("This tournament is not running");
+    expect(alert).toHaveTextContent("Ce tournoi n'est pas en cours");
     expect(alert).toHaveTextContent(
-      "The referee says: tournament 0193a0c2-7d1e-7b3a-9c4f-5e6a7b8c9d00 is finished: every round was played",
+      "L'arbitre indique : tournament 0193a0c2-7d1e-7b3a-9c4f-5e6a7b8c9d00 is finished: every round was played",
     );
     expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
     expect(stopButton()).toHaveFocus();
 
     await user.click(stopButton());
     await user.click(
-      within(dialog()).getByRole("button", { name: "Stop now" }),
+      within(dialog()).getByRole("button", { name: "Arrêter maintenant" }),
     );
     await waitFor(() =>
       expect(api.requestsTo("stopTournament")).toHaveLength(2),
@@ -205,9 +209,9 @@ describe("StopTournament, on the Live screen", () => {
   it("says when the latest tournament was stopped, and why", async () => {
     await openLive(referee([stoppedByReferee]));
 
-    await waitFor(() => expect(status()).toHaveTextContent("Stopped"));
+    await waitFor(() => expect(status()).toHaveTextContent("Arrêté"));
     expect(status()).toHaveTextContent(
-      "The tournament was stopped: round 4 could not start within 180 s of the end of round 3: the SLOs did not stay green for 60 s. No other round will start.",
+      "Le tournoi a été arrêté : round 4 could not start within 180 s of the end of round 3: the SLOs did not stay green for 60 s. Aucune autre manche ne démarrera.",
     );
     expect(queryStopButton()).not.toBeInTheDocument();
   });
@@ -227,7 +231,7 @@ describe("StopTournament, on the Live screen", () => {
 
     await waitFor(() => expect(api.requestsTo("usage")).toHaveLength(2));
     expect(
-      await screen.findByRole("button", { name: "Stop the tournament" }),
+      await screen.findByRole("button", { name: "Arrêter le tournoi" }),
     ).toBeInTheDocument();
   });
 });

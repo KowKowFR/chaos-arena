@@ -139,6 +139,8 @@ enum Sent {
 /// happened so far.
 pub(super) struct Play<'a, L, R> {
     agent: &'a BlueAgent<L, R>,
+    /// The model of the round.
+    llm: &'a L,
     live: &'a Live,
     round: RoundId,
     round_number: u32,
@@ -160,6 +162,7 @@ pub(super) struct Play<'a, L, R> {
 impl<'a, L: Llm, R: Referee> Play<'a, L, R> {
     pub(super) fn new(
         agent: &'a BlueAgent<L, R>,
+        llm: &'a L,
         live: &'a Live,
         status: &RoundStatus,
         started: Instant,
@@ -167,6 +170,7 @@ impl<'a, L: Llm, R: Referee> Play<'a, L, R> {
     ) -> Self {
         Self {
             agent,
+            llm,
             live,
             round: status.round.id,
             round_number: status.round.number,
@@ -346,7 +350,7 @@ impl<'a, L: Llm, R: Referee> Play<'a, L, R> {
         let asked = Instant::now();
 
         let mut sink = RoundSink(live);
-        let outcome = self.guard(conversation.turn(&agent.llm, &mut sink)).await;
+        let outcome = self.guard(conversation.turn(self.llm, &mut sink)).await;
         match outcome {
             Ok(result) => {
                 if let Some(receipt) = agent.usage.record_turn(self.round, Side::Blue, &result) {
@@ -361,7 +365,7 @@ impl<'a, L: Llm, R: Referee> Play<'a, L, R> {
                 // The call was cancelled: its tokens were spent, and the
                 // provider never said how many.
                 let usage = CallUsage {
-                    model: agent.llm.model().to_owned(),
+                    model: self.llm.model().to_owned(),
                     tokens: None,
                     duration: asked.elapsed(),
                 };
@@ -667,7 +671,7 @@ impl<'a, L: Llm, R: Referee> Play<'a, L, R> {
         RoundSummary {
             round: self.round,
             round_number: self.round_number,
-            model: self.agent.llm.model().to_owned(),
+            model: self.llm.model().to_owned(),
             prompt: self.agent.config.prompt,
             end,
             diagnoses: self.diagnoses,
@@ -743,6 +747,7 @@ mod tests {
                 calls: Quota { used: 0, limit: 30 },
                 ..Budget::default()
             },
+            player: None,
         }
     }
 

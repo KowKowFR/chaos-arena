@@ -7,8 +7,11 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use async_trait::async_trait;
+use common::agent_api::Player;
 use common::agent_api::{AttackRefusalReason, AttackVerdict, IdempotencyKey};
-use common::read_api::{BluePlayer, RedPlayer, TournamentConfig, TournamentStatus};
+use common::read_api::{
+    AiPlayer, BluePlayer, Connection, RedPlayer, TournamentConfig, TournamentStatus,
+};
 use common::{
     Attack, Diagnosis, DiagnosisOutcome, Event, EventPayload, FaultKind, Phase, RefusalReason,
     Round, RoundId, Score, ScoreUpdate, Service, Side, SloSample, Timestamp, ToolCall, ToolCallId,
@@ -235,6 +238,12 @@ impl Game {
     async fn score_seen_by(&self, side: Side) -> Score {
         let current = self.engine.current_round(side, None, Duration::ZERO).await;
         current.status.unwrap().round.score
+    }
+
+    /// Who `side` is told plays it in the current round.
+    async fn player_seen_by(&self, side: Side) -> Option<Player> {
+        let current = self.engine.current_round(side, None, Duration::ZERO).await;
+        current.status.unwrap().player
     }
 
     /// Publishes an allowed action of Blue on `service` and its result, the
@@ -1784,6 +1793,107 @@ async fn the_status_shows_each_side_its_own_budget() {
     assert_eq!((blue.diagnoses.used, blue.diagnoses.limit), (1, 3));
     assert_eq!((red.calls.used, red.calls.limit), (0, 12));
     assert_eq!(red.diagnoses.limit, 0);
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_status_shows_each_side_its_own_player_of_the_configuration() {
+    let game = Game::new().await;
+    game.create(TournamentConfig {
+        rounds: 1,
+        ..TournamentConfig::new(
+            RedPlayer::Ai(AiPlayer::new("claude-haiku-5-5")),
+            BluePlayer::Ai(AiPlayer {
+                model: "claude-fable-5-2".to_owned(),
+                connection: Connection::ClaudeCodeSession,
+            }),
+        )
+    })
+    .await;
+    game.wait_for(Phase::Attack).await;
+
+    let red = game.player_seen_by(Side::Red).await;
+    let blue = game.player_seen_by(Side::Blue).await;
+
+    assert_eq!(red, Some(Player::Ai(AiPlayer::new("claude-haiku-5-5"))));
+    assert_eq!(
+        blue,
+        Some(Player::Ai(AiPlayer {
+            model: "claude-fable-5-2".to_owned(),
+            connection: Connection::ClaudeCodeSession,
+        }))
+    );
+
+    // A referee that restarts tells the same.
+    let game = game.restart().await;
+    assert_eq!(
+        game.player_seen_by(Side::Red).await,
+        Some(Player::Ai(AiPlayer::new("claude-haiku-5-5")))
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_baselines_are_told_to_their_side_and_kept_once_the_tournament_is_over() {
+    let game = Game::new().await;
+    let round = game.blue_to_play(1).await;
+    game.engine
+        .diagnosis(
+            round.id,
+            key(2),
+            diagnosis(Service::Notifier, FaultKind::NetworkLatency),
+        )
+        .await
+        .unwrap();
+    game.wait_for(Phase::Finished).await;
+    game.wait_for_end().await;
+    // The finished round is shown from the record after a restart.
+    let game = game.restart().await;
+
+    for (side, player) in [
+        (Side::Red, Player::Random { seed: Some(7) }),
+        (Side::Blue, Player::Runbook),
+    ] {
+        let current = game.engine.current_round(side, None, Duration::ZERO).await;
+        let status = current.status.unwrap();
+        assert_eq!(status.round.phase, Phase::Finished);
+        assert_eq!(status.player, Some(player), "{side}");
+    }
+}
+
+#[test]
+fn a_snapshot_gives_each_side_its_own_player_only() {
+    let snapshot = Snapshot {
+        round: Some(Round {
+            id: RoundId(Uuid::from_u128(1)),
+            tournament_id: common::TournamentId(Uuid::from_u128(2)),
+            number: 1,
+            phase: Phase::Attack,
+            score: Score::default(),
+            winner: None,
+            opened_at: start(),
+            finished_at: None,
+        }),
+        red_player: Some(RedPlayer::Ai(AiPlayer::new("claude-sonnet-5-5"))),
+        blue_player: Some(BluePlayer::Runbook),
+        ..Snapshot::default()
+    };
+
+    let red = snapshot.current(Side::Red, start()).status.unwrap();
+    let blue = snapshot.current(Side::Blue, start()).status.unwrap();
+
+    assert_eq!(
+        red.player,
+        Some(Player::Ai(AiPlayer::new("claude-sonnet-5-5")))
+    );
+    assert_eq!(blue.player, Some(Player::Runbook));
+
+    let unknown = Snapshot {
+        red_player: None,
+        blue_player: None,
+        ..snapshot
+    };
+    for side in Side::ALL {
+        assert_eq!(unknown.current(side, start()).status.unwrap().player, None);
+    }
 }
 
 #[tokio::test(start_paused = true)]

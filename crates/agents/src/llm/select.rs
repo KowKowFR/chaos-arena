@@ -16,10 +16,9 @@
 //! Selecting sends nothing: a wrong key, or a model the Ollama server does
 //! not have, shows on the first turn.
 //!
-//! How the agents process obtains the tournament configuration, or the
-//! player of its side, is not decided here: it is the first open point of
-//! `docs/agent-api.md`. Until it is, [`crate::process`] reads the model of
-//! its side from its environment.
+//! The agents process learns the player of its side from the referee, in
+//! the status of each round, and [`Models`](super::Models) builds its model
+//! with [`model_for`] round by round.
 
 use std::fmt;
 

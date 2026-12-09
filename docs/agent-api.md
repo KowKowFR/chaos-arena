@@ -92,7 +92,8 @@ Response, `CurrentRound`:
       "calls": { "used": 0, "limit": 30 },
       "actions": { "used": 0, "limit": 4 },
       "diagnoses": { "used": 0, "limit": 3 }
-    }
+    },
+    "player": { "kind": "ai", "model": "claude-opus-5-5", "connection": "api_credits" }
   }
 }
 ```
@@ -105,8 +106,11 @@ Response, `CurrentRound`:
 | `status.round.score` | `{ "red": 0, "blue": 0 }` until the round is finished, for both sides; its final score once it is |
 | `status.phase_deadline` | When the phase times out and the round ends. `null` once the round is finished |
 | `status.budget` | What the calling side has used in this round, so that an agent restarted in the middle of a round resumes without overspending |
+| `status.player` | Who plays the calling side in this round, from the configuration of the round's tournament: `{"kind": "ai", "model", "connection"}` for a model, `{"kind": "random", "seed"}` for Red's baseline, `{"kind": "runbook"}` for Blue's (the JSON of `RedPlayer` and `BluePlayer` of `common::read_api`, `agent_api::Player` in Rust). Only the calling side's own player, never the other side's. `null`, or left out by an older referee, when the referee does not tell |
 
 Nothing here reveals Red's attack, whichever side asks.
+
+**The model of the round.** An agent plays each round with the model `status.player` names, on its connection, and logs which one. It falls back to the model of its own configuration (`RED_MODEL`, `BLUE_MODEL`) only when `player` is `null`. The agents keep the model of the previous round while the next one names the same model on the same connection, so the prompt cache (M4-15) carries over; a round with another model starts a cache of its own. A model the agents cannot serve (`claude_code_session`, a model its connection does not offer, no key for `api_credits`), and a baseline, which the model agents do not play, are logged at ERROR for that round, which is played without a model: Red's fallback draws the attack, Blue sends nothing and the round times out. The next round is tried afresh; the process does not restart for it. An Ollama that does not answer shows as failed model calls of the round. The usage records name the model each call was made with, so the Results and Usage screens show the model that played.
 
 **Why no live score.** The score of a round moves while it is played (`docs/scoring.md`), and it follows from the answer sheet: a useless action costs Blue at once, and a `partial` declaration that names the right service brings Blue the points of the detection, while one that names the right kind does not. An agent that read the score so far would learn whether an action addressed the cause and which half of a `partial` was right, which its grades never say. So the referee serves a zero score to both sides until the round is finished (`engine::Snapshot::current`); spectators get the live score from the stream (`score.updated`), which never reaches an agent.
 
@@ -506,7 +510,7 @@ What each side can learn:
 
 | | Red | Blue |
 | --- | --- | --- |
-| `GET /agents/rounds/current` | The round (number, phase, deadline, winner and score once finished), its own budget | The same, its own budget |
+| `GET /agents/rounds/current` | The round (number, phase, deadline, winner and score once finished), its own budget, its own player | The same, its own budget and its own player |
 | Briefing | The catalogue with what it may choose, the replicas of each service and the last SLO reading, its attacks in the finished rounds of the tournament with Blue's last grade and the winner | Nothing: `wrong_side` |
 | Attack | Its verdict | Nothing: `wrong_side` |
 | Tools | In `attack`: the output of the observation tools on the target application (never the objects the referee creates), `tool_not_allowed` for an action or a `declare`, and its budget | The verdict, the output of the target application (never the objects the referee creates), the grade of a `declare`, and its budget |
@@ -519,9 +523,9 @@ Nothing an agent can call reads the answer sheet, the faults the referee applied
 
 ## Open points
 
-Nothing below is decided by the roadmap; the [referee's choices](#in-the-referee) settle points 4, 5, 12 and 14 for now, the tool executor settles point 13 (100 lines, at most 500; the pod in the worst state, or for `previous` the one that restarted most), and prompt caching (M4-15) settles point 17. The referee implements points 8, 10 and 11 as written. The contract carries each of them as data the referee fills, or leaves it out, and none of the numbers in the examples is a decision.
+Nothing below is decided by the roadmap; point 1 is settled by the contract itself, the [referee's choices](#in-the-referee) settle points 4, 5, 12 and 14 for now, the tool executor settles point 13 (100 lines, at most 500; the pod in the worst state, or for `previous` the one that restarted most), and prompt caching (M4-15) settles point 17. The referee implements points 8, 10 and 11 as written. The contract carries each of them as data the referee fills, or leaves it out, and none of the numbers in the examples is a decision.
 
-1. **How an agent learns what to play.** The tournament configuration chooses, per side, a model or a baseline (M5-06, M6-02). Nothing says how the agents process learns it. `CurrentRound` does not carry it, and the read API that serves the configuration is on the referee's port 8080, which the network policies close to the agents. Until the contract carries it, the agents process reads the model of its side from its environment (`RED_MODEL`, `BLUE_MODEL`, see `agents::process::config`), with the players of the default configuration as defaults: a tournament with other players needs the agents' Deployments changed. Proposal: add the side's player (`RedPlayer` or `BluePlayer` of `common::read_api`) to `RoundStatus`.
+1. **How an agent learns what to play.** Settled (#187): `RoundStatus.player` carries the calling side's own player, which the referee fills from the configuration of the round's tournament (`engine::Snapshot::current`), and the agents play the model it names round by round. `RED_MODEL` and `BLUE_MODEL` are fallbacks for a status without a player. See [`GET /agents/rounds/current`](#get-agentsroundscurrent).
 2. **The constants of the game for the prompts.** Blue's prompt needs the SLO thresholds, the name of the per-service latency series, the time Blue has and the scoring table as text. This API serves none of them. Proposal: a `GET /agents/rules` once M2-12 and M3-11 have fixed them, or the agents' own configuration. The agents process does the latter for now: `SLO_MAX_ERROR_RATE` and `SLO_MAX_LATENCY_P95_MS` with the referee's names and defaults, `BLUE_ROUND_TIME_LIMIT_MS`, `BLUE_SERVICE_LATENCY_SERIES`, and `BLUE_SCORING_TABLE`, whose default is the text of the referee's default table, kept equal to it by a test through `docs/scoring.md`. A table chosen per tournament would need the endpoint.
 3. **The scoring table** (M3-11). Not part of this API. In particular it does not say whether a refused call, a `partial` or an unused attempt costs points.
 4. **The per-phase timeouts.** The state machine has defaults (1, 2, 5 and 2 minutes) that it documents as its own choice. The API only carries `phase_deadline`.

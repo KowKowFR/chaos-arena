@@ -1631,3 +1631,217 @@ fn the_agent_and_its_rounds_can_run_on_any_thread() {
     // What the process will hand to `tokio::spawn`.
     send(&blue.play_next_round());
 }
+
+/// Models for Blue: `configured` when the referee names none, each model a
+/// fake of the same name, `claude_code_session` refused as by the process.
+fn models(configured: &FakeLlm, others: &[&FakeLlm]) -> Models<FakeLlm> {
+    use common::read_api::{AiPlayer, Connection};
+
+    let fakes: Vec<FakeLlm> = std::iter::once(configured)
+        .chain(others.iter().copied())
+        .cloned()
+        .collect();
+    Models::new(
+        AiPlayer::new(configured.model()),
+        move |player: &AiPlayer| {
+            if player.connection == Connection::ClaudeCodeSession {
+                return Err(crate::llm::SelectError::UnsupportedConnection {
+                    connection: player.connection,
+                });
+            }
+            fakes
+                .iter()
+                .find(|fake| fake.model() == player.model)
+                .cloned()
+                .ok_or(crate::llm::SelectError::BlankModel)
+        },
+    )
+}
+
+fn ai_player(model: &str, connection: common::read_api::Connection) -> common::agent_api::Player {
+    common::agent_api::Player::Ai(common::read_api::AiPlayer {
+        model: model.to_owned(),
+        connection,
+    })
+}
+
+/// A model that solves a scale-to-zero of the notifier in one declaration.
+fn solves(model: &FakeLlm) {
+    model.script([
+        declare("notifier", "scale_to_zero"),
+        ScriptedTurn::answer("The notifier was scaled to zero."),
+    ]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn each_round_is_played_with_the_model_the_referee_names_or_the_configured_one() {
+    use common::read_api::Connection;
+
+    let table = Table::new(Rules::default());
+    let referee = &table.referee;
+    let sonnet = FakeLlm::new("claude-sonnet-5-5");
+    let haiku = FakeLlm::new("claude-haiku-5-5");
+    solves(&sonnet);
+    solves(&sonnet);
+    solves(&haiku);
+    solves(&table.model);
+    let mut blue = BlueAgent::new(
+        models(&table.model, &[&sonnet, &haiku]),
+        referee.client(Side::Blue),
+        table.usage.clone(),
+        config(),
+    )
+    .unwrap();
+    let scale_to_zero = || fault(FaultKind::ScaleToZero, Service::Notifier);
+
+    // Two rounds of Sonnet, then Haiku, then a referee that names nobody.
+    let mut played = Vec::new();
+    for player in [
+        Some(ai_player("claude-sonnet-5-5", Connection::ApiCredits)),
+        Some(ai_player("claude-sonnet-5-5", Connection::ApiCredits)),
+        Some(ai_player("claude-haiku-5-5", Connection::ApiCredits)),
+        None,
+    ] {
+        referee.set_player(Side::Blue, player);
+        referee.start_round_with_fault(scale_to_zero());
+        let summary = table.play(&mut blue).await;
+        assert_eq!(summary.end, RoundEnd::Solved);
+        played.push(summary.model);
+        referee.finish_round();
+    }
+
+    assert_eq!(
+        played,
+        [
+            "claude-sonnet-5-5",
+            "claude-sonnet-5-5",
+            "claude-haiku-5-5",
+            MODEL
+        ]
+    );
+    let recorded: Vec<String> = referee
+        .usages()
+        .into_iter()
+        .map(|usage| usage.model)
+        .collect();
+    assert_eq!(
+        recorded,
+        [
+            "claude-sonnet-5-5",
+            "claude-sonnet-5-5",
+            "claude-sonnet-5-5",
+            "claude-sonnet-5-5",
+            "claude-haiku-5-5",
+            "claude-haiku-5-5",
+            MODEL,
+            MODEL
+        ]
+    );
+    for model in [&sonnet, &haiku, &table.model] {
+        model.assert_no_violations();
+        model.assert_script_finished();
+    }
+    referee.assert_no_violations();
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_round_whose_model_cannot_be_served_is_not_played_and_the_next_one_is() {
+    use common::read_api::Connection;
+
+    let table = Table::new(Rules::default());
+    let referee = &table.referee;
+    solves(&table.model);
+    let mut blue = BlueAgent::new(
+        models(&table.model, &[]),
+        referee.client(Side::Blue),
+        table.usage.clone(),
+        config(),
+    )
+    .unwrap();
+
+    referee.set_player(
+        Side::Blue,
+        Some(ai_player(MODEL, Connection::ClaudeCodeSession)),
+    );
+    referee.start_round_with_fault(fault(FaultKind::ScaleToZero, Service::Notifier));
+    let skipped = blue.play_next_round().await.unwrap();
+    let RoundEnd::NoModel { reason } = &skipped.end else {
+        panic!("expected no model, got {:?}", skipped.end);
+    };
+    assert!(reason.contains("claude_code_session"), "{reason}");
+    assert_eq!(skipped.end.as_str(), "no_model");
+    assert_eq!((skipped.turns, skipped.calls.requested), (0, 0));
+    assert!(table.model.requests().is_empty());
+    assert!(table.tool_requests().is_empty());
+    referee.finish_round();
+
+    // The next round names nobody: the configured model plays it.
+    referee.set_player(Side::Blue, None);
+    referee.start_round_with_fault(fault(FaultKind::ScaleToZero, Service::Notifier));
+    let summary = table.play(&mut blue).await;
+    assert_eq!(summary.end, RoundEnd::Solved);
+    assert_eq!(summary.model, MODEL);
+    table.assert_fair();
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_round_whose_player_is_the_runbook_is_played_by_the_runbook_and_the_next_by_the_model() {
+    let table = Table::new(Rules::default());
+    let referee = &table.referee;
+    solves(&table.model);
+    let mut blue = BlueAgent::new(
+        models(&table.model, &[]),
+        referee.client(Side::Blue),
+        table.usage.clone(),
+        config(),
+    )
+    .unwrap();
+
+    referee.set_player(Side::Blue, Some(common::agent_api::Player::Runbook));
+    referee.start_round_with_fault(fault(FaultKind::ScaleToZero, Service::Notifier));
+    referee.set_tool_output(
+        ToolName::Pods,
+        "SERVICE   DESIRED  PODS  READY\n\
+         gateway   1        1     1\n\
+         tasks     1        1     1\n\
+         notifier  0        0     0\n\
+         no pod",
+    );
+    let runbook = table.play(&mut blue).await;
+
+    assert_eq!(runbook.end, RoundEnd::Solved);
+    assert_eq!(runbook.model, "runbook");
+    assert_eq!(runbook.calls.requested, 3);
+    assert_eq!(runbook.outcome(), Some(DiagnosisOutcome::Correct));
+    assert_eq!(
+        table.ruled(),
+        [
+            ("pods".to_owned(), json!({ "service": null })),
+            (
+                "scale".to_owned(),
+                json!({ "service": "notifier", "replicas": 1 })
+            ),
+            (
+                "declare".to_owned(),
+                json!({ "service": "notifier", "kind": "scale_to_zero" })
+            ),
+        ]
+    );
+    assert!(
+        table.model.requests().is_empty(),
+        "the runbook asks no model"
+    );
+    assert!(referee.usages().is_empty(), "the runbook reports no usage");
+    assert!(referee
+        .text(Side::Blue)
+        .contains("Finding: notifier asks for zero replicas."));
+    referee.finish_round();
+
+    referee.set_player(Side::Blue, None);
+    referee.start_round_with_fault(fault(FaultKind::ScaleToZero, Service::Notifier));
+    let summary = table.play(&mut blue).await;
+    assert_eq!(summary.end, RoundEnd::Solved);
+    assert_eq!(summary.model, MODEL);
+    assert_eq!(referee.usages().len(), 2);
+    table.assert_fair();
+}

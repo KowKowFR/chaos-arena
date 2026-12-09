@@ -6,20 +6,20 @@ import { isRunning, replayHeader } from "./header.ts";
 describe("replayHeader", () => {
   it("describes the sample round, lost by Blue", () => {
     expect(replayHeader(LOST.summary)).toEqual({
-      eyebrow: "Replay · Round 02",
-      heading: "Why Blue lost this round",
-      winner: { label: "Won by Red", tone: "red" },
-      fault: "Packet loss · notifier",
+      eyebrow: "Replay · Manche 02",
+      heading: "Pourquoi Blue a perdu cette manche",
+      winner: { label: "Gagnée par Red", tone: "red" },
+      fault: "Perte de paquets · notifier",
       running: false,
     });
   });
 
   it("describes a round being played without giving its attack away", () => {
     expect(replayHeader(RUNNING.summary)).toEqual({
-      eyebrow: "Replay · Round 03",
-      heading: "This round is still being played",
-      winner: { label: "In progress", tone: "neutral" },
-      fault: "Fault hidden until the end",
+      eyebrow: "Replay · Manche 03",
+      heading: "Cette manche est encore en cours",
+      winner: { label: "En cours", tone: "neutral" },
+      fault: "Panne masquée jusqu'à la fin",
       running: true,
     });
   });
@@ -29,44 +29,44 @@ describe("replayHeader", () => {
     [
       "recovered",
       "blue",
-      "How Blue won this round",
-      "Won by Blue",
-      "Packet loss · notifier",
+      "Comment Blue a gagné cette manche",
+      "Gagnée par Blue",
+      "Perte de paquets · notifier",
     ],
     [
       "open_timed_out",
       null,
-      "Why this round had no winner",
-      "No winner",
-      "No attack applied",
+      "Pourquoi cette manche n'a pas de vainqueur",
+      "Sans vainqueur",
+      "Aucune attaque appliquée",
     ],
     [
       "attack_timed_out",
       "blue",
-      "Why Red forfeited this round",
-      "Won by Blue",
-      "No attack applied",
+      "Pourquoi Red a déclaré forfait sur cette manche",
+      "Gagnée par Blue",
+      "Aucune attaque appliquée",
     ],
     [
       "in_progress_timed_out",
       "red",
-      "Why Blue lost this round",
-      "Won by Red",
-      "Packet loss · notifier",
+      "Pourquoi Blue a perdu cette manche",
+      "Gagnée par Red",
+      "Perte de paquets · notifier",
     ],
     [
       "recovering_timed_out",
       "red",
-      "Why Blue lost this round",
-      "Won by Red",
-      "Packet loss · notifier",
+      "Pourquoi Blue a perdu cette manche",
+      "Gagnée par Red",
+      "Perte de paquets · notifier",
     ],
     [
       "stopped",
       null,
-      "This round was stopped",
-      "No winner",
-      "Packet loss · notifier",
+      "Cette manche a été arrêtée",
+      "Sans vainqueur",
+      "Perte de paquets · notifier",
     ],
   ])(
     "titles a round that ended %s",
@@ -87,9 +87,9 @@ describe("replayHeader", () => {
     const header = replayHeader(endedLog("stopped", null, null).summary);
 
     expect(header).toMatchObject({
-      heading: "This round was stopped",
-      winner: { label: "No winner", tone: "neutral" },
-      fault: "No attack applied",
+      heading: "Cette manche a été arrêtée",
+      winner: { label: "Sans vainqueur", tone: "neutral" },
+      fault: "Aucune attaque appliquée",
     });
   });
 
@@ -99,7 +99,9 @@ describe("replayHeader", () => {
       round: { winner: "red" },
     }).summary;
 
-    expect(replayHeader(summary).heading).toBe("Why Blue lost this round");
+    expect(replayHeader(summary).heading).toBe(
+      "Pourquoi Blue a perdu cette manche",
+    );
   });
 
   it("colors the winner pill by side", () => {
@@ -137,7 +139,7 @@ describe("replayHeader", () => {
 
     expect(replayHeader(summary)).toMatchObject({
       eyebrow: "Replay",
-      heading: "Why this round had no winner",
+      heading: "Pourquoi cette manche n'a pas de vainqueur",
       running: false,
     });
   });
