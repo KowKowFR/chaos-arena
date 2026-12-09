@@ -137,8 +137,8 @@ interface ReasoningTerminalProps {
  * current one ending with a caret. Red's starts with its attack.
  *
  * Red's reasoning is masked while its round is played, as its attack is: a
- * line of fixed blocks stands for it once Red has written something, and
- * nothing of the text reaches the terminal (`secrecy.ts`). When the round is
+ * line of fixed blocks stands for it once Red has written something or made
+ * a model call, and nothing of the text reaches the terminal (`secrecy.ts`). When the round is
  * finished it is shown whole, at once, and comes out of a blur with the
  * attack (§5); the next round is masked again.
  *
@@ -159,7 +159,7 @@ export function ReasoningTerminal({ roundId, side }: ReasoningTerminalProps) {
     (state) => roundId !== null && selectPhase(roundId)(state) !== "finished",
   );
   // Whether there is sealed text, never the text: Red is masked once it has
-  // written something.
+  // written something or made a model call.
   const masked = useLive(selectHasSealedText(roundId, side));
   const attack: AttackStage = useLive((state) =>
     side === "red"
