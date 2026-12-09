@@ -27,6 +27,7 @@ import {
   selectCurrentRoundId,
   type LiveEvent,
 } from "../../../live/index.ts";
+import { messages } from "../../../i18n/index.ts";
 import { initialLiveState } from "../../../live/store.ts";
 import { fakeReducedMotion } from "../../../motion/testing.ts";
 import { renderApp } from "../../../test/renderApp.tsx";
@@ -578,7 +579,7 @@ describe("AgentCard, Red's reasoning", () => {
       within(terminal("red")).queryByText("Nothing written yet."),
     ).toBeNull();
     expect(maskedLine()?.textContent).toBe(
-      `› ${MASK}Hidden until the round is over.`,
+      `› ${MASK}${messages.live.agents.terminal.maskedLabel}`,
     );
     expectReasoningHidden();
 
