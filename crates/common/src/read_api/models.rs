@@ -185,32 +185,46 @@ impl ModelCatalogue {
     }
 
     /// The estimate the summary bar shows for `config`. The UI computes the
-    /// same two products from the same fields of this catalogue:
+    /// same numbers from the same fields of this catalogue:
     ///
     /// - `duration_ms` = `config.rounds` × `round_duration_estimate_ms`;
     ///   `None` when the latter is `null`.
-    /// - `credits_micro_usd` = `config.rounds` × (Red's share + Blue's
-    ///   share). The share of a side is the
-    ///   `round_cost_as_<side>_micro_usd` of its model when the side is an
-    ///   AI player on [`Connection::ApiCredits`], and zero otherwise (a
-    ///   baseline, a `claude -p` session, Ollama). `None` when a share is
-    ///   needed and its model is unknown or has a `null` cost.
+    /// - `credits_micro_usd` = the sum over the rounds of (Red's share +
+    ///   Blue's share), with the players of each round
+    ///   ([`TournamentConfig::players_in_round`]): `config.rounds` × the
+    ///   shares of the configuration, unless the tournament alternates roles,
+    ///   when the even rounds are priced with the two models the other way
+    ///   round. The share of a side is the `round_cost_as_<side>_micro_usd`
+    ///   of its model when the side is an AI player on
+    ///   [`Connection::ApiCredits`], and zero otherwise (a baseline, a
+    ///   `claude -p` session, Ollama). `None` when a share is needed and its
+    ///   model is unknown or has a `null` cost.
     ///
     /// Both are estimates of the referee, not bounds: how it fills the
     /// per-round numbers is its own rule.
     #[must_use]
     pub fn estimate(&self, config: &TournamentConfig) -> TournamentEstimate {
         let rounds = u64::from(config.rounds);
+        let even_rounds = rounds / 2;
+        let odd_rounds = rounds - even_rounds;
 
-        let share = |side: Side| match config.ai(side) {
-            Some(player) if player.connection == Connection::ApiCredits => self
-                .model(&player.model)
-                .and_then(|model| model.round_cost_micro_usd(side)),
-            _ => Some(0),
+        let round_cost = |number: u32| {
+            let players = config.players_in_round(number);
+            let share = |side: Side| match players.ai(side) {
+                Some(player) if player.connection == Connection::ApiCredits => self
+                    .model(&player.model)
+                    .and_then(|model| model.round_cost_micro_usd(side)),
+                _ => Some(0),
+            };
+            share(Side::Red)
+                .zip(share(Side::Blue))
+                .map(|(red, blue)| red.saturating_add(blue))
         };
-        let credits_micro_usd = share(Side::Red)
-            .zip(share(Side::Blue))
-            .map(|(red, blue)| rounds.saturating_mul(red.saturating_add(blue)));
+        let credits_micro_usd = round_cost(1).zip(round_cost(2)).map(|(odd, even)| {
+            odd_rounds
+                .saturating_mul(odd)
+                .saturating_add(even_rounds.saturating_mul(even))
+        });
 
         TournamentEstimate {
             duration_ms: self
@@ -409,6 +423,45 @@ mod tests {
                 duration_ms: Some(10 * 1_080_000),
                 credits_micro_usd: Some(10 * (80_000 + 430_000)),
             }
+        );
+    }
+
+    #[test]
+    fn a_tournament_that_alternates_roles_prices_each_model_in_both_roles() {
+        let catalogue = samples::model_catalogue();
+        let config = TournamentConfig {
+            rounds: 5,
+            alternate_roles: true,
+            ..TournamentConfig::default()
+        };
+
+        // Rounds 1, 3 and 5: Sonnet attacks (80 000), Opus defends (430 000).
+        // Rounds 2 and 4: Opus attacks, Sonnet defends.
+        let opus_red = catalogue
+            .model("claude-opus-5-5")
+            .and_then(|model| model.round_cost_micro_usd(Side::Red))
+            .unwrap();
+        let sonnet_blue = catalogue
+            .model("claude-sonnet-5-5")
+            .and_then(|model| model.round_cost_micro_usd(Side::Blue))
+            .unwrap();
+        assert_eq!(
+            catalogue.estimate(&config).credits_micro_usd,
+            Some(3 * (80_000 + 430_000) + 2 * (opus_red + sonnet_blue))
+        );
+
+        // A baseline cannot swap: every round is priced as configured.
+        let baseline = TournamentConfig {
+            rounds: 4,
+            alternate_roles: true,
+            ..TournamentConfig::new(
+                RedPlayer::Ai(AiPlayer::new("claude-sonnet-5-5")),
+                BluePlayer::Runbook,
+            )
+        };
+        assert_eq!(
+            catalogue.estimate(&baseline).credits_micro_usd,
+            Some(4 * 80_000)
         );
     }
 

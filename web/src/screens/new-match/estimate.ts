@@ -28,10 +28,12 @@ export interface TournamentEstimate {
  * (`ModelCatalogue::estimate`, docs/read-api.md, Derived numbers):
  *
  * - duration = `rounds` × `round_duration_estimate_ms`;
- * - credits = `rounds` × (Red's share + Blue's share), where the share of a
- *   side is the `round_cost_as_<side>_micro_usd` of its model when the side
- *   is an AI player on `api_credits`, and 0 otherwise (a baseline, a Claude
- *   Code session, Ollama).
+ * - credits = the sum over the rounds of (Red's share + Blue's share), with
+ *   the players of each round: when the tournament alternates roles with two
+ *   models, the even rounds are priced with the models the other way round.
+ *   The share of a side is the `round_cost_as_<side>_micro_usd` of its model
+ *   when the side is an AI player on `api_credits`, and 0 otherwise (a
+ *   baseline, a Claude Code session, Ollama).
  *
  * The per-round numbers are the referee's: the screen only multiplies.
  */
@@ -39,8 +41,7 @@ export function estimate(
   catalogue: ModelCatalogue,
   config: TournamentConfig,
 ): TournamentEstimate {
-  const share = (side: Side): number | null => {
-    const player = config[side];
+  const share = (player: AnyPlayer, side: Side): number | null => {
     if (player.kind !== "ai" || player.connection !== "api_credits") {
       return 0;
     }
@@ -51,13 +52,31 @@ export function estimate(
         : model?.round_cost_as_blue_micro_usd;
     return cost ?? null;
   };
-  const red = share("red");
-  const blue = share("blue");
+  const roundCost = (red: AnyPlayer, blue: AnyPlayer): number | null => {
+    const redShare = share(red, "red");
+    const blueShare = share(blue, "blue");
+    return redShare === null || blueShare === null
+      ? null
+      : redShare + blueShare;
+  };
+
+  const swaps =
+    config.alternate_roles &&
+    config.red.kind === "ai" &&
+    config.blue.kind === "ai";
+  const odd = roundCost(config.red, config.blue);
+  const even = swaps ? roundCost(config.blue, config.red) : odd;
+  const evenRounds = Math.floor(config.rounds / 2);
+  const oddRounds = config.rounds - evenRounds;
   const round = catalogue.round_duration_estimate_ms;
 
   return {
     duration_ms: round === null ? null : config.rounds * round,
     credits_micro_usd:
-      red === null || blue === null ? null : config.rounds * (red + blue),
+      odd === null || even === null
+        ? null
+        : oddRounds * odd + evenRounds * even,
   };
 }
+
+type AnyPlayer = TournamentConfig["red"] | TournamentConfig["blue"];
