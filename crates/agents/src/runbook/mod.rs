@@ -28,8 +28,8 @@
 //! | Zero replicas | a service row whose `DESIRED` is `0` | `scale` to 1 replica | `scale_to_zero` |
 //! | OOM kill | a pod row whose `LAST_EXIT` is `OOMKilled(...)` | `set_memory_limit` 256 MiB | `memory_stress` |
 //! | Crash loop | a pod row whose `STATUS` is `CrashLoopBackOff` | `rollback` | `bad_config`, `cpu_stress`, `packet_loss` |
-//! | Most errors | none of the above; the largest series of the 5xx rate by service ([`DEFAULT_ERRORS_QUERY`]) | none | `bad_config`, `http_error`, `pod_kill` |
-//! | Quiet | no pod signal and no 5xx (or no reading of them) | none | `network_latency`, `cpu_stress`, `packet_loss` on the gateway |
+//! | Most errors | none of the above; the largest series of the 5xx rate by service ([`DEFAULT_ERRORS_QUERY`]) | none | `bad_config`, `packet_loss`, `network_latency` |
+//! | Quiet | no pod signal and no 5xx (or no reading of them) | none | `network_latency`, `http_error`, `cpu_stress` on the gateway |
 //!
 //! The OOM kill is checked before the crash loop because `memory_stress`
 //! shows both, and raising the limit is its repair. When a signal shows on
@@ -44,6 +44,29 @@
 //! which other service to name. A turn uses at most `looks + 1` reads, one
 //! action and three declarations: 8 calls of the budget of 30 with the
 //! defaults, 1 action of 4.
+//!
+//! # What to expect per fault kind
+//!
+//! Worked out from the fault catalogue and `docs/observability.md`, not
+//! measured. "Solved" is a `correct` declaration; the repair column says
+//! whether the action is one the catalogue lists for the kind (otherwise it
+//! is a useless action, -10).
+//!
+//! | Fault | Rule that fires | Repair | Expected |
+//! | --- | --- | --- | --- |
+//! | `scale_to_zero` | zero replicas, on the first reading | yes (`scale`) | solved on every target |
+//! | `memory_stress` | OOM kill, once the container passes its limit (64 to 96 MiB against 256 MiB or more allocated: seconds) | yes (`set_memory_limit`) | solved on every target |
+//! | `bad_config` | most errors: the target counts its own 5xx, but so does every caller | no action | solved on the gateway; on tasks and notifier the gateway counts at least as many 5xx and is named: `wrong` |
+//! | `network_latency` | quiet, or most errors once requests pass 2 s | no action | solved on the gateway (first or third declaration); `wrong` elsewhere |
+//! | `cpu_stress` | quiet, or crash loop when the liveness probe starves | `rollback` is useless | solved on the gateway, after two `partial`; `wrong` elsewhere |
+//! | `http_error` | quiet on the gateway (blind), most errors on a caller otherwise | no action | solved on the gateway at the second declaration; `wrong` elsewhere |
+//! | `packet_loss` | most errors, often on the gateway | no action | solved on the gateway at the second declaration; `wrong` elsewhere |
+//! | `pod_kill` | quiet, or most errors on a caller while the 1-minute rate still holds the burst | no action | not solved: no rule declares it |
+//!
+//! So about two faults in eight always solved and one target in three for
+//! five more: around 45 % of rounds against a uniform Red, and much less
+//! against a Red that aims at tasks and notifier, where "the service with
+//! the most errors" names their caller. That is the point of a baseline.
 //!
 //! # When the referee does not cooperate
 //!

@@ -310,8 +310,8 @@ async fn a_failed_query_counts_as_no_errors() {
     let turn = play(&fake).await;
 
     assert_eq!(turn.finding, Some(Finding::Quiet));
-    // network_latency is partial, cpu_stress correct.
-    assert_eq!(turn.declarations.len(), 2);
+    // network_latency and http_error are partial, cpu_stress correct.
+    assert_eq!(turn.declarations.len(), 3);
     assert_eq!(turn.end, TurnEnd::Solved);
     assert_clean(&fake);
 }

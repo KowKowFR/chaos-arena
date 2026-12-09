@@ -102,20 +102,24 @@ impl Finding {
                     FaultKind::PacketLoss,
                 ],
             ),
+            // The faults whose 5xx are counted by the faulty service itself
+            // (docs/observability.md, "What each fault looks like"):
+            // `http_error`, `pod_kill` and `scale_to_zero` leave it blind.
             Self::MostErrors(_) => (
                 None,
                 vec![
                     FaultKind::BadConfig,
-                    FaultKind::HttpError,
-                    FaultKind::PodKill,
+                    FaultKind::PacketLoss,
+                    FaultKind::NetworkLatency,
                 ],
             ),
+            // The faults of the gateway that leave its 5xx at zero.
             Self::Quiet => (
                 None,
                 vec![
                     FaultKind::NetworkLatency,
+                    FaultKind::HttpError,
                     FaultKind::CpuStress,
-                    FaultKind::PacketLoss,
                 ],
             ),
         };
@@ -246,8 +250,8 @@ mod tests {
             plan.kinds,
             [
                 FaultKind::BadConfig,
-                FaultKind::HttpError,
-                FaultKind::PodKill
+                FaultKind::PacketLoss,
+                FaultKind::NetworkLatency
             ]
         );
     }
@@ -259,7 +263,14 @@ mod tests {
         assert_eq!(plan.finding, Finding::Quiet);
         assert_eq!(plan.finding.service(), Service::Gateway);
         assert_eq!(plan.action, None);
-        assert_eq!(plan.kinds[0], FaultKind::NetworkLatency);
+        assert_eq!(
+            plan.kinds,
+            [
+                FaultKind::NetworkLatency,
+                FaultKind::HttpError,
+                FaultKind::CpuStress
+            ]
+        );
     }
 
     #[test]
