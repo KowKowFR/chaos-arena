@@ -79,6 +79,11 @@
   margin-top: 22px;
 }
 
+/* The comparison of the two models of a match that swaps roles. */
+.headToHead {
+  margin-top: 22px;
+}
+
 /* The bars and the takeaways: one column, side by side from 1280 px. */
 .row {
   display: flex;

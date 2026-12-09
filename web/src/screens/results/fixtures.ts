@@ -9,6 +9,7 @@ import type {
   BluePlayer,
   DefenceStats,
   FaultKind,
+  HeadToHead,
   MatchupResults,
   RedPlayer,
   RoundOutcome,
@@ -145,6 +146,7 @@ export function round(
     diagnoses: [],
     useless_actions: 0,
     usage: { red: NO_USAGE, blue: NO_USAGE, total: NO_USAGE },
+    players: null,
   };
 }
 
@@ -166,6 +168,9 @@ type MatchupInit = {
   score?: { red: number; blue: number };
   red_?: Partial<AttackStats>;
   rounds?: RoundSummary[];
+  /** The two models swap sides every round. */
+  alternateRoles?: boolean;
+  headToHead?: HeadToHead | null;
 };
 
 /** A matchup whose numbers are the given ones (not checked against rounds). */
@@ -185,6 +190,8 @@ export function matchup({
   score = { red: 0, blue: 0 },
   red_ = {},
   rounds = [],
+  alternateRoles = false,
+  headToHead = null,
 }: MatchupInit): MatchupResults {
   const rows = ALL_FAULTS.map((kind) => ({
     kind,
@@ -206,6 +213,7 @@ export function matchup({
         max_round_duration_ms: 600_000,
         blue_budget: { tool_calls: 30, actions: 4 },
         faults: [...ALL_FAULTS],
+        alternate_roles: alternateRoles,
       } satisfies TournamentConfig,
       status,
       created_at: "2026-12-07T09:00:00Z",
@@ -231,6 +239,7 @@ export function matchup({
     },
     usage: { red: NO_USAGE, blue: NO_USAGE, total: NO_USAGE },
     rounds,
+    head_to_head: headToHead,
   };
 }
 

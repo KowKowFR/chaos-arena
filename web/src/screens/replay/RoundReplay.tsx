@@ -116,7 +116,11 @@ export function RoundReplay({ log }: RoundReplayProps) {
               attack={log.summary.attack}
             />
             <div className={styles.side}>
-              <PointsCard score={step.score} scale={scale} />
+              <PointsCard
+                score={step.score}
+                scale={scale}
+                players={log.summary.players}
+              />
               <AnalysisCard analysis={log.analysis} running={header.running} />
             </div>
           </div>

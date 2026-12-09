@@ -7,7 +7,7 @@ import { fakeReducedMotion } from "../../motion/testing.ts";
 import { resultsPath } from "../../routing/paths.ts";
 import { renderApp } from "../../test/renderApp.tsx";
 import { samples } from "../../types/generated/samples.ts";
-import type { TournamentResults } from "../../types/index.ts";
+import type { HeadToHead, TournamentResults } from "../../types/index.ts";
 import {
   IDS,
   SAMPLE_AI,
@@ -925,5 +925,65 @@ describe("Results: motion", () => {
 
     expect(bars().rows[0]?.widths).toEqual(["100%", "50%"]);
     expect(kpis()[0]?.value).toBe("AI 50% · script 50%");
+  });
+});
+
+describe("Results, a match that swaps roles", () => {
+  const compared = received<HeadToHead>(samples.HeadToHead[0]);
+  const swapping = results(IDS.ai, [
+    matchup({
+      id: IDS.ai,
+      red: players.redAi,
+      blue: players.blueAi,
+      series: null,
+      configRounds: 4,
+      alternateRoles: true,
+      headToHead: compared,
+    }),
+  ]);
+
+  it("compares the two models head to head and names the winner", async () => {
+    await openResults(resultsPath(IDS.ai), swapping);
+
+    const card = within(
+      await screen.findByRole("region", { name: "Head to head" }),
+    );
+    expect(card.getByText("Winner: claude-opus-5-5")).toBeInTheDocument();
+    const rows = card
+      .getAllByRole("row")
+      .map((row) =>
+        Array.from(row.querySelectorAll("th, td"), (cell) => cell.textContent),
+      );
+    expect(rows).toEqual([
+      ["Measure", "claude-sonnet-5-5", "claude-opus-5-5, winner"],
+      ["Points", "65", "265"],
+      ["Rounds won attacking", "0 / 10 of 1", "1 / 11 of 1"],
+      ["Rounds won defending", "0 / 10 of 1", "1 / 11 of 1"],
+      ["Detection median", "37 s", "18 s"],
+      ["Recovery median", "–no value", "48 s"],
+      ["Cost", "$0.15", "$0.12"],
+    ]);
+  });
+
+  it("says when neither model is ahead", async () => {
+    await openResults(
+      resultsPath(IDS.ai),
+      results(IDS.ai, [
+        {
+          ...swapping.matchups[0]!,
+          head_to_head: { ...compared, winner: null },
+        },
+      ]),
+    );
+    expect(
+      await screen.findByText("Draw: neither model is ahead"),
+    ).toBeInTheDocument();
+  });
+
+  it("shows no comparison for a match that does not swap roles", async () => {
+    await openResults(resultsPath(SAMPLE_AI));
+    expect(
+      screen.queryByRole("region", { name: "Head to head" }),
+    ).not.toBeInTheDocument();
   });
 });

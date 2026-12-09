@@ -489,20 +489,20 @@ describe("ReplayPage, points at each step", () => {
     await openReplay();
 
     expect(points()).toEqual([
-      ["Red0", "0%"],
-      ["Blue0", "0%"],
+      ["Red, played by claude-sonnet-5-50", "0%"],
+      ["Blue, played by claude-opus-5-50", "0%"],
     ]);
 
     fireEvent.click(screen.getByRole("button", { name: LOST_PILLS[3] }));
     expect(points()).toEqual([
-      ["Red20", "14.8%"],
-      ["Blue20", "14.8%"],
+      ["Red, played by claude-sonnet-5-520", "14.8%"],
+      ["Blue, played by claude-opus-5-520", "14.8%"],
     ]);
 
     fireEvent.click(screen.getByRole("button", { name: LOST_PILLS[5] }));
     expect(points()).toEqual([
-      ["Red135", "100%"],
-      ["Blue40", "29.6%"],
+      ["Red, played by claude-sonnet-5-5135", "100%"],
+      ["Blue, played by claude-opus-5-540", "29.6%"],
     ]);
   });
 
@@ -519,9 +519,59 @@ describe("ReplayPage, points at each step", () => {
     );
 
     expect(points()).toEqual([
-      ["Red30", "100%"],
-      ["Blue-10", "0%"],
+      ["Red, played by claude-sonnet-5-530", "100%"],
+      ["Blue, played by claude-opus-5-5-10", "0%"],
     ]);
+  });
+});
+
+describe("ReplayPage, who played each side", () => {
+  it("names the models the other way round in a round where the roles were swapped", async () => {
+    await openReplay(
+      logOf({
+        summary: {
+          players: {
+            red: {
+              kind: "ai",
+              model: "claude-opus-5-5",
+              connection: "api_credits",
+            },
+            blue: {
+              kind: "ai",
+              model: "claude-sonnet-5-5",
+              connection: "api_credits",
+            },
+          },
+        },
+      }),
+    );
+
+    expect(points().map(([text]) => text)).toEqual([
+      "Red, played by claude-opus-5-50",
+      "Blue, played by claude-sonnet-5-50",
+    ]);
+  });
+
+  it("names a baseline, and nobody for a round recorded without its players", async () => {
+    await openReplay(
+      logOf({
+        summary: {
+          players: {
+            red: { kind: "random", seed: 3 },
+            blue: { kind: "runbook" },
+          },
+        },
+      }),
+    );
+    expect(points().map(([text]) => text)).toEqual([
+      "Red, played by random baseline0",
+      "Blue, played by runbook0",
+    ]);
+  });
+
+  it("shows no player when the round has none recorded", async () => {
+    await openReplay(logOf({ summary: { players: null } }));
+    expect(points().map(([text]) => text)).toEqual(["Red0", "Blue0"]);
   });
 });
 

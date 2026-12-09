@@ -66,6 +66,34 @@ describe("rules of the New match screen", () => {
     expect(rounds().queryAllByRole("button", { pressed: true })).toEqual([]);
   });
 
+  it("swaps the roles of the two models when the switch is pressed, and says why the rounds must be even", async () => {
+    const user = userEvent.setup();
+    await openRules();
+    const swap = rules().getByRole("button", {
+      name: "Swap roles every round",
+    });
+
+    expect(swap).toHaveAttribute("aria-pressed", "false");
+    expect(swap).toHaveAccessibleDescription(
+      /Red's model attacks in odd rounds and Blue's in even rounds/,
+    );
+    await user.click(swap);
+    expect(swap).toHaveAttribute("aria-pressed", "true");
+
+    await user.click(rounds().getByRole("button", { name: "5" }));
+    expect(
+      await screen.findByText(
+        "Swapping roles needs an even number of rounds, not 5.",
+      ),
+    ).toBeInTheDocument();
+    await user.click(rounds().getByRole("button", { name: "10" }));
+    expect(
+      screen.queryByText(
+        "Swapping roles needs an even number of rounds, not 5.",
+      ),
+    ).not.toBeInTheDocument();
+  });
+
   it("shows the max round duration and Blue's budget of the default configuration, as text", async () => {
     await openRules();
 

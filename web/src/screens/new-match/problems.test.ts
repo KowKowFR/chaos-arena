@@ -116,6 +116,7 @@ describe("configProblems (TournamentConfig::problems)", () => {
         max_round_duration_ms: 0,
         blue_budget: { tool_calls: 0, actions: 0 },
         faults: [],
+        alternate_roles: true,
       }).map((problem) => problem.rule),
     ).toEqual([
       "label",
@@ -124,7 +125,26 @@ describe("configProblems (TournamentConfig::problems)", () => {
       "round_duration",
       "tool_calls",
       "no_fault",
+      "alternate_roles_need_models",
     ]);
+  });
+
+  it("needs two AI players and an even number of rounds to swap roles", () => {
+    const swapped = (rounds: number) =>
+      configWith({ alternate_roles: true, rounds });
+    expect(configProblems(swapped(10))).toEqual([]);
+    expect(configProblems(swapped(5))).toEqual([
+      { rule: "alternate_roles_odd_rounds", rounds: 5 },
+    ]);
+    expect(
+      configProblems({ ...swapped(10), blue: { kind: "runbook" } }),
+    ).toEqual([{ rule: "alternate_roles_need_models" }]);
+    expect(
+      describeProblem({ rule: "alternate_roles_odd_rounds", rounds: 5 }),
+    ).toBe("Swapping roles needs an even number of rounds, not 5.");
+    expect(describeProblem({ rule: "alternate_roles_need_models" })).toBe(
+      "Swapping roles needs an AI on both sides.",
+    );
   });
 });
 
