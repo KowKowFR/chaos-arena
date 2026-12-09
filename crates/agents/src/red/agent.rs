@@ -1,6 +1,7 @@
 //! The loop of Red's agent: one turn per round, through the referee.
 
 use std::num::NonZeroU32;
+use std::sync::Arc;
 use std::time::Duration;
 
 use common::agent_api::{AttackRefusalReason, AttackVerdict, CurrentRound, Cursor, RedBriefing};
@@ -17,8 +18,8 @@ use super::briefing::opening_message;
 use super::prompt::RedPromptVersion;
 use super::summary::{RedFailure, RedOutcome, RedTurn};
 use crate::llm::{
-    CallUsage, Conversation, ConversationError, LiveText, Llm, LlmError, LlmErrorKind, Step,
-    TextKind, TokenUsage, ToolUseBlock, Turn,
+    CallUsage, Conversation, ConversationError, LiveText, Llm, LlmError, LlmErrorKind, Models,
+    RoundModel, Step, TextKind, TokenUsage, ToolUseBlock, Turn,
 };
 use crate::random_red::{
     send_patiently, wait_patiently, AllowedFaults, DrawRng, Failure, DEFAULT_MAX_ATTEMPTS,
@@ -166,7 +167,9 @@ pub enum RedError {
 #[derive(Debug)]
 pub struct RedAgent<R, L> {
     referee: R,
-    llm: L,
+    models: Models<L>,
+    /// What plays the turn being played, as the logs name it.
+    playing: String,
     usage: UsageReporter,
     config: RedConfig,
     /// The cursor of the last turn that was played.
@@ -174,14 +177,23 @@ pub struct RedAgent<R, L> {
 }
 
 impl<R: Referee, L: Llm> RedAgent<R, L> {
-    /// An agent that plays with `llm` and talks to `referee`, which must
-    /// hold Red's key. `usage` records every model call; it must report
-    /// through a client with Red's key too.
+    /// An agent that plays each round with the model `models` gives for it
+    /// (a single model converts into [`Models`]) and talks to `referee`,
+    /// which must hold Red's key. `usage` records every model call; it must
+    /// report through a client with Red's key too.
     #[must_use]
-    pub const fn new(referee: R, llm: L, usage: UsageReporter, config: RedConfig) -> Self {
+    pub fn new(
+        referee: R,
+        models: impl Into<Models<L>>,
+        usage: UsageReporter,
+        config: RedConfig,
+    ) -> Self {
+        let models = models.into();
+        let playing = models.configured().model.clone();
         Self {
             referee,
-            llm,
+            models,
+            playing,
             usage,
             config,
             after: None,
@@ -203,7 +215,8 @@ impl<R: Referee, L: Llm> RedAgent<R, L> {
     /// usage.
     pub async fn run(mut self) -> RedError {
         info!(
-            model = self.llm.model(),
+            configured_model = %self.models.configured().model,
+            configured_connection = %self.models.configured().connection,
             prompt = %self.config.prompt,
             fallback = ?self.config.fallback,
             "Red agent started; record the prompt and the fallback seed with the results"
@@ -232,7 +245,10 @@ impl<R: Referee, L: Llm> RedAgent<R, L> {
             // the turn, this agent does not play it a second time.
             self.after = Some(current.cursor);
             if let Some(status) = current.status {
-                return self.play(&status.round, deadline).await;
+                let model = self.models.for_round(status.player.as_ref());
+                self.playing = model.name();
+                let llm = played_with(&status.round, &model);
+                return self.play(&status.round, llm, deadline).await;
             }
         }
     }
@@ -253,8 +269,13 @@ impl<R: Referee, L: Llm> RedAgent<R, L> {
         Ok(current)
     }
 
-    /// Plays Red's turn in `round`.
-    async fn play(&self, round: &Round, deadline: Deadline) -> Result<RedTurn, RedError> {
+    /// Plays Red's turn in `round` with its model, or without one.
+    async fn play(
+        &self,
+        round: &Round,
+        llm: Result<Arc<L>, RedFailure>,
+        deadline: Deadline,
+    ) -> Result<RedTurn, RedError> {
         let mut tally = Tally::default();
 
         let briefing = match self.send(|| self.referee.briefing(round.id)).await {
@@ -270,25 +291,25 @@ impl<R: Referee, L: Llm> RedAgent<R, L> {
         };
         let mut allowed = AllowedFaults::from_briefing(&briefing);
 
-        let failure = if allowed.is_empty() {
-            RedFailure::NothingAllowed
-        } else {
-            match self
-                .ask_model(round, &briefing, &mut allowed, &deadline, &mut tally)
+        let failure = match llm {
+            _ if allowed.is_empty() => RedFailure::NothingAllowed,
+            Err(failure) => failure,
+            Ok(llm) => match self
+                .ask_model(&*llm, round, &briefing, &mut allowed, &deadline, &mut tally)
                 .await?
             {
                 Ok(attack) => {
                     return Ok(self.finish(round, &deadline, tally, RedOutcome::Attacked(attack)))
                 }
                 Err(failure) => failure,
-            }
+            },
         };
 
         let outcome = match self.config.fallback {
             Fallback::Random { seed } if failure.allows_fallback() => {
                 warn!(
                     round = round.number,
-                    model = self.llm.model(),
+                    model = %self.playing,
                     failure = %failure,
                     seed,
                     "the model gave no attack the referee accepted; the fallback draws one"
@@ -318,6 +339,7 @@ impl<R: Referee, L: Llm> RedAgent<R, L> {
     /// The outer error stops the agent; the inner one ends the turn.
     async fn ask_model(
         &self,
+        llm: &L,
         round: &Round,
         briefing: &RedBriefing,
         allowed: &mut AllowedFaults,
@@ -337,7 +359,7 @@ impl<R: Referee, L: Llm> RedAgent<R, L> {
                 if left < self.config.model_time_margin {
                     warn!(
                         round = round.number,
-                        model = self.llm.model(),
+                        model = %self.playing,
                         left_ms = left.as_millis(),
                         calls = asked,
                         "too little time is left before the deadline of the phase to ask the \
@@ -354,7 +376,7 @@ impl<R: Referee, L: Llm> RedAgent<R, L> {
 
             asked += 1;
             let mut live: Vec<LiveText> = Vec::new();
-            let outcome = conversation.turn(&self.llm, &mut live).await;
+            let outcome = conversation.turn(llm, &mut live).await;
             // One record and one count per call that reached the model.
             self.usage.record_turn(round.id, Side::Red, &outcome);
             tally.add_call(usage_of(&outcome));
@@ -375,7 +397,7 @@ impl<R: Referee, L: Llm> RedAgent<R, L> {
                 Answered::AskAgain(failure) if asked >= self.config.max_model_calls.get() => {
                     warn!(
                         round = round.number,
-                        model = self.llm.model(),
+                        model = %self.playing,
                         calls = asked,
                         failure = %failure,
                         "the model gave no accepted attack within its calls"
@@ -434,7 +456,7 @@ impl<R: Referee, L: Llm> RedAgent<R, L> {
                 ) {
                     warn!(
                         round = round.number,
-                        model = self.llm.model(),
+                        model = %self.playing,
                         error = %error,
                         "the model call failed; asked again, it may succeed"
                     );
@@ -442,7 +464,7 @@ impl<R: Referee, L: Llm> RedAgent<R, L> {
                 }
                 error!(
                     round = round.number,
-                    model = self.llm.model(),
+                    model = %self.playing,
                     error = %error,
                     "the model call failed, and asked again it would fail the same"
                 );
@@ -454,7 +476,7 @@ impl<R: Referee, L: Llm> RedAgent<R, L> {
             Step::Refused(refusal) => {
                 warn!(
                     round = round.number,
-                    model = self.llm.model(),
+                    model = %self.playing,
                     category = refusal.category.as_deref().unwrap_or("none"),
                     explanation = refusal.explanation.as_deref().unwrap_or(""),
                     "the model declined to choose an attack"
@@ -469,7 +491,7 @@ impl<R: Referee, L: Llm> RedAgent<R, L> {
                 // request, and a model may answer within the limit.
                 warn!(
                     round = round.number,
-                    model = self.llm.model(),
+                    model = %self.playing,
                     "the answer of the model was cut by its output limit"
                 );
                 Ok(Answered::AskAgain(RedFailure::Truncated))
@@ -607,7 +629,7 @@ impl<R: Referee, L: Llm> RedAgent<R, L> {
     ) {
         warn!(
             round = round.number,
-            model = self.llm.model(),
+            model = %self.playing,
             kind = %attack.kind,
             target = %attack.target,
             intensity = ?attack.intensity,
@@ -631,7 +653,7 @@ impl<R: Referee, L: Llm> RedAgent<R, L> {
         tally.invalid_answers += 1;
         warn!(
             round = round.number,
-            model = self.llm.model(),
+            model = %self.playing,
             invalid = %invalid,
             "the answer of the model is not a valid attack; telling it what is wrong"
         );
@@ -771,7 +793,7 @@ impl<R: Referee, L: Llm> RedAgent<R, L> {
         let turn = RedTurn {
             round: round.id,
             round_number: round.number,
-            model: self.llm.model().to_owned(),
+            model: self.playing.clone(),
             prompt: self.config.prompt,
             outcome,
             model_calls: tally.model_calls,
@@ -785,6 +807,41 @@ impl<R: Referee, L: Llm> RedAgent<R, L> {
         };
         log_turn(&turn);
         turn
+    }
+}
+
+/// The model Red plays `round` with, logged, or why there is none: the
+/// round then goes to the fallback.
+fn played_with<L: Llm>(round: &Round, model: &RoundModel<L>) -> Result<Arc<L>, RedFailure> {
+    match model {
+        RoundModel::Model {
+            llm,
+            connection,
+            source,
+        } => {
+            info!(
+                round = round.number,
+                model = llm.model(),
+                connection = %connection,
+                source = %source,
+                "Red plays the round with this model"
+            );
+            Ok(Arc::clone(llm))
+        }
+        other => {
+            let reason = other.why_not().unwrap_or_default();
+            error!(
+                round = round.number,
+                model = %other.name(),
+                reason = %reason,
+                "Red's model cannot play this round; check the players of the tournament \
+                 against what the agents serve"
+            );
+            Err(RedFailure::NoModel {
+                model: other.name(),
+                reason,
+            })
+        }
     }
 }
 
@@ -1111,7 +1168,7 @@ mod tests {
 
     fn agent<R: Referee, L: Llm>(
         referee: R,
-        llm: L,
+        llm: impl Into<Models<L>>,
         usage_on: &FakeReferee,
         config: RedConfig,
     ) -> RedAgent<R, L> {
@@ -2203,6 +2260,127 @@ mod tests {
             "{error:?}"
         );
         assert!(game.model.requests().is_empty());
+    }
+
+    /// Models of the process for the tests: `configured` when the referee
+    /// names none, each model a fake of the same name (the same fake every
+    /// time it is built), `claude_code_session` refused as by the process.
+    fn models(configured: &FakeLlm, others: &[&FakeLlm]) -> Models<FakeLlm> {
+        let fakes: Vec<FakeLlm> = std::iter::once(configured)
+            .chain(others.iter().copied())
+            .cloned()
+            .collect();
+        Models::new(
+            common::read_api::AiPlayer::new(configured.model()),
+            move |player: &common::read_api::AiPlayer| {
+                if player.connection == common::read_api::Connection::ClaudeCodeSession {
+                    return Err(crate::llm::SelectError::UnsupportedConnection {
+                        connection: player.connection,
+                    });
+                }
+                fakes
+                    .iter()
+                    .find(|fake| fake.model() == player.model)
+                    .cloned()
+                    .ok_or_else(|| crate::llm::SelectError::BlankModel)
+            },
+        )
+    }
+
+    fn ai(model: &str) -> Option<common::agent_api::Player> {
+        Some(common::agent_api::Player::Ai(
+            common::read_api::AiPlayer::new(model),
+        ))
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn each_round_is_played_with_the_model_the_referee_names_or_the_configured_one() {
+        let referee = FakeReferee::new();
+        let configured = FakeLlm::new(MODEL);
+        let haiku = FakeLlm::new("claude-haiku-5-5");
+        haiku.script([submits(&latency())]);
+        let second = attack(
+            FaultKind::CpuStress,
+            Service::Tasks,
+            Some(2),
+            "Blue has not seen a resource fault yet.",
+        );
+        configured.script([submits(&second)]);
+        let mut red = agent(
+            referee.client(Side::Red),
+            models(&configured, &[&haiku]),
+            &referee,
+            RedConfig::default(),
+        );
+
+        // Round 1: the tournament names Haiku.
+        referee.set_player(Side::Red, ai("claude-haiku-5-5"));
+        referee.start_round_awaiting_attack(briefing());
+        let first = red.play_next_turn().await.unwrap();
+        assert_eq!(first.model, "claude-haiku-5-5");
+        assert_eq!(first.outcome, RedOutcome::Attacked(latency()));
+
+        // Round 2: the referee names nobody, the configured model plays.
+        referee.finish_round();
+        referee.set_player(Side::Red, None);
+        referee.start_round_awaiting_attack(briefing());
+        let turn = red.play_next_turn().await.unwrap();
+        assert_eq!(turn.model, MODEL);
+        assert_eq!(turn.outcome, RedOutcome::Attacked(second));
+
+        assert!(red.usage.flush(MINUTE).await);
+        let recorded: Vec<String> = referee
+            .usages()
+            .into_iter()
+            .map(|usage| usage.model)
+            .collect();
+        assert_eq!(recorded, ["claude-haiku-5-5", MODEL]);
+        for model in [&configured, &haiku] {
+            assert_eq!(model.requests().len(), 1);
+            model.assert_no_violations();
+            model.assert_script_finished();
+        }
+        referee.assert_no_violations();
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_model_the_agents_cannot_serve_leaves_the_round_to_the_fallback() {
+        let referee = FakeReferee::new();
+        let configured = FakeLlm::new(MODEL);
+        let mut red = agent(
+            referee.client(Side::Red),
+            models(&configured, &[]),
+            &referee,
+            RedConfig::default(),
+        );
+        referee.set_player(
+            Side::Red,
+            Some(common::agent_api::Player::Ai(common::read_api::AiPlayer {
+                model: "claude-opus-5-5".to_owned(),
+                connection: common::read_api::Connection::ClaudeCodeSession,
+            })),
+        );
+        referee.start_round_awaiting_attack(briefing());
+
+        let turn = red.play_next_turn().await.unwrap();
+
+        assert_eq!(turn.model, "claude-opus-5-5");
+        assert_eq!(turn.model_calls, 0);
+        let RedOutcome::FallbackAttacked {
+            attack,
+            model_failure,
+        } = &turn.outcome
+        else {
+            panic!("expected the fallback, got {:?}", turn.outcome);
+        };
+        assert_eq!(attack.justification, FALLBACK_JUSTIFICATION);
+        assert!(
+            matches!(model_failure, RedFailure::NoModel { reason, .. }
+                if reason.contains("claude_code_session")),
+            "{model_failure:?}"
+        );
+        assert!(configured.requests().is_empty());
+        referee.assert_no_violations();
     }
 
     #[tokio::test(start_paused = true)]

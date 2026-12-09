@@ -116,11 +116,21 @@
 //! | A model call fails otherwise | `ModelFailed` | Stops |
 //! | The referee does not answer a call | | Sends it again with the same key, at most [`BlueConfig::resend_limit`] times, then `RefereeFailed` |
 //! | The model made [`BlueConfig::max_turns`] calls | `TurnLimit` | Stops |
+//! | The model the round names cannot be used here (a connection the agents do not serve, an unknown model, no key), or a baseline plays Blue | `NoModel` | Asks no model and sends nothing: the round times out, and the next round is tried afresh |
 //! | The referee rejects the key, or the model is unusable (client misconfigured, key, permission or model rejected, credits spent) | | [`BlueAgent::play_next_round`] returns a [`BlueError`]: every round would fail the same way |
 //!
 //! After any end the agent sends nothing more for the round but usage
 //! records, which the referee accepts after the round too, and waits for
 //! its next turn.
+//!
+//! # The model of each round
+//!
+//! The referee names the player of Blue in each round's status. The agent
+//! plays the round with that model, or with its configured one when the
+//! referee names none ([`Models`]), and logs which. The model of the
+//! previous round is reused while it is the same, so the prompt cache
+//! carries over from round to round; another model starts a cache of its
+//! own.
 //!
 //! # What is not here
 //!
@@ -132,6 +142,7 @@
 //! [`Referee::submit_diagnosis`]: crate::referee_client::Referee::submit_diagnosis
 
 use std::fmt;
+use std::sync::Arc;
 use std::time::Duration;
 
 use common::agent_api::{CurrentRound, Cursor, RoundStatus};
@@ -160,7 +171,7 @@ pub use tools::blue_tools;
 use self::live::Live;
 use self::round::{Failure, Play};
 use crate::blue_prompt::BluePromptError;
-use crate::llm::{Llm, LlmError, ToolDefinition};
+use crate::llm::{Llm, LlmError, Models, RoundModel, ToolDefinition};
 use crate::referee_client::{wait_for_turn, Referee, RefereeError};
 use crate::usage::UsageReporter;
 
@@ -203,7 +214,9 @@ pub enum BlueError {
 /// out with it) and the configuration. Between two rounds it keeps nothing
 /// but the cursor of the last turn it played.
 pub struct BlueAgent<L, R> {
-    llm: L,
+    models: Models<L>,
+    /// What plays the round being played, as the logs name it.
+    playing: String,
     referee: R,
     usage: UsageReporter,
     config: BlueConfig,
@@ -218,7 +231,7 @@ pub struct BlueAgent<L, R> {
 impl<L: Llm, R> fmt::Debug for BlueAgent<L, R> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("BlueAgent")
-            .field("model", &self.llm.model())
+            .field("model", &self.playing)
             .field("prompt", &self.config.prompt)
             .field("after", &self.after)
             .finish_non_exhaustive()
@@ -226,15 +239,16 @@ impl<L: Llm, R> fmt::Debug for BlueAgent<L, R> {
 }
 
 impl<L: Llm, R: Referee> BlueAgent<L, R> {
-    /// An agent that plays with `llm`, through `referee`, and reports the
-    /// usage of its model calls to `usage`.
+    /// An agent that plays each round with the model `models` gives for it
+    /// (a single model converts into [`Models`]), through `referee`, and
+    /// reports the usage of its model calls to `usage`.
     ///
     /// # Errors
     ///
     /// [`BlueError::Prompt`] when the values of the prompt's placeholders
     /// cannot be written into it.
     pub fn new(
-        llm: L,
+        models: impl Into<Models<L>>,
         referee: R,
         usage: UsageReporter,
         config: BlueConfig,
@@ -243,8 +257,10 @@ impl<L: Llm, R: Referee> BlueAgent<L, R> {
             .prompt
             .render(&config.prompt_input)
             .map_err(BlueError::Prompt)?;
+        let models = models.into();
         Ok(Self {
-            llm,
+            playing: models.configured().model.clone(),
+            models,
             referee,
             usage,
             config,
@@ -280,7 +296,8 @@ impl<L: Llm, R: Referee> BlueAgent<L, R> {
     /// state of the referee, with what is left of the budget.
     pub async fn run(mut self) -> BlueError {
         info!(
-            model = self.llm.model(),
+            configured_model = %self.models.configured().model,
+            configured_connection = %self.models.configured().connection,
             prompt = %self.config.prompt,
             "Blue agent started"
         );
@@ -305,7 +322,26 @@ impl<L: Llm, R: Referee> BlueAgent<L, R> {
             // this agent does not play it a second time.
             self.after = Some(current.cursor);
             if let Some(status) = current.status {
-                return self.play(status, current.now).await;
+                let model = self.models.for_round(status.player.as_ref());
+                self.playing = model.name();
+                return match model {
+                    RoundModel::Model {
+                        llm,
+                        connection,
+                        source,
+                    } => {
+                        info!(
+                            round = %status.round.id,
+                            number = status.round.number,
+                            model = llm.model(),
+                            connection = %connection,
+                            source = %source,
+                            "Blue plays the round with this model"
+                        );
+                        self.play(&llm, status, current.now).await
+                    }
+                    other => Ok(self.without_model(&status, &other)),
+                };
             }
         }
     }
@@ -336,8 +372,34 @@ impl<L: Llm, R: Referee> BlueAgent<L, R> {
         }
     }
 
-    /// Plays one round, its text going out beside it.
-    async fn play(&self, status: RoundStatus, now: Timestamp) -> Result<RoundSummary, BlueError> {
+    /// A round no model plays: nothing is asked and nothing is sent, the
+    /// round times out for Blue. Logged at ERROR with the reason, once per
+    /// round, and the agent goes on with the next round.
+    fn without_model(&self, status: &RoundStatus, model: &RoundModel<L>) -> RoundSummary {
+        let reason = model.why_not().unwrap_or_default();
+        error!(
+            round = %status.round.id,
+            number = status.round.number,
+            model = %self.playing,
+            reason = %reason,
+            "Blue's model cannot play this round; check the players of the tournament against \
+             what the agents serve"
+        );
+        RoundSummary::without_model(
+            status,
+            self.playing.clone(),
+            self.config.prompt,
+            RoundEnd::NoModel { reason },
+        )
+    }
+
+    /// Plays one round with `llm`, its text going out beside it.
+    async fn play(
+        &self,
+        llm: &Arc<L>,
+        status: RoundStatus,
+        now: Timestamp,
+    ) -> Result<RoundSummary, BlueError> {
         let started = Instant::now();
         let deadline = round::deadline(
             &status,
@@ -353,7 +415,7 @@ impl<L: Llm, R: Referee> BlueAgent<L, R> {
             Live::default()
         };
 
-        let mut play = Play::new(self, &live, &status, started, deadline);
+        let mut play = Play::new(self, &**llm, &live, &status, started, deadline);
         let work = async {
             let end = play.play(&status).await;
             let finished = Instant::now();

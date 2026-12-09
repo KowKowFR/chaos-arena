@@ -325,8 +325,17 @@ impl Actor {
                 let latest = store.latest_round().await?;
                 let mut shown = Snapshot::default();
                 if let Some(stored) = latest {
-                    shown.red = actor.budget_of(&stored.round, Side::Red).await?;
-                    shown.blue = actor.budget_of(&stored.round, Side::Blue).await?;
+                    let config = actor.config_of(&stored.round).await;
+                    shown.red = actor
+                        .budget_of(&stored.round, config.as_ref(), Side::Red)
+                        .await?;
+                    shown.blue = actor
+                        .budget_of(&stored.round, config.as_ref(), Side::Blue)
+                        .await?;
+                    if let Some(config) = config {
+                        shown.red_player = Some(config.red);
+                        shown.blue_player = Some(config.blue);
+                    }
                     shown.round = Some(stored.round);
                 }
                 shown
@@ -336,23 +345,37 @@ impl Actor {
         Ok(())
     }
 
-    /// The budget `side` had in a round of any tournament, for the status
-    /// shown at startup.
-    async fn budget_of(&self, round: &Round, side: Side) -> Result<Budget, StoreError> {
-        let store = &self.deps.store;
-        let config = store
+    /// The configuration of the tournament of a round of any tournament,
+    /// for the status shown at startup; `None` when it cannot be read.
+    async fn config_of(&self, round: &Round) -> Option<TournamentConfig> {
+        self.deps
+            .store
             .tournament(round.tournament_id)
             .await
             .ok()
             .flatten()
-            .map_or_else(TournamentConfig::default, |tournament| tournament.config);
+            .map(|tournament| tournament.config)
+    }
+
+    /// The budget `side` had in a round of any tournament, for the status
+    /// shown at startup, under the configuration of its tournament (the
+    /// default one when it cannot be read).
+    async fn budget_of(
+        &self,
+        round: &Round,
+        config: Option<&TournamentConfig>,
+        side: Side,
+    ) -> Result<Budget, StoreError> {
+        let store = &self.deps.store;
+        let default = TournamentConfig::default();
+        let config = config.unwrap_or(&default);
         let used = store.used(round.id, side).await?;
         let diagnoses = match side {
             Side::Blue => store.diagnoses_used(round.id).await?,
             Side::Red => 0,
         };
         Ok(rules::budget(
-            rules::limits(side, &config, &self.deps.settings),
+            rules::limits(side, config, &self.deps.settings),
             used,
             diagnoses,
         ))
@@ -1918,6 +1941,8 @@ impl Actor {
                 live.used[index(Side::Blue)],
                 live.diagnoses,
             ),
+            red_player: Some(config.red.clone()),
+            blue_player: Some(config.blue.clone()),
         }
     }
 

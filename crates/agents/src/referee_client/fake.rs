@@ -75,7 +75,7 @@ use std::time::Duration;
 use async_trait::async_trait;
 use common::agent_api::{
     paths, side_to_move, AttackRefusalReason, AttackResponse, AttackVerdict, Budget, CurrentRound,
-    Cursor, ErrorCode, IdempotencyKey, Quota, RedBriefing, RoundStatus, TextAck, TextChunk,
+    Cursor, ErrorCode, IdempotencyKey, Player, Quota, RedBriefing, RoundStatus, TextAck, TextChunk,
     ToolArgs, ToolArgsError, ToolRequest, ToolResponse,
 };
 use common::{
@@ -450,6 +450,8 @@ struct State {
     /// The request each key was first used for, and the answer it got.
     replies: HashMap<(Side, IdempotencyKey), (String, Reply)>,
     calls_recorded: u128,
+    /// Who plays each side, as the status tells it; Red first.
+    players: [Option<Player>; 2],
 }
 
 impl State {
@@ -466,6 +468,7 @@ impl State {
             usages: Vec::new(),
             replies: HashMap::new(),
             calls_recorded: 0,
+            players: [None, None],
         }
     }
 
@@ -536,6 +539,7 @@ impl State {
             round: current.round.clone(),
             phase_deadline: current.phase_deadline,
             budget: current.budgets[index(side)],
+            player: self.players[index(side)].clone(),
         });
         let cursor = match &status {
             Some(status) => format!("{}:{}", status.round.id, status.round.phase),
@@ -1114,6 +1118,13 @@ impl FakeReferee {
                 current.phase_deadline = deadline;
             }
         });
+    }
+
+    /// Sets who plays `side`, as the status of the round tells that side
+    /// only: the player of the tournament, from now on, the current round
+    /// included. `None`, the default, is a referee that names no player.
+    pub fn set_player(&self, side: Side, player: Option<Player>) {
+        self.script(|state| state.players[index(side)] = player);
     }
 
     /// Sets the referee's clock: the `now` of its answers and the opening
