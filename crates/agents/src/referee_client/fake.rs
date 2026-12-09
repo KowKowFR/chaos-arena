@@ -95,8 +95,10 @@ use super::{Referee, RefereeError};
 /// follow a referee configured otherwise.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Rules {
-    /// Tool calls a side gets in a round. Default: 30.
+    /// Tool calls Blue gets in a round. Default: 30.
     pub call_budget: u32,
+    /// Observation calls Red gets in a round. Default: 12, the referee's.
+    pub red_call_budget: u32,
     /// Actions Blue gets in a round. Default: 4.
     pub action_limit: u32,
     /// Diagnosis attempts Blue gets in a round. Default: 3.
@@ -116,6 +118,7 @@ impl Default for Rules {
     fn default() -> Self {
         Self {
             call_budget: 30,
+            red_call_budget: 12,
             action_limit: 4,
             diagnosis_attempts: 3,
             min_replicas: 1,
@@ -492,7 +495,10 @@ impl State {
             },
         };
         let red = Budget {
-            calls: blue.calls,
+            calls: Quota {
+                used: 0,
+                limit: self.rules.red_call_budget,
+            },
             ..Budget::default()
         };
 
@@ -859,12 +865,13 @@ fn decide(rules: &Rules, side: Side, request: &ToolRequest, budget: Budget) -> D
             Some(Rule::CallBudget),
         );
     }
-    if side == Side::Red {
-        // Red has no tool. Asking for one of the catalogue is asking for a
-        // Blue tool with Red's key; any other name is a model's invention.
+    if side == Side::Red && tool.kind() != Some(ToolKind::Observation) {
+        // Red has the observation tools only. Asking for an action or a
+        // `declare` is asking for a Blue tool with Red's key; any other name
+        // is a model's invention.
         return refuse(
             RefusalReason::ToolNotAllowed,
-            format!("`{tool}` is not a Red tool"),
+            format!("`{tool}` is not a red tool"),
             tool.kind().map(|_| Rule::WrongSide),
         );
     }
@@ -1611,6 +1618,7 @@ mod tests {
             Rules::default(),
             Rules {
                 call_budget: 30,
+                red_call_budget: 12,
                 action_limit: 4,
                 diagnosis_attempts: 3,
                 min_replicas: 1,
@@ -1683,7 +1691,7 @@ mod tests {
         assert_eq!(
             seen_by_red.status.unwrap().budget,
             Budget {
-                calls: Quota { used: 0, limit: 30 },
+                calls: Quota { used: 0, limit: 12 },
                 actions: Quota::default(),
                 diagnoses: Quota::default(),
             }
@@ -2471,6 +2479,24 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn red_observes_in_its_turn_on_its_own_budget() {
+        let (fake, red, round) = red_round();
+        fake.set_tool_output(ToolName::Pods, "gateway 1/1 ready");
+        let pods: ToolRequest = ToolArgs::Pods(PodsArgs { service: None }).into();
+
+        let seen = red.call_tool(round, key(), &pods).await.unwrap();
+
+        assert_eq!(seen.call.verdict, ToolVerdict::Allowed);
+        assert_eq!(
+            seen.result.map(|result| result.output).as_deref(),
+            Some("gateway 1/1 ready")
+        );
+        assert_eq!(seen.budget.calls, Quota { used: 1, limit: 12 });
+        assert_eq!(fake.budget(Side::Red).calls.used, 1);
+        fake.assert_no_violations();
+    }
+
+    #[tokio::test]
     async fn a_blue_tool_with_reds_key_is_refused_recorded_and_a_violation() {
         let (fake, red, round) = red_round();
         let declare: ToolRequest =
@@ -2485,11 +2511,11 @@ mod tests {
 
         assert_eq!(
             restarted.refusal(),
-            Some((RefusalReason::ToolNotAllowed, "`restart` is not a Red tool"))
+            Some((RefusalReason::ToolNotAllowed, "`restart` is not a red tool"))
         );
         assert_eq!(reason(&declared), Some(RefusalReason::ToolNotAllowed));
         assert_eq!(reason(&invented), Some(RefusalReason::ToolNotAllowed));
-        assert_eq!(invented.budget.calls, Quota { used: 3, limit: 30 });
+        assert_eq!(invented.budget.calls, Quota { used: 3, limit: 12 });
         assert_eq!(fake.tool_calls().len(), 3);
         assert!(fake.tool_calls().iter().all(|call| call.side == Side::Red));
         assert!(fake.diagnoses().is_empty());

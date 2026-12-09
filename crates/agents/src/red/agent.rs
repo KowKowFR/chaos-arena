@@ -3,22 +3,27 @@
 use std::num::NonZeroU32;
 use std::time::Duration;
 
-use common::agent_api::{AttackRefusalReason, AttackVerdict, CurrentRound, Cursor, RedBriefing};
-use common::{Attack, Phase, Round, RoundId, Side};
+use common::agent_api::{
+    AttackRefusalReason, AttackVerdict, CurrentRound, Cursor, Quota, RedBriefing, RoundStatus,
+    ToolRequest, ToolResponse,
+};
+use common::{Attack, Phase, Round, RoundId, Side, ToolKind, ToolName};
+use serde_json::Value;
 use thiserror::Error;
 use tokio::time::Instant;
 use tracing::{error, info, warn};
 
 use super::answer::{
-    correction, ignored_call, read_attack, referee_refusal, submit_attack_tool, unknown_tool,
-    InvalidAnswer, SUBMIT_ATTACK,
+    correction, ignored_call, observation_closed, read_attack, referee_refusal, submit_attack_tool,
+    unknown_tool, unknown_tool_observing, InvalidAnswer, ObservationClosed, SUBMIT_ATTACK,
 };
-use super::briefing::opening_message;
+use super::briefing::{opening_message, Scouting};
 use super::prompt::RedPromptVersion;
 use super::summary::{RedFailure, RedOutcome, RedTurn};
+use crate::blue_loop::observation_tools;
 use crate::llm::{
     CallUsage, Conversation, ConversationError, LiveText, Llm, LlmError, LlmErrorKind, Step,
-    TextKind, TokenUsage, ToolUseBlock, Turn,
+    TextKind, TokenUsage, ToolResultBlock, ToolUseBlock, Turn,
 };
 use crate::random_red::{
     send_patiently, wait_patiently, AllowedFaults, DrawRng, Failure, DEFAULT_MAX_ATTEMPTS,
@@ -42,6 +47,18 @@ pub const DEFAULT_MAX_MODEL_CALLS: NonZeroU32 = NonZeroU32::MIN.saturating_add(3
 /// What is left of the phase then goes to the fallback, which only needs
 /// one request to the referee.
 pub const DEFAULT_MODEL_TIME_MARGIN: Duration = Duration::from_secs(15);
+
+/// How many answers of the model may run observation calls in one turn, when
+/// the configuration does not say. With the referee's 12 calls, a model
+/// that asks for two or three calls at a time uses them in four to six
+/// answers; past six it is not deciding.
+pub const DEFAULT_MAX_OBSERVING_ANSWERS: u32 = 6;
+
+/// The end of the attack phase kept for the attack, when the configuration
+/// does not say: no observation is run once less than this is left. Two
+/// answers of a model, the attack and one correction, each about 15 s, with
+/// room for the fallback after them.
+pub const DEFAULT_OBSERVATION_RESERVE: Duration = Duration::from_secs(40);
 
 /// The seed of the fallback's draws when the configuration does not give
 /// one.
@@ -114,6 +131,14 @@ pub struct RedConfig {
     pub model_time_margin: Duration,
     /// What to submit when the model gives no attack the referee accepts.
     pub fallback: Fallback,
+    /// How many answers of the model may run observation calls in one turn,
+    /// for a prompt version that [observes](RedPromptVersion::observes).
+    /// They do not count against [`max_model_calls`](Self::max_model_calls),
+    /// which bounds the answers that gave no attack.
+    pub max_observing_answers: u32,
+    /// No observation is run once less than this is left of the attack
+    /// phase: the end of the turn is kept for the attack.
+    pub observation_reserve: Duration,
     /// How long one request that waits for Red's turn may be held by the
     /// referee.
     pub poll: Duration,
@@ -132,6 +157,8 @@ impl Default for RedConfig {
             max_model_calls: DEFAULT_MAX_MODEL_CALLS,
             model_time_margin: DEFAULT_MODEL_TIME_MARGIN,
             fallback: Fallback::default(),
+            max_observing_answers: DEFAULT_MAX_OBSERVING_ANSWERS,
+            observation_reserve: DEFAULT_OBSERVATION_RESERVE,
             poll: DEFAULT_POLL,
             resend_limit: DEFAULT_RESEND_LIMIT,
             resend_pause: DEFAULT_RESEND_PAUSE,
@@ -232,7 +259,7 @@ impl<R: Referee, L: Llm> RedAgent<R, L> {
             // the turn, this agent does not play it a second time.
             self.after = Some(current.cursor);
             if let Some(status) = current.status {
-                return self.play(&status.round, deadline).await;
+                return self.play(&status, deadline).await;
             }
         }
     }
@@ -253,8 +280,9 @@ impl<R: Referee, L: Llm> RedAgent<R, L> {
         Ok(current)
     }
 
-    /// Plays Red's turn in `round`.
-    async fn play(&self, round: &Round, deadline: Deadline) -> Result<RedTurn, RedError> {
+    /// Plays Red's turn in the round of `status`.
+    async fn play(&self, status: &RoundStatus, deadline: Deadline) -> Result<RedTurn, RedError> {
+        let round = &status.round;
         let mut tally = Tally::default();
 
         let briefing = match self.send(|| self.referee.briefing(round.id)).await {
@@ -273,8 +301,19 @@ impl<R: Referee, L: Llm> RedAgent<R, L> {
         let failure = if allowed.is_empty() {
             RedFailure::NothingAllowed
         } else {
+            let scouting = Scout {
+                calls: status.budget.calls,
+                answers: 0,
+            };
             match self
-                .ask_model(round, &briefing, &mut allowed, &deadline, &mut tally)
+                .ask_model(
+                    round,
+                    &briefing,
+                    &mut allowed,
+                    &deadline,
+                    scouting,
+                    &mut tally,
+                )
                 .await?
             {
                 Ok(attack) => {
@@ -322,15 +361,29 @@ impl<R: Referee, L: Llm> RedAgent<R, L> {
         briefing: &RedBriefing,
         allowed: &mut AllowedFaults,
         deadline: &Deadline,
+        mut scout: Scout,
         tally: &mut Tally,
     ) -> Result<Result<Attack, RedFailure>, RedError> {
+        let observes = self.config.prompt.observes();
+        // The observation tools first: they are the same in every round,
+        // and the tools come first in what a provider caches.
+        let mut tools = if observes {
+            observation_tools()
+        } else {
+            Vec::new()
+        };
+        tools.push(submit_attack_tool(briefing, allowed));
+        let scouting = observes.then(|| self.scouting(&scout, deadline));
         let mut conversation = Conversation::new(
             self.config.prompt.text(),
-            [submit_attack_tool(briefing, allowed)],
-            opening_message(round.number, briefing, allowed),
+            tools,
+            opening_message(round.number, briefing, allowed, scouting.as_ref()),
         );
         let mut text = RedText::default();
         let mut asked = 0;
+        // Answers that ran observation calls: they gave no attack, and are
+        // not counted as failures.
+        let mut observed = 0;
 
         loop {
             if let Some(left) = deadline.left() {
@@ -366,13 +419,21 @@ impl<R: Referee, L: Llm> RedAgent<R, L> {
                 }));
             }
 
-            let answered = self
-                .answered(round, briefing, allowed, &mut conversation, outcome, tally)
-                .await?;
+            let mut turn = Exchange {
+                round,
+                briefing,
+                conversation: &mut conversation,
+                scout: observes.then_some(&mut scout),
+                deadline,
+            };
+            let answered = self.answered(&mut turn, allowed, outcome, tally).await?;
             match answered {
                 Answered::Accepted(attack) => return Ok(Ok(attack)),
                 Answered::Ends(failure) => return Ok(Err(failure)),
-                Answered::AskAgain(failure) if asked >= self.config.max_model_calls.get() => {
+                Answered::Observed => observed += 1,
+                Answered::AskAgain(failure)
+                    if asked - observed >= self.config.max_model_calls.get() =>
+                {
                     warn!(
                         round = round.number,
                         model = self.llm.model(),
@@ -385,6 +446,130 @@ impl<R: Referee, L: Llm> RedAgent<R, L> {
                 Answered::AskAgain(_) => {}
             }
         }
+    }
+
+    /// What `scout` says the model has left, now.
+    fn scouting(&self, scout: &Scout, deadline: &Deadline) -> Scouting {
+        Scouting {
+            calls: scout.calls,
+            time_left: deadline.left(),
+            reserve: self.config.observation_reserve,
+        }
+    }
+
+    /// Why no observation is run any more in this turn, if none is.
+    fn observation_closed(&self, scout: &Scout, deadline: &Deadline) -> Option<ObservationClosed> {
+        if scout.answers >= self.config.max_observing_answers {
+            return Some(ObservationClosed::Answers);
+        }
+        if deadline
+            .left()
+            .is_some_and(|left| left < self.config.observation_reserve)
+        {
+            return Some(ObservationClosed::Time);
+        }
+        if scout.calls.is_exhausted() {
+            return Some(ObservationClosed::Calls);
+        }
+        None
+    }
+
+    /// Runs the observation calls of one answer that submitted no attack,
+    /// one after the other, through the referee, and answers every call of
+    /// the answer. A call of a tool Red does not have, and every call once
+    /// observing is over ([`observation_closed`](Self::observation_closed)),
+    /// is answered without being sent: the referee would refuse it, and a
+    /// refused call costs Red points.
+    ///
+    /// The answer counts as an observation when at least one call reached
+    /// the referee; otherwise it is an answer that gave no attack.
+    async fn observe(
+        &self,
+        turn: Observing<'_>,
+        calls: &[ToolUseBlock],
+        tally: &mut Tally,
+    ) -> Result<Answered, RedError> {
+        let Observing {
+            round,
+            deadline,
+            conversation,
+            scout,
+        } = turn;
+        let closed_from_the_start = self.observation_closed(scout, deadline);
+        let mut results = Vec::with_capacity(calls.len());
+        let mut sent = false;
+        let mut invalid = None;
+        for call in calls {
+            if ToolName::from(call.name.as_str()).kind() != Some(ToolKind::Observation) {
+                invalid.get_or_insert(InvalidAnswer::UnknownTool {
+                    name: call.name.clone(),
+                });
+                results.push(call.error(unknown_tool_observing(&call.name)));
+                continue;
+            }
+            let closed = closed_from_the_start.or_else(|| {
+                scout
+                    .calls
+                    .is_exhausted()
+                    .then_some(ObservationClosed::Calls)
+            });
+            if let Some(why) = closed {
+                invalid.get_or_insert(InvalidAnswer::ObservationClosed { why });
+                let line = self.scouting(scout, deadline).line();
+                results.push(call.error(observation_closed(why, &line)));
+                continue;
+            }
+            let Value::Object(args) = &call.input else {
+                results.push(call.error(
+                    "Not sent: the arguments of a tool call must be a JSON object. It cost nothing.",
+                ));
+                continue;
+            };
+            let request = ToolRequest::new(call.name.as_str(), args.clone());
+            let key = new_idempotency_key();
+            tally.observations += 1;
+            match self
+                .send(|| self.referee.call_tool(round.id, key, &request))
+                .await
+            {
+                Ok(response) => {
+                    sent = true;
+                    scout.calls = response.budget.calls;
+                    let line = self.scouting(scout, deadline).line();
+                    results.push(observation_result(call, &response, &line));
+                }
+                Err(error) => match Failure::of(&error) {
+                    Failure::Fatal | Failure::OutOfTurn => {
+                        return self.ended(round, error).map(Answered::Ends);
+                    }
+                    Failure::Transient | Failure::Permanent => {
+                        sent = true;
+                        warn!(
+                            round = round.number,
+                            tool = %request.tool,
+                            error = %error,
+                            "the referee did not answer an observation call of Red; the model is told"
+                        );
+                        results.push(call.error(
+                            "The referee did not answer this call: nothing is known of its \
+                             result. Go on without it.",
+                        ));
+                    }
+                },
+            }
+        }
+        if sent {
+            scout.answers += 1;
+        }
+        let replied = conversation.answer_tools(results);
+        Ok(match (sent, replied) {
+            (_, Err(misuse)) => Answered::Ends(conversation_failed(misuse)),
+            (true, Ok(())) => Answered::Observed,
+            (false, Ok(())) => {
+                let invalid = invalid.unwrap_or(InvalidAnswer::NoToolCall);
+                self.ask_again(round, tally, invalid, Ok(()))
+            }
+        })
     }
 
     /// Whether Red's turn is over, asked of the referee before every model
@@ -417,13 +602,12 @@ impl<R: Referee, L: Llm> RedAgent<R, L> {
     /// again, the conversation already holds what it is told.
     async fn answered(
         &self,
-        round: &Round,
-        briefing: &RedBriefing,
+        exchange: &mut Exchange<'_>,
         allowed: &mut AllowedFaults,
-        conversation: &mut Conversation,
         outcome: Result<Turn, LlmError>,
         tally: &mut Tally,
     ) -> Result<Answered, RedError> {
+        let round = exchange.round;
         let turn = match outcome {
             Ok(turn) => turn,
             Err(error) => {
@@ -476,28 +660,38 @@ impl<R: Referee, L: Llm> RedAgent<R, L> {
             }
             Step::Finished { .. } => {
                 let invalid = InvalidAnswer::NoToolCall;
-                let replied = conversation.add_user_message(correction(&invalid));
+                let replied = exchange.conversation.add_user_message(correction(&invalid));
                 Ok(self.ask_again(round, tally, invalid, replied))
             }
-            Step::RunTools(calls) => {
-                self.calls_answered(round, briefing, allowed, conversation, &calls, tally)
-                    .await
-            }
+            Step::RunTools(calls) => self.calls_answered(exchange, allowed, &calls, tally).await,
         }
     }
 
     /// What tool calls of the model lead to: the first call of
     /// [`SUBMIT_ATTACK`] is read and, when it holds, submitted; every other
-    /// call is answered without being run.
+    /// call is answered without being run. An answer without it observes,
+    /// for a version that does ([`observe`](Self::observe)).
     async fn calls_answered(
         &self,
-        round: &Round,
-        briefing: &RedBriefing,
+        exchange: &mut Exchange<'_>,
         allowed: &mut AllowedFaults,
-        conversation: &mut Conversation,
         calls: &[ToolUseBlock],
         tally: &mut Tally,
     ) -> Result<Answered, RedError> {
+        let (round, briefing) = (exchange.round, exchange.briefing);
+        let has_submit = calls.iter().any(|call| call.name == SUBMIT_ATTACK);
+        if !has_submit {
+            if let Some(scout) = exchange.scout.as_deref_mut() {
+                let observing = Observing {
+                    round,
+                    deadline: exchange.deadline,
+                    conversation: &mut *exchange.conversation,
+                    scout,
+                };
+                return self.observe(observing, calls, tally).await;
+            }
+        }
+        let conversation = &mut *exchange.conversation;
         let Some(position) = calls.iter().position(|call| call.name == SUBMIT_ATTACK) else {
             let name = calls
                 .first()
@@ -748,6 +942,7 @@ impl<R: Referee, L: Llm> RedAgent<R, L> {
             invalid_answers: tally.invalid_answers,
             referee_refusals: tally.referee_refusals,
             submissions: tally.submissions,
+            observations: tally.observations,
             tokens: tally.tokens,
             uncounted_calls: tally.uncounted_calls,
             model_time: tally.model_time,
@@ -758,11 +953,61 @@ impl<R: Referee, L: Llm> RedAgent<R, L> {
     }
 }
 
+/// One answer of the model and what it is read against.
+struct Exchange<'a> {
+    round: &'a Round,
+    briefing: &'a RedBriefing,
+    conversation: &'a mut Conversation,
+    /// What is left to observe with, for a version that observes.
+    scout: Option<&'a mut Scout>,
+    deadline: &'a Deadline,
+}
+
+/// An answer that observes, and what it is run against.
+struct Observing<'a> {
+    round: &'a Round,
+    deadline: &'a Deadline,
+    conversation: &'a mut Conversation,
+    scout: &'a mut Scout,
+}
+
+/// What Red has left to observe with in its turn.
+#[derive(Debug, Clone, Copy)]
+struct Scout {
+    /// Its tool calls, as the referee last counted them.
+    calls: Quota,
+    /// The answers of the model that ran observation calls.
+    answers: u32,
+}
+
+/// The result of an observation call, for the model: the output, or why it
+/// was refused or failed, then what is left.
+fn observation_result(call: &ToolUseBlock, response: &ToolResponse, left: &str) -> ToolResultBlock {
+    if let Some((reason, message)) = response.refusal() {
+        return call.error(format!(
+            "Refused by the referee (`{reason}`): {message}\n\n{left}"
+        ));
+    }
+    match &response.result {
+        Some(result) if result.is_error => call.error(format!(
+            "The tool failed to run: {}\n\n{left}",
+            result.output
+        )),
+        Some(result) if result.output.trim().is_empty() => {
+            call.result(format!("(no output)\n\n{left}"))
+        }
+        Some(result) => call.result(format!("{}\n\n{left}", result.output)),
+        None => call.result(format!("(no output)\n\n{left}")),
+    }
+}
+
 /// What one answer of the model leads to.
 #[derive(Debug)]
 enum Answered {
     /// The referee accepted the attack.
     Accepted(Attack),
+    /// The model observed the cluster: it is asked again with the results.
+    Observed,
     /// The turn ends without an attack of the model.
     Ends(RedFailure),
     /// The model may be asked again; this is what went wrong, and the
@@ -814,6 +1059,7 @@ struct Tally {
     invalid_answers: u32,
     referee_refusals: Vec<AttackRefusalReason>,
     submissions: u32,
+    observations: u32,
     tokens: TokenUsage,
     uncounted_calls: u32,
     model_time: Duration,
@@ -937,6 +1183,7 @@ fn log_turn(turn: &RedTurn) {
                 invalid_answers = turn.invalid_answers,
                 referee_refusals = turn.referee_refusals.len(),
                 submissions = turn.submissions,
+                observations = turn.observations,
                 total_tokens = turn.tokens.total(),
                 model_time_ms = turn.model_time.as_millis(),
                 duration_ms = turn.duration.as_millis(),
@@ -970,14 +1217,16 @@ mod tests {
         AttackResponse, CatalogueEntry, IdempotencyKey, IntensityBounds, PastAttack, TextAck,
         TextChunk, ToolRequest, ToolResponse,
     };
-    use common::{Diagnosis, DiagnosisOutcome, FaultKind, LlmUsage, Phase, Service, Timestamp};
+    use common::{
+        Diagnosis, DiagnosisOutcome, FaultKind, LlmUsage, Phase, Service, Timestamp, ToolName,
+    };
     use serde_json::json;
 
     use super::*;
     use crate::llm::fake::{FakeLlm, ScriptedTurn, DEFAULT_DURATION, DEFAULT_TOKENS};
     use crate::llm::{ContentBlock, LiveSink, Message, TurnRequest};
     use crate::red::answer::{justification_problems, Problem};
-    use crate::referee_client::fake::{FakeClient, FakeReferee, Request};
+    use crate::referee_client::fake::{FakeClient, FakeReferee, Request, Rules};
     use crate::usage::{PriceTable, ReporterOptions};
 
     const MODEL: &str = "claude-sonnet-5-5";
@@ -1085,10 +1334,20 @@ mod tests {
         RedAgent::new(referee, llm, usage(usage_on), config)
     }
 
+    /// The configuration of `red-v1`, which does not observe: most tests
+    /// of the loop are about its answers and the referee's, and hold for
+    /// every version.
+    fn v1() -> RedConfig {
+        RedConfig {
+            prompt: RedPromptVersion::V1,
+            ..RedConfig::default()
+        }
+    }
+
     fn without_fallback() -> RedConfig {
         RedConfig {
             fallback: Fallback::Off,
-            ..RedConfig::default()
+            ..v1()
         }
     }
 
@@ -1112,7 +1371,15 @@ mod tests {
 
     impl Game {
         fn new(briefing: RedBriefing, script: impl IntoIterator<Item = ScriptedTurn>) -> Self {
-            let referee = FakeReferee::new();
+            Self::with_rules(Rules::default(), briefing, script)
+        }
+
+        fn with_rules(
+            rules: Rules,
+            briefing: RedBriefing,
+            script: impl IntoIterator<Item = ScriptedTurn>,
+        ) -> Self {
+            let referee = FakeReferee::with_rules(rules);
             let round = referee.start_round_awaiting_attack(briefing.clone());
             let model = FakeLlm::new(MODEL);
             model.script(script);
@@ -1157,6 +1424,24 @@ mod tests {
         /// model was asked its whole script, and each model call was
         /// reported once, for Red, for this round.
         fn assert_clean(&self, turn: &RedTurn) {
+            self.assert_clean_with(turn, RedPromptVersion::V1);
+        }
+
+        /// The tool calls the referee received, in order.
+        fn observations(&self) -> Vec<ToolRequest> {
+            self.referee
+                .requests()
+                .into_iter()
+                .filter_map(|recorded| match recorded.request {
+                    Request::Tool { request, .. } => Some(request),
+                    _ => None,
+                })
+                .collect()
+        }
+
+        /// [`assert_clean`](Self::assert_clean) for a turn played with
+        /// `prompt`.
+        fn assert_clean_with(&self, turn: &RedTurn, prompt: RedPromptVersion) {
             self.referee.assert_no_violations();
             self.model.assert_no_violations();
             self.model.assert_script_finished();
@@ -1173,7 +1458,7 @@ mod tests {
             }
             assert_eq!(turn.round, self.round);
             assert_eq!(turn.model, MODEL);
-            assert_eq!(turn.prompt, RedPromptVersion::V1);
+            assert_eq!(turn.prompt, prompt);
         }
     }
 
@@ -1332,13 +1617,239 @@ mod tests {
         }
     }
 
+    // Observing before the attack (red-v2).
+
+    fn v2() -> RedConfig {
+        RedConfig {
+            prompt: RedPromptVersion::V2,
+            ..RedConfig::default()
+        }
+    }
+
+    fn tool_names(model: &FakeLlm, index: usize) -> Vec<String> {
+        model.requests()[index]
+            .tools
+            .iter()
+            .map(|tool| tool.name.clone())
+            .collect()
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn red_v2_observes_the_cluster_then_attacks() {
+        let game = Game::new(
+            briefing(),
+            [
+                ScriptedTurn::tool_call("pods", json!({}))
+                    .and_tool_call(
+                        "promql",
+                        json!({ "query": "sum(rate(http_requests_total[1m]))" }),
+                    )
+                    .reasoning("First, how many replicas does each service run?"),
+                submits(&latency()),
+            ],
+        );
+        game.referee
+            .set_tool_output(ToolName::Pods, "gateway 1/1 ready, tasks 1/1, notifier 1/1");
+        game.referee.set_tool_output(ToolName::Promql, "20 req/s");
+        // Observing does not count against the answers that gave no attack.
+        let config = RedConfig {
+            max_model_calls: NonZeroU32::MIN,
+            ..v2()
+        };
+
+        let turn = game.play(config).await;
+
+        assert_eq!(turn.outcome, RedOutcome::Attacked(latency()));
+        assert_eq!((turn.model_calls, turn.observations), (2, 2));
+        assert_eq!(turn.invalid_answers, 0);
+        let sent: Vec<String> = game
+            .observations()
+            .iter()
+            .map(|request| request.tool.to_string())
+            .collect();
+        assert_eq!(sent, ["pods", "promql"]);
+        assert_eq!(
+            tool_names(&game.model, 0),
+            [
+                "promql",
+                "pods",
+                "logs",
+                "events",
+                "describe",
+                "rollout_history",
+                "submit_attack"
+            ]
+        );
+        let requests = game.model.requests();
+        assert_eq!(requests[0].system, RedPromptVersion::V2.text());
+        let opening = match &requests[0].messages[0].content[0] {
+            ContentBlock::Text(text) => text.text.clone(),
+            other => panic!("unexpected block {other:?}"),
+        };
+        assert!(
+            opening.contains("You have 12 of 12 observation calls left."),
+            "{opening}"
+        );
+        assert_eq!(
+            told(&game.model, 1),
+            [
+                (
+                    false,
+                    "gateway 1/1 ready, tasks 1/1, notifier 1/1\n\n11 of 12 observation calls left."
+                        .to_owned()
+                ),
+                (false, "20 req/s\n\n10 of 12 observation calls left.".to_owned()),
+            ]
+        );
+        assert_eq!(game.referee.budget(Side::Red).calls.used, 2);
+        game.assert_clean_with(&turn, RedPromptVersion::V2);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn red_v2_never_sends_a_tool_it_does_not_have() {
+        let game = Game::new(
+            briefing(),
+            [
+                ScriptedTurn::tool_call("restart", json!({ "service": "tasks" }))
+                    .and_tool_call("declare", json!({ "service": "tasks", "kind": "pod_kill" })),
+                submits(&latency()),
+            ],
+        );
+
+        let turn = game.play(v2()).await;
+
+        assert_eq!(turn.outcome, RedOutcome::Attacked(latency()));
+        assert!(game.observations().is_empty());
+        assert_eq!((turn.observations, turn.invalid_answers), (0, 1));
+        let told = told(&game.model, 1);
+        assert!(told.iter().all(|(is_error, _)| *is_error));
+        assert!(
+            told[0].1.starts_with("There is no tool `restart` for you"),
+            "{}",
+            told[0].1
+        );
+        game.assert_clean_with(&turn, RedPromptVersion::V2);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn red_v2_stops_observing_when_its_calls_are_spent() {
+        let rules = Rules {
+            red_call_budget: 2,
+            ..Rules::default()
+        };
+        let game = Game::with_rules(
+            rules,
+            briefing(),
+            [
+                ScriptedTurn::tool_call("pods", json!({}))
+                    .and_tool_call("events", json!({}))
+                    .and_tool_call("logs", json!({ "service": "tasks" })),
+                ScriptedTurn::tool_call("pods", json!({})),
+                submits(&latency()),
+            ],
+        );
+
+        let turn = game.play(v2()).await;
+
+        assert_eq!(turn.outcome, RedOutcome::Attacked(latency()));
+        assert_eq!(game.observations().len(), 2);
+        assert_eq!((turn.observations, turn.invalid_answers), (2, 1));
+        let first = told(&game.model, 1);
+        assert!(first[2].0);
+        assert!(
+            first[2].1.starts_with(
+                "Not run, it cost nothing: your observation calls are spent. Decide now"
+            ),
+            "{}",
+            first[2].1
+        );
+        let second = told(&game.model, 2);
+        assert!(second[0].1.contains("your observation calls are spent"));
+        // No call past the budget reached the referee.
+        game.assert_clean_with(&turn, RedPromptVersion::V2);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn red_v2_keeps_the_end_of_its_turn_for_the_attack() {
+        let game = Game::new(
+            briefing(),
+            [
+                ScriptedTurn::tool_call("pods", json!({})),
+                ScriptedTurn::tool_call("events", json!({})),
+                submits(&latency()),
+            ],
+        );
+        let now = Timestamp::UNIX_EPOCH + Duration::from_secs(1_796_654_700);
+        game.referee.set_now(now);
+        game.referee
+            .set_phase_deadline(Some(now + Duration::from_secs(80)));
+        // Each answer takes 21 seconds: the first observes with 59 s left,
+        // the second comes with 38 s left, under the 40 s kept for the attack,
+        // and the attack with 17 s left.
+        let slow = Slow {
+            inner: game.model.clone(),
+            delay: Duration::from_secs(21),
+        };
+
+        game.referee.set_tool_output(ToolName::Pods, "");
+        let turn = play(agent(
+            game.referee.client(Side::Red),
+            slow,
+            &game.referee,
+            v2(),
+        ))
+        .await;
+
+        assert_eq!(turn.outcome, RedOutcome::Attacked(latency()));
+        let sent: Vec<String> = game
+            .observations()
+            .iter()
+            .map(|request| request.tool.to_string())
+            .collect();
+        assert_eq!(sent, ["pods"]);
+        assert_eq!(
+            told(&game.model, 1)[0].1,
+            "(no output)\n\n11 of 12 observation calls left, about 59 s left in your turn; \
+             observations stop when 40 s are left, kept for your attack."
+        );
+        assert!(told(&game.model, 2)[0]
+            .1
+            .contains("the rest of your turn is kept for your attack"));
+        game.assert_clean_with(&turn, RedPromptVersion::V2);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn red_v2_observes_in_a_bounded_number_of_answers() {
+        let mut script: Vec<ScriptedTurn> = (0..2)
+            .map(|_| ScriptedTurn::tool_call("pods", json!({})))
+            .collect();
+        script.push(ScriptedTurn::tool_call("events", json!({})));
+        script.push(submits(&latency()));
+        let game = Game::new(briefing(), script);
+        let config = RedConfig {
+            max_observing_answers: 2,
+            ..v2()
+        };
+
+        let turn = game.play(config).await;
+
+        assert_eq!(turn.outcome, RedOutcome::Attacked(latency()));
+        assert_eq!(game.observations().len(), 2);
+        assert!(told(&game.model, 3)[0]
+            .1
+            .contains("you have observed as long as a turn allows"));
+        game.assert_clean_with(&turn, RedPromptVersion::V2);
+    }
+
     // Configuration.
 
     #[test]
     fn the_configuration_has_the_documented_defaults() {
         let config = RedConfig::default();
 
-        assert_eq!(config.prompt, RedPromptVersion::V1);
+        assert_eq!(config.prompt, RedPromptVersion::V2);
+        assert_eq!(config.max_observing_answers, 6);
+        assert_eq!(config.observation_reserve, Duration::from_secs(40));
         assert_eq!(config.max_model_calls.get(), 4);
         assert_eq!(config.model_time_margin, Duration::from_secs(15));
         assert_eq!(config.fallback, Fallback::Random { seed: 0 });
@@ -1363,7 +1874,7 @@ mod tests {
             [submits(&latency()).reasoning("Blue solved the last round at once.")],
         );
 
-        let turn = game.play(RedConfig::default()).await;
+        let turn = game.play(v1()).await;
 
         assert_eq!(turn.outcome, RedOutcome::Attacked(latency()));
         assert_eq!(game.referee.attack(), Some(latency()));
@@ -1392,7 +1903,12 @@ mod tests {
         );
         assert_eq!(
             request.messages,
-            [Message::user(opening_message(1, &game.briefing, &allowed))]
+            [Message::user(opening_message(
+                1,
+                &game.briefing,
+                &allowed,
+                None
+            ))]
         );
         assert_eq!(
             game.referee.text(Side::Red),
@@ -1405,7 +1921,7 @@ mod tests {
     async fn the_opening_message_holds_the_history_and_the_unavailable_kinds() {
         let game = Game::new(briefing(), [submits(&latency())]);
 
-        let turn = game.play(RedConfig::default()).await;
+        let turn = game.play(v1()).await;
 
         let opening = game.model.requests()[0].messages[0].content[0]
             .as_text()
@@ -1434,7 +1950,7 @@ mod tests {
         );
         let game = Game::new(briefing(), [submits(&invalid), submits(&latency())]);
 
-        let turn = game.play(RedConfig::default()).await;
+        let turn = game.play(v1()).await;
 
         assert_eq!(turn.outcome, RedOutcome::Attacked(latency()));
         assert_eq!(game.attacks(), [latency()]);
@@ -1463,7 +1979,7 @@ mod tests {
         );
         let game = Game::new(briefing(), [submits(&unavailable), submits(&latency())]);
 
-        let turn = game.play(RedConfig::default()).await;
+        let turn = game.play(v1()).await;
 
         assert_eq!(turn.outcome, RedOutcome::Attacked(latency()));
         assert_eq!(game.attacks(), [latency()]);
@@ -1492,7 +2008,7 @@ mod tests {
             ],
         );
 
-        let turn = game.play(RedConfig::default()).await;
+        let turn = game.play(v1()).await;
 
         assert_eq!(turn.outcome, RedOutcome::Attacked(latency()));
         assert_eq!(turn.invalid_answers, 1);
@@ -1520,7 +2036,7 @@ mod tests {
             ],
         );
 
-        let turn = game.play(RedConfig::default()).await;
+        let turn = game.play(v1()).await;
 
         assert_eq!(turn.outcome, RedOutcome::Attacked(latency()));
         assert_eq!(game.attacks(), [latency()]);
@@ -1547,7 +2063,7 @@ mod tests {
             [ScriptedTurn::truncated_in_tool_call(), submits(&latency())],
         );
 
-        let turn = game.play(RedConfig::default()).await;
+        let turn = game.play(v1()).await;
 
         assert_eq!(turn.outcome, RedOutcome::Attacked(latency()));
         // The same request was sent twice.
@@ -1567,7 +2083,7 @@ mod tests {
                 submits(&latency()),
             ],
         );
-        let turn = game.play(RedConfig::default()).await;
+        let turn = game.play(v1()).await;
 
         assert_eq!(turn.outcome, RedOutcome::Attacked(latency()));
         // The failed calls happened, and cost something.
@@ -1605,7 +2121,7 @@ mod tests {
     async fn a_refusal_of_the_model_ends_its_turn_and_the_fallback_takes_over() {
         let game = Game::new(briefing(), [ScriptedTurn::refused()]);
 
-        let turn = game.play(RedConfig::default()).await;
+        let turn = game.play(v1()).await;
 
         let expected = drawn(&game.briefing, 1, &[], 0);
         let refused = RedFailure::ModelRefused {
@@ -1708,13 +2224,7 @@ mod tests {
                 briefing: told_briefing,
             };
 
-            let turn = play(agent(
-                referee,
-                game.model.clone(),
-                &game.referee,
-                RedConfig::default(),
-            ))
-            .await;
+            let turn = play(agent(referee, game.model.clone(), &game.referee, v1())).await;
 
             assert_eq!(turn.outcome, RedOutcome::Attacked(latency()), "{reason}");
             // The repeat was stopped before the referee: it got two attacks,
@@ -1755,13 +2265,7 @@ mod tests {
             briefing: briefing(),
         };
 
-        let turn = play(agent(
-            referee,
-            game.model.clone(),
-            &game.referee,
-            RedConfig::default(),
-        ))
-        .await;
+        let turn = play(agent(referee, game.model.clone(), &game.referee, v1())).await;
 
         let RedOutcome::NoAttack {
             failure: RedFailure::ModelRefused { .. },
@@ -1814,7 +2318,7 @@ mod tests {
         };
 
         let with = Game::new(briefing(), script());
-        let turn = with.play(RedConfig::default()).await;
+        let turn = with.play(v1()).await;
 
         assert_eq!(
             turn.outcome,
@@ -1884,7 +2388,7 @@ mod tests {
             game.referee.client(Side::Red),
             slow,
             &game.referee,
-            RedConfig::default(),
+            v1(),
         ))
         .await;
 
@@ -1935,7 +2439,7 @@ mod tests {
             game.referee.client(Side::Red),
             overtaken,
             &game.referee,
-            RedConfig::default(),
+            v1(),
         ))
         .await;
 
@@ -1976,7 +2480,7 @@ mod tests {
                 game.referee.client(Side::Red),
                 overtaken,
                 &game.referee,
-                RedConfig::default(),
+                v1(),
             ))
             .await;
 
@@ -2007,7 +2511,7 @@ mod tests {
         }
         let game = Game::new(closed, []);
 
-        let turn = game.play(RedConfig::default()).await;
+        let turn = game.play(v1()).await;
 
         assert_eq!(
             turn.outcome,
@@ -2034,7 +2538,7 @@ mod tests {
             ],
         );
 
-        let turn = game.play(RedConfig::default()).await;
+        let turn = game.play(v1()).await;
 
         assert_eq!(
             game.referee.text(Side::Red),
@@ -2098,7 +2602,7 @@ mod tests {
             game.referee.client(Side::Blue),
             game.model.clone(),
             &game.referee,
-            RedConfig::default(),
+            v1(),
         )
         .run()
         .await;
@@ -2116,7 +2620,7 @@ mod tests {
             game.referee.client_with_unknown_key(),
             game.model.clone(),
             &game.referee,
-            RedConfig::default(),
+            v1(),
         )
         .run()
         .await;
@@ -2138,15 +2642,8 @@ mod tests {
             "Blue has not seen a resource fault yet.",
         );
         model.script([submits(&latency()), submits(&second)]);
-        let running = tokio::spawn(
-            agent(
-                referee.client(Side::Red),
-                model.clone(),
-                &referee,
-                RedConfig::default(),
-            )
-            .run(),
-        );
+        let running =
+            tokio::spawn(agent(referee.client(Side::Red), model.clone(), &referee, v1()).run());
 
         referee.start_round_awaiting_attack(briefing());
         tokio::time::sleep(Duration::from_secs(1)).await;
