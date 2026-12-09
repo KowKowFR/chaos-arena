@@ -3,7 +3,7 @@
 use std::fmt;
 use std::time::Duration;
 
-use common::agent_api::Budget;
+use common::agent_api::{Budget, RoundStatus};
 use common::{DiagnosisOutcome, GradedDiagnosis, RefusalReason, RoundId, ToolName};
 
 use super::live::TextStats;
@@ -66,6 +66,13 @@ pub enum RoundEnd {
     /// The model made as many calls as
     /// [`BlueConfig::max_turns`](super::BlueConfig::max_turns) allows.
     TurnLimit,
+    /// No model could play the round: the model the referee named cannot be
+    /// used by the agents, or a baseline plays Blue. Nothing was asked and
+    /// nothing was sent.
+    NoModel {
+        /// Why.
+        reason: String,
+    },
 }
 
 impl RoundEnd {
@@ -85,6 +92,7 @@ impl RoundEnd {
             Self::ModelFailed { .. } => "model_failed",
             Self::RefereeFailed { .. } => "referee_failed",
             Self::TurnLimit => "turn_limit",
+            Self::NoModel { .. } => "no_model",
         }
     }
 
@@ -203,6 +211,37 @@ pub struct RoundSummary {
 }
 
 impl RoundSummary {
+    /// The summary of a round Blue did not play: no call, no token, no
+    /// text, the budget the status gave.
+    #[must_use]
+    pub(super) fn without_model(
+        status: &RoundStatus,
+        model: String,
+        prompt: BluePromptVersion,
+        end: RoundEnd,
+    ) -> Self {
+        Self {
+            round: status.round.id,
+            round_number: status.round.number,
+            model,
+            prompt,
+            end,
+            diagnoses: Vec::new(),
+            calls: CallStats::default(),
+            refusals: Vec::new(),
+            budget: status.budget,
+            turns: 0,
+            reminders: 0,
+            tokens: TokenUsage::default(),
+            uncounted_turns: 0,
+            cost_micro_usd: 0,
+            model_time: Duration::ZERO,
+            duration: Duration::ZERO,
+            time_to_solve: None,
+            text: TextStats::default(),
+        }
+    }
+
     /// Whether a declaration was graded `correct`.
     #[must_use]
     pub fn solved(&self) -> bool {

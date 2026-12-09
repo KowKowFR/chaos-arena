@@ -7,7 +7,7 @@
 use std::future::Future;
 use std::process::ExitCode;
 
-use agents::llm::model_for;
+use agents::llm::Models;
 use agents::process::config::log_config;
 use agents::process::{
     supervise, AgentConfig, Config, ConfigError, SideAgent, SERVICE, USAGE_FLUSH_TIMEOUT,
@@ -63,8 +63,10 @@ async fn play(config: Config) -> anyhow::Result<()> {
 
     let supervised = supervise(
         || -> anyhow::Result<_> {
-            let llm = model_for(&config.player, &config.llm).context("cannot select the model")?;
-            SideAgent::new(&config.agent, referee.clone(), llm, usage.clone())
+            // The model of each round is the one the referee names; the
+            // configured one plays when it names none.
+            let models = Models::select(config.player.clone(), config.llm.clone());
+            SideAgent::new(&config.agent, referee.clone(), models, usage.clone())
                 .context("cannot build the agent")
         },
         shutdown,
@@ -85,7 +87,9 @@ async fn play(config: Config) -> anyhow::Result<()> {
 }
 
 /// The settings of the process that are safe to show, once, so that a run
-/// can be traced back to the model and the prompt it played with.
+/// can be traced back to the prompt it played with. `model` is the
+/// configured one, played only in rounds whose player the referee does not
+/// name; each round logs the model it is played with.
 fn log_start(config: &Config) {
     let referee_url = config.referee_url.as_str();
     let model = config.player.model.as_str();
