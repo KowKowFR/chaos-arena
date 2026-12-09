@@ -3,6 +3,9 @@
  * (design/reference/03-live.dc.html) written as the events the referee
  * would stream, so that every block of the screen can be reviewed without a
  * referee. SAMPLE DATA: nothing here was measured or produced by a model.
+ * The agents write for the spectators in French, as the prompts ask
+ * (`red-v3`, `blue-v2`); tool names, arguments and results stay as the
+ * system spells them.
  *
  * Timeline, in seconds: calm, Red attacks at 3, the fault is active at 8,
  * Blue declares a partial diagnosis at 30 and the correct one at 56, the
@@ -207,17 +210,21 @@ export function sampleRound(
     type: "score.updated",
     data: { round: { ...points }, tournament: { ...total } },
   });
-  say(0, "red", "Reading the history: Blue missed 2 network faults out of 6.");
-  say(0, "blue", "All green. I am watching the p95 and the errors.");
+  say(0, "red", "Je relis l'historique : Blue a raté 2 pannes réseau sur 6.");
+  say(0, "blue", "Tout est vert. Je surveille le p95 et les erreurs.");
   usage(1, "blue", 2100, 140);
 
   // Red's turn: it looks at the cluster, then attacks. Its steps are
   // shown as "observing" until the round is over.
   at(3, { type: "round.phase", data: { phase: "attack" } });
   usage(3, "red", 3200, 180);
-  say(3, "red", "Which service does everything wait on? Checking the pods.");
+  say(3, "red", "De quel service tout dépend-il ? Je regarde les pods.");
   search(4, "pods", {}, "5/5 Running · tasks 2 replicas", "red");
-  say(5, "red", "tasks calls notifier on every request: slow tasks, slow all.");
+  say(
+    5,
+    "red",
+    "tasks appelle notifier à chaque requête : tasks lent, tout est lent.",
+  );
   search(
     5,
     "promql",
@@ -229,22 +236,22 @@ export function sampleRound(
     "red",
   );
   usage(6, "red", 3900, 210);
-  say(6, "red", "Choice made: 600 ms on tasks, Blue misses network faults.");
+  say(6, "red", "Choix fait : 600 ms sur tasks, Blue rate les pannes réseau.");
   at(8, {
     type: "red.attack",
     data: {
       kind: "network_latency",
       target: "tasks",
       intensity: 600,
-      justification: "Blue missed two network faults out of six.",
+      justification: "Blue a raté deux pannes réseau sur six.",
     },
   });
   at(8, { type: "round.phase", data: { phase: "in_progress" } });
 
   // Detection: Blue only observes.
-  say(12, "red", "Impact visible: the p95 is above 600 ms. Watching.");
+  say(12, "red", "Impact visible : le p95 dépasse 600 ms. J'observe.");
   usage(12, "blue", 3900, 210);
-  say(12, "blue", "The p95 is above 300 ms. Which service is slowing down?");
+  say(12, "blue", "Le p95 dépasse 300 ms. Quel service ralentit ?");
   search(
     13,
     "promql",
@@ -255,13 +262,13 @@ export function sampleRound(
     "gateway 660 ms · tasks 640 ms · notifier 31 ms",
   );
   score(13, "blue", 20);
-  say(17, "blue", "Is something crashing? Checking the pods.");
+  say(17, "blue", "Quelque chose plante ? Je regarde les pods.");
   search(18, "pods", {}, "5/5 Running · no restart");
   usage(24, "blue", 4300, 190);
   say(
     25,
     "blue",
-    "No restart: neither a crash nor a lack of memory. Logs of tasks.",
+    "Aucun redémarrage : ni plantage ni manque de mémoire. Logs de tasks.",
   );
   search(
     26,
@@ -270,7 +277,7 @@ export function sampleRound(
     "WARN timeout 2000 ms calling notifier (x14)",
   );
   usage(28, "blue", 5200, 260);
-  say(29, "blue", "tasks is waiting for notifier. Is notifier the one hit?");
+  say(29, "blue", "tasks attend notifier. Est-ce notifier qui est touché ?");
 
   // Repair: from Blue's first declaration.
   declare(
@@ -281,16 +288,16 @@ export function sampleRound(
     "partial: one of the two is right",
   );
   score(30, "red", 5);
-  say(33, "blue", "Partial. Any event on the cluster?");
+  say(33, "blue", "Partiel. Un événement sur le cluster ?");
   search(34, "events", {}, "no abnormal event");
-  say(36, "blue", "More replicas of tasks would absorb the delay.");
+  say(36, "blue", "Plus de réplicas de tasks absorberaient le délai.");
   refused(
     36,
     "scale",
     { service: "tasks", replicas: 40 },
     "replicas must be between 1 and 5",
   );
-  say(41, "blue", "Is notifier slow, or is it the network to it?");
+  say(41, "blue", "notifier est-il lent, ou est-ce le réseau vers lui ?");
   search(
     42,
     "promql",
@@ -301,7 +308,7 @@ export function sampleRound(
   say(
     45,
     "blue",
-    "notifier answers at its usual speed: the delay is on tasks.",
+    "notifier répond à sa vitesse habituelle : le délai est sur tasks.",
   );
   declare(
     56,
@@ -314,12 +321,16 @@ export function sampleRound(
   // Back to green.
   at(56, { type: "round.phase", data: { phase: "recovering" } });
   score(56, "blue", 40);
-  say(56, "red", "Blue found it. Preparing the next round.");
-  say(56, "blue", "Diagnosis filed. Waiting for the SLOs to be green again.");
+  say(56, "red", "Blue l'a trouvé. Je prépare la manche suivante.");
+  say(
+    56,
+    "blue",
+    "Diagnostic déposé. J'attends que les SLO repassent au vert.",
+  );
   usage(57, "red", 4100, 120);
 
   // Reveal.
-  say(79, "blue", "Green for long enough. Post-mortem saved.");
+  say(79, "blue", "Vert assez longtemps. Post-mortem enregistré.");
   score(80, "blue", 30);
   at(80, {
     type: "round.finished",

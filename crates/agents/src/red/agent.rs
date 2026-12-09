@@ -1953,7 +1953,7 @@ mod tests {
     fn the_configuration_has_the_documented_defaults() {
         let config = RedConfig::default();
 
-        assert_eq!(config.prompt, RedPromptVersion::V2);
+        assert_eq!(config.prompt, RedPromptVersion::V3);
         assert_eq!(config.max_observing_answers, 6);
         assert_eq!(config.observation_reserve, Duration::from_secs(40));
         assert_eq!(config.max_model_calls.get(), 4);
