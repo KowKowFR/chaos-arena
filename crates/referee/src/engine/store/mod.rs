@@ -18,7 +18,7 @@ mod pg;
 
 use async_trait::async_trait;
 use common::agent_api::{IdempotencyKey, PastAttack};
-use common::read_api::Tournament;
+use common::read_api::{RoundPlayers, Tournament};
 use common::{Attack, Event, FaultKind, Phase, Round, RoundId, Score, Side, Timestamp, ToolCall};
 use common::{LlmUsage, ToolCallId, ToolResult, TournamentId};
 use thiserror::Error;
@@ -181,8 +181,8 @@ pub trait GameStore: Send + Sync {
         -> Result<Option<StoredRound>, StoreError>;
     /// A round, or `None`.
     async fn round(&self, id: RoundId) -> Result<Option<StoredRound>, StoreError>;
-    /// Records a new round, in phase `open`.
-    async fn open_round(&self, round: &Round) -> Result<(), StoreError>;
+    /// Records a new round, in phase `open`, with who plays each side.
+    async fn open_round(&self, round: &Round, players: &RoundPlayers) -> Result<(), StoreError>;
     /// Moves a round that is not finished to `phase`, entered at `since`.
     async fn set_phase(
         &self,

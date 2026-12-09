@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use async_trait::async_trait;
 use common::agent_api::{IdempotencyKey, PastAttack};
-use common::read_api::Tournament;
+use common::read_api::{RoundPlayers, Tournament};
 use common::{
     Attack, DiagnosisOutcome, Event, FaultKind, GradedDiagnosis, LlmUsage, Phase, Round, RoundId,
     Score, Side, Timestamp, ToolCall, ToolKind, ToolResult, ToolVerdict, TournamentId,
@@ -43,6 +43,8 @@ struct Memory {
     /// The scoring rules recorded with each tournament that has some.
     scoring: HashMap<TournamentId, ScoringRules>,
     rounds: Vec<StoredRound>,
+    /// Who played each side of each round.
+    players: BTreeMap<RoundId, RoundPlayers>,
     /// What the scoring decided about each finished round.
     facts: BTreeMap<RoundId, RoundFacts>,
     /// The rounds the operator stopped.
@@ -88,6 +90,12 @@ impl MemoryGameStore {
     #[must_use]
     pub fn rounds(&self) -> Vec<StoredRound> {
         self.lock().rounds.clone()
+    }
+
+    /// Who played each side of a round, as it was opened.
+    #[must_use]
+    pub fn players_of(&self, round: RoundId) -> Option<RoundPlayers> {
+        self.lock().players.get(&round).cloned()
     }
 
     /// The answer sheet of a round.
@@ -361,7 +369,7 @@ impl GameStore for MemoryGameStore {
             .cloned())
     }
 
-    async fn open_round(&self, round: &Round) -> Result<(), StoreError> {
+    async fn open_round(&self, round: &Round, players: &RoundPlayers) -> Result<(), StoreError> {
         let mut memory = self.available()?;
         let taken = memory.rounds.iter().any(|stored| {
             stored.round.id == round.id
@@ -375,6 +383,7 @@ impl GameStore for MemoryGameStore {
             round: round.clone(),
             phase_since: round.finished_at.unwrap_or(round.opened_at),
         });
+        memory.players.insert(round.id, players.clone());
         Ok(())
     }
 

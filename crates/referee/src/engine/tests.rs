@@ -1897,6 +1897,98 @@ fn a_snapshot_gives_each_side_its_own_player_only() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn alternating_roles_swaps_the_models_every_round_with_one_kind_per_pair() {
+    let game = Game::new().await;
+    let sonnet = AiPlayer::new("claude-sonnet-5-5");
+    let opus = AiPlayer::new("claude-opus-5-5");
+    game.create(TournamentConfig {
+        rounds: 2,
+        alternate_roles: true,
+        faults: [FaultKind::CpuStress, FaultKind::NetworkLatency]
+            .into_iter()
+            .collect(),
+        ..TournamentConfig::new(RedPlayer::Ai(sonnet.clone()), BluePlayer::Ai(opus.clone()))
+    })
+    .await;
+
+    // Round 1: Sonnet attacks, Opus defends, with the first kind allowed.
+    let first = game.wait_for(Phase::Attack).await;
+    assert_eq!(
+        game.player_seen_by(Side::Red).await,
+        Some(Player::Ai(sonnet.clone()))
+    );
+    assert_eq!(
+        game.player_seen_by(Side::Blue).await,
+        Some(Player::Ai(opus.clone()))
+    );
+    let recorded = game.store.players_of(first.id).unwrap();
+    assert_eq!(recorded.red, RedPlayer::Ai(sonnet.clone()));
+    assert_eq!(recorded.blue, BluePlayer::Ai(opus.clone()));
+    let briefing = game.engine.briefing(first.id).await.unwrap();
+    let available: Vec<FaultKind> = briefing
+        .catalogue
+        .iter()
+        .filter(|entry| entry.available)
+        .map(|entry| entry.kind)
+        .collect();
+    assert_eq!(available, [FaultKind::NetworkLatency]);
+    let accepted = game
+        .engine
+        .attack(first.id, key(1), latency(Service::Notifier))
+        .await
+        .unwrap();
+    assert!(accepted.is_accepted());
+    game.wait_for(Phase::InProgress).await;
+    game.engine
+        .diagnosis(
+            first.id,
+            key(2),
+            diagnosis(Service::Notifier, FaultKind::NetworkLatency),
+        )
+        .await
+        .unwrap();
+    game.wait_for(Phase::Finished).await;
+
+    // Round 2: the models swap sides, and the same kind is played again.
+    let second = loop {
+        let round = game.wait_for(Phase::Attack).await;
+        if round.number == 2 {
+            break round;
+        }
+        tokio::time::sleep(secs(1)).await;
+    };
+    assert_eq!(
+        game.player_seen_by(Side::Red).await,
+        Some(Player::Ai(opus.clone()))
+    );
+    assert_eq!(
+        game.player_seen_by(Side::Blue).await,
+        Some(Player::Ai(sonnet.clone()))
+    );
+    let recorded = game.store.players_of(second.id).unwrap();
+    assert_eq!(recorded.red, RedPlayer::Ai(opus));
+    assert_eq!(recorded.blue, BluePlayer::Ai(sonnet));
+    let other_kind = Attack {
+        kind: FaultKind::CpuStress,
+        target: Service::Tasks,
+        intensity: Some(2),
+        justification: "Another kind.".to_owned(),
+    };
+    let refused = game
+        .engine
+        .attack(second.id, key(3), other_kind)
+        .await
+        .unwrap();
+    assert!(!refused.is_accepted());
+    let accepted = game
+        .engine
+        .attack(second.id, key(4), latency(Service::Notifier))
+        .await
+        .unwrap();
+    assert!(accepted.is_accepted(), "{accepted:?}");
+}
+
+#[tokio::test(start_paused = true)]
 async fn the_slo_readings_of_a_round_are_published_and_nothing_else_is() {
     let game = Game::new().await;
     let round = game.red_to_play(1).await;
