@@ -18,7 +18,7 @@ This folder is the reference for the web UI (milestone M5). Build the screens to
 - **Live by default.** The product is a match: numbers move, text types itself, lines extend. Motion explains what is happening, never decorates.
 - **Smooth motion.** Ease-out `cubic-bezier(.22,1,.36,1)` for entrances and value changes, ease-in-out `cubic-bezier(.65,0,.35,1)` for loops. Respect `prefers-reduced-motion`.
 - **Honest data.** Sample or estimated numbers carry an amber "Sample data" or "Estimate" badge.
-- **Accessible.** Real `<button>`, `<a>`, `<label>`; `aria-label` on icon buttons; `aria-pressed` / `aria-selected` on toggles and tabs; text contrast 4.5:1 minimum; color never the only signal (dots come with labels).
+- **Accessible (WCAG 2.1 AA).** Real `<button>`, `<a>`, `<label>`; `aria-label` on icon buttons; `aria-pressed` / `aria-selected` on toggles and tabs; text contrast 4.5:1 minimum; color never the only signal (dots come with labels). One `h1` per screen, an `h2` per card, an `h3` per section inside a card; every card that is a region of the page is a `<section>` named by its title, and nothing smaller is a landmark. Every element that scrolls is a focus stop. The focus ring is the neutral 2 px `--tx` outline of `base.css`, never removed from something focusable. Live regions say one short sentence per change (never an output, never a stream of text) and say nothing of what was there when the screen opened. `web/src/accessibility.test.tsx` runs axe-core (through jest-axe) on every screen in its main states; contrast, which jsdom cannot measure, is checked on the tokens by `web/src/styles/contrast.test.ts`.
 
 ## 2. Brand
 
@@ -61,7 +61,7 @@ See `tokens.css`. Summary:
 | Body | 15–17px / 400, line-height 1.6 |
 | Caption, labels | 12–13.5px / 400–500, color `--mu` |
 
-**Spacing**: 4 px base. Cards: padding 18–24 px, gap 12–16 px between cards. Page padding 44–56 px on desktop, 24 px on mobile. Content max width 1040–1180 px.
+**Spacing**: 4 px base. Cards: padding 18–24 px, gap 12–16 px between cards. Page padding 24 px on mobile; from 768 px, every app screen (sidebar layout) uses the same `40px 48px 64px`, so that titles line up from one screen to the next (decided 2026-12-09, #200). Content max width 1040–1180 px.
 
 **Radius**: 8 (buttons), 10–12 (inputs, rows, insets), 18 (cards), 22 (hero preview), 999 (pills).
 
@@ -92,14 +92,14 @@ Icons: 1.8 px stroke, round caps, 16–20 px, `currentColor`. No emoji.
 | Entrance | Every screen | `ca-up` (16 px rise + fade, .8 s ease-out), staggered by .1 s per block |
 | Scroll reveal | Home sections | `ca-reveal` (CSS scroll-driven; falls back to visible) |
 | Theme switch | Everywhere | Color transitions .45 s |
-| Typing | Hero verb, agent reasoning, home preview terminal | Reveal characters progressively (≈ 2–5 chars per 100–200 ms) with a blinking caret |
+| Typing | Hero verb, home preview terminal | Reveal characters progressively (≈ 2–5 chars per 100–200 ms) with a blinking caret. The agents' reasoning on Live is no longer typed (#200): each step of the activity timeline appears whole with `ca-up`, and the latest thought ends with the caret |
 | Count-up | Home stats, usage KPIs | Values ease from 0 with cubic ease-out over ≈ 1 s; restart when the period changes |
 | Line drawing | Latency and token charts | Path extends as data arrives; head dot moves with `transform` transition matching the tick |
 | Flow dots | Live traffic map | Dots travel along each edge (`ca-flow`, 1.1 s). Degraded edge: red dashed stroke, dots red and slowed to 3.4 s |
 | Phase progress | Live header, home round steps | Segment fill animates width .5–.6 s ease-out; active step lifts 6 px with shadow |
 | Bars | Results, usage | Widths animate .9 s ease-out on load and on tab change |
 | Donut / gauge | Usage | `stroke-dasharray` grows with the count-up |
-| Blur reveal | Red's secret answer sheet | `filter: blur(7px) → none` and opacity .6 → 1 over .6 s |
+| Blur reveal | Red's secret answer sheet, Red's attack step | `filter: blur(7px) → none` and opacity .6 → 1 over .6 s |
 | Marquee | Home "Built with" | Infinite horizontal scroll, 28 s, edge fade mask |
 | Live dot | Anything live | Pulse 1.8 s |
 | Arena | Live (§6.4.1) | 3D scene at 30 fps at most, only while something moves: typing hands (≈ 6.5 strokes a second), breathing, blinking servers, the dashed ring turning once in 22 s; the rack's color eased over 450 ms (time constant); attack flash 0.9 s and floor wave 1.1 s; a winner bounces 2.6 s. Under reduced motion nothing moves by itself and each change is drawn once |
@@ -133,17 +133,34 @@ Top nav: logo, Live (with live dot), Tournaments, Usage, Brand, theme toggle, pr
 4. Sticky-looking summary bar: "Red model vs Blue model · N rounds · about X h · estimated credits", primary "Start the match" → Live.
 
 ### 6.4 Live — `03-live.dc.html` (the main dashboard)
-1. Header: live badge, tournament and matchup, "Round 07 / 20", six-segment phase timeline (Calm, Attack, Detection, Repair, Back to green, Reveal), large mono clock "mm:ss of 10:00".
 
-   Between the header and the agent cards: the arena, a 3D scene across the screen (§6.4.1).
+**Decided 2026-12-09 (#200).** The page answers one question first: what is each agent doing, with which commands, and why. The two agent cards, each holding the activity timeline of its side, are the main view, right under the header. The mockup's reasoning terminals and the "Blue's searches" block are merged into the timelines, and the other blocks are fewer and lower down. Rows, 16 px apart:
+
+| Row | ≥ 1280 px | Below |
+| --- | --- | --- |
+| 1 | Header | Header |
+| 2 | Red agent card, Blue agent card (equal columns) | One per row |
+| 3 | Latency chart, service traffic map (380 px) | One per row |
+| 4 | Arena, Claude usage card (380 px) | One per row |
+| 5 | Rounds strip and Red's answer sheet | Same |
+
+1. Header: live badge, tournament and matchup, "Round 07 / 20", six-segment phase timeline (Calm, Attack, Detection, Repair, Back to green, Reveal), large mono clock "mm:ss of 10:00", the Stop button.
 2. Two agent cards:
    - Icon tile, side name, state line with colored dot ("Thinking…", "Investigating · 3 searches", "Waiting for green"), big score, model id in mono.
-   - Reasoning terminal (fixed height, previous lines muted, current line typed with caret). Red's attack line shows masked parameters (`type=███████`) until reveal.
+   - **Activity timeline** (`h3` "Activity", with the step count and the live dot at the right). A `--bg` inset, radius 12, 420 px high (520 px from 1280 px), that scrolls and stays at its newest step unless the reader scrolled up or opened an output ("Jump to latest · n new" brings it back). One step per tool call, oldest first: a `--sf` block, radius 10, with a 3 px rail in the side's color on its left:
+     - meta line (12 px): round-clock time in mono, the kind tag (promql amber, k8s green, logs blue, declare red, action in the text color, unknown muted), the verdict pill (allowed green, refused or failed red, running and no result neutral), and at the right the points the step moved ("Blue +20 · Red +5", in the side colors) and the estimated model cost since the previous step (mono, muted);
+     - the reason: what the agent wrote since its previous step, in the body font (13 px), as written;
+     - the command line: a muted `$` and the command in Geist Mono 12.5 px, the same text as everywhere (`web/src/format/command.ts`); a refused command is struck through;
+     - the result in mono 12 px, muted: the first three lines and "Show all (n more characters)"; a refusal says the guardrail and the referee's message in red; a failure is red.
+     - A declaration replaces the result with four facts on a `--sf2` inset: "Diagnosis declared" (fault on service, 600), "Evidence" (the reason Blue wrote), "Based on" (the observations since the previous declaration, at most four with their tags, then "and n earlier observations"), "Grade" (the grade pill, the attempt and the attempts left, or "awaiting the referee").
+     - After the last step, the latest thought: what the side wrote since, under "Thinking" with the caret while the round is played, "Latest words" after; dashed border, no fill.
+   - **Red's secrecy.** While its round is played Red's steps say only "Observing the cluster" or "Acting on the cluster", their time and running / done / refused; their command, reason and result are fixed blocks. Its attack is a step at its time, tinted red, "Attack launched" with `type=███████ target=██████`; its thought is the masked line once it wrote or its model answered. Nothing of what is masked is in the DOM. When the round is finished every step shows in full, the attack shows its parameters, the fault and target in words and Red's reason, out of a blur (§5).
    - Footer stats: input tokens, output tokens, tool calls / 30 (Blue) or attacks (Red), actions / 4 or thinking time.
    - Under them, across the card after a 1 px `--bd` rule: "Cost this round" with the amber "Estimate" badge, and the estimated cost of the side's model calls in the round at the right (Geist Mono 14 px). It starts at $0.00 with each round and moves with every `llm.usage` of the side; Red's is shown live, it is not secret. A screen reader hears "Red, estimated cost this round, $0.42".
-3. "Blue's searches, live": terminal listing each tool call: timestamp, colored kind tag (promql amber, k8s green, logs blue, declare red), command, and result line (red when it reveals a problem, green when it wins). Blinking cursor line at the bottom.
+   - For a screen reader the timeline is a `role="log"` that does not read itself; a polite region next to it says "Blue called promql.", "Blue's call to scale was refused: out of bounds.", "promql failed.", "Diagnosis graded partial, 2 attempts left.", several calls received together as one count, and for Red only "Red launched its attack.". Visible-only parts carry their words for screen readers ("Why:", "Command:", "Result:", "Points:").
+3. Latency chart: p95 of the gateway with grid, amber threshold, Blue area fill, attack marker (red dashed), diagnosis marker (green dashed), moving head dot, legend.
 4. Service traffic map: gateway → tasks → notifier, plus postgres under tasks; animated flow dots; the attacked edge turns red, dashed, slower, with a "+600 ms" label; three small cards with p95 per service.
-5. Latency chart: p95 of the gateway with grid, amber threshold, Blue area fill, attack marker (red dashed), diagnosis marker (green dashed), moving head dot, legend.
+5. The arena (§6.4.1), next to the usage card; from 1280 px its stage fills the height of the row.
 6. Claude usage card: total round tokens with a Red/Blue split bar, monthly API credits bar ("$X / $100"), three mini stats (this round, tournament, LLM calls). "Sample" badge until real data.
 7. Rounds strip: 20 cells colored by winner, current one pulsing; Red's answer sheet chip blurred until revealed, with a "Reveal" button.
 
@@ -151,7 +168,7 @@ Top nav: logo, Live (with live dot), Tournaments, Usage, Brand, theme toggle, pr
 
 The visual signature of the Live screen: Red and Blue, two hooded hackers face to face at their desks, the server rack between them. Not in the reference mockups; specified here.
 
-**Placement.** A card across the whole width, between the header and the agent cards, so that Red's desk sits above Red's card and Blue's above Blue's. Header: the card title "Arena" (15 px / 600) with the muted caption "· the rack takes the leader's color", and at the right a small secondary button "Hide" / "Show" with a chevron (`aria-expanded`, `aria-controls` on the stage). The choice is remembered per browser (`localStorage` key `chaos-arena:live-arena`, `shown` or `hidden`); the arena is shown by default, and a hidden arena loads and draws nothing. The stage is 200 px high on phones, 240 px from 768 px, 270 px from 1280 px; the camera frames the furniture and the rack at any width, the front of the platform may run off the bottom. The canvas is transparent: the card's `--sf` shows through in both themes.
+**Placement.** Since #200, a card in row 4 of the Live screen, next to the usage card, below the agent cards (the main view); from 1280 px its stage fills the row (270 px at least). It was a card across the whole width between the header and the agent cards. Header: the card title "Arena" (15 px / 600) with the muted caption "· the rack takes the leader's color", and at the right a small secondary button "Hide" / "Show" with a chevron (`aria-expanded`, `aria-controls` on the stage). The choice is remembered per browser (`localStorage` key `chaos-arena:live-arena`, `shown` or `hidden`); the arena is shown by default, and a hidden arena loads and draws nothing. The stage is 200 px high on phones, 240 px from 768 px, at least 270 px from 1280 px; the camera frames the furniture and the rack at any width, the front of the platform may run off the bottom. The canvas is transparent: the card's `--sf` shows through in both themes.
 
 **The scene.** Low poly and flat shaded, built in code from primitives: no model, texture or font is loaded. A round platform (`--bd`) inside a dashed ring (`--mu` at 55 %, the ring of the logo mark); the rack in the middle, dark in both themes, with seven servers, their lights, two light strips on its front edges and a beacon on top; on each side a chair, a desk, a keyboard and a monitor whose screen faces the hacker and a little the camera. Red sits on the left, Blue on the right. Hoodies, screens and pressed keys take `--re` and `--bl`; furniture and devices are neutrals mixed from `--tx`, `--mu`, `--bd`, `--sf2`. The colors are read from the tokens at run time and follow the theme.
 
@@ -202,8 +219,8 @@ Each screen reads the referee API listed in `ROADMAP.md` (M3-13 live stream, M3-
 | --- | --- |
 | `round.opened`, `round.phase`, `round.finished` | Phase timeline, clock, rounds strip; the arena's poses and beacon |
 | `red.attack` | Red card (masked until finished), answer sheet; the arena's flash (that it happened, not what it was) |
-| `agent.text` | Typed reasoning lines; the arena's typing (that a side writes, not what) |
-| `tool.call`, `tool.result` | Blue's searches terminal, counters; the arena's typing |
-| `llm.usage` | Token counters and cost of the agent cards, usage card, usage page; the arena's typing |
+| `agent.text` | The reason of the side's next step and its latest thought in the activity timeline (Red's sealed until finished); the arena's typing (that a side writes, not what) |
+| `tool.call`, `tool.result` | Steps of the activity timeline (Red's masked until finished), counters; the arena's typing |
+| `llm.usage` | Token counters and cost of the agent cards, the cost of the next step in the timeline, usage card, usage page; the arena's typing; Red's masked thought |
 | `slo.sample` | Latency chart, traffic map, per-service p95 |
-| `score.updated` | Scores everywhere; the color of the arena's rack |
+| `score.updated` | Scores everywhere; the color of the arena's rack; the points of the step it follows in the timeline (a change right after a call or result, before any SLO reading) |

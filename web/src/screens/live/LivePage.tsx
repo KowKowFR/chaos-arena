@@ -1,7 +1,7 @@
 /*
  * Live screen (design/DESIGN.md §6.4).
  *
- * LAYOUT. Five rows, 14 px apart. From 1280 px up, rows 2 to 4 hold two
+ * LAYOUT. Five rows, 16 px apart. From 1280 px up, rows 2 to 4 hold two
  * blocks; below, every block takes the full width, in this order:
  *
  *   row 1  header                                      header/
