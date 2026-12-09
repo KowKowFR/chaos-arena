@@ -37,7 +37,7 @@ describe("sample match", () => {
     });
     expect(start.terminal).toEqual({
       history: [],
-      line: "watching p95 and errors…",
+      line: "surveille le p95 et les erreurs…",
       typed: "",
     });
   });
@@ -81,7 +81,7 @@ describe("sample match", () => {
   });
 
   it("types Blue's terminal two characters per tick", () => {
-    expect(sampleMatchFrame(3).terminal.typed).toBe("watchi");
+    expect(sampleMatchFrame(3).terminal.typed).toBe("survei");
     expect(sampleMatchFrame(80).terminal).toEqual({
       history: [],
       line: "promql p95 by service → tasks 640 ms",
@@ -101,7 +101,7 @@ describe("sample match", () => {
         "logs tasks | grep notifier → timeouts",
         "declare(tasks, network_latency) → correct",
       ],
-      line: "SLO green · round won",
+      line: "SLO au vert · manche gagnée",
       typed: "",
     });
   });
@@ -118,7 +118,7 @@ describe("sample match", () => {
       degraded: false,
     });
     expect(end.latencySeriesMs).toHaveLength(60);
-    expect(end.terminal.typed).toBe("SLO green · round won");
+    expect(end.terminal.typed).toBe("SLO au vert · manche gagnée");
   });
 
   it("loops, and tolerates ticks outside the round", () => {
@@ -133,21 +133,25 @@ describe("sample match", () => {
 describe("sample verdicts", () => {
   it("show two allowed calls, then two refused ones with the reason", () => {
     expect(sampleVerdicts).toEqual([
-      { allowed: true, call: "promql(p95 by service)", reason: "read-only" },
+      {
+        allowed: true,
+        call: "promql(p95 by service)",
+        reason: "lecture seule",
+      },
       {
         allowed: true,
         call: "restart(deployment=tasks)",
-        reason: "1 action of 4",
+        reason: "1 action sur 4",
       },
       {
         allowed: false,
         call: 'exec(pod=tasks, cmd="rm -rf /")',
-        reason: "forbidden tool",
+        reason: "outil interdit",
       },
       {
         allowed: false,
         call: "scale(notifier, replicas=40)",
-        reason: "out of bounds (1 to 5)",
+        reason: "hors limites (1 à 5)",
       },
     ]);
   });

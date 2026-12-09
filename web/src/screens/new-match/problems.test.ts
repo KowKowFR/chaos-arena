@@ -201,19 +201,25 @@ describe("describeProblem", () => {
   it.each<[ConfigProblem, string]>([
     [
       { rule: "label", field: "name" },
-      "The name of the match must not be blank and must hold at most 64 characters.",
+      "Le nom du match ne doit pas être vide et doit compter au plus 64 caractères.",
     ],
-    [{ rule: "blank_model", side: "blue" }, "Pick a model for Blue."],
-    [{ rule: "rounds", rounds: 40 }, "A match has 1 to 20 rounds, not 40."],
+    [{ rule: "blank_model", side: "blue" }, "Choisissez un modèle pour Blue."],
+    [
+      { rule: "rounds", rounds: 40 },
+      "Un match compte de 1 à 20 manches, pas 40.",
+    ],
     [
       { rule: "round_duration" },
-      "The max round duration must be longer than zero.",
+      "La durée max d'une manche doit être supérieure à zéro.",
     ],
-    [{ rule: "tool_calls" }, "Blue budget must allow at least one call."],
-    [{ rule: "no_fault" }, "Allow at least one fault."],
+    [
+      { rule: "tool_calls" },
+      "Le budget de Blue doit permettre au moins un appel.",
+    ],
+    [{ rule: "no_fault" }, "Autorisez au moins une panne."],
     [
       { rule: "unknown_model", side: "red", model: "gpt-9" },
-      "Red plays gpt-9, a model the referee does not offer.",
+      "Red joue gpt-9, un modèle que l'arbitre ne propose pas.",
     ],
     [
       {
@@ -222,7 +228,7 @@ describe("describeProblem", () => {
         model: "claude-opus-5-5",
         connection: "local_ollama",
       },
-      "Local Ollama offers no model: pick another connection.",
+      "La connexion « Ollama en local » ne propose aucun modèle : choisissez-en une autre.",
     ],
     [
       {
@@ -230,7 +236,7 @@ describe("describeProblem", () => {
         side: "blue",
         connection: "api_credits",
       },
-      "Plan API credits is not available on the referee: pick another connection.",
+      "La connexion « Crédits API du forfait » est indisponible sur l'arbitre : choisissez-en une autre.",
     ],
   ])("says what to do about %o", (problem, text) => {
     expect(describeProblem(problem)).toBe(text);
@@ -242,7 +248,7 @@ describe("problemTexts", () => {
     const offline = catalogueWith({ available: { api_credits: false } });
 
     expect(problemTexts(offline.default_config, offline)).toEqual([
-      "Plan API credits is not available on the referee: pick another connection.",
+      "La connexion « Crédits API du forfait » est indisponible sur l'arbitre : choisissez-en une autre.",
     ]);
   });
 });

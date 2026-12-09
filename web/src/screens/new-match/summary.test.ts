@@ -33,7 +33,7 @@ describe("playerLabel", () => {
       blue: { kind: "runbook" },
     });
 
-    expect(playerLabel(catalogue, config, "red")).toBe("Random Red");
+    expect(playerLabel(catalogue, config, "red")).toBe("Red aléatoire");
     expect(playerLabel(catalogue, config, "blue")).toBe("Blue runbook");
   });
 });
@@ -46,7 +46,7 @@ describe("estimateLine", () => {
         credits_micro_usd: 10_200_000,
       }),
     ).toEqual({
-      text: "20 rounds · about 6 h · about $10.20 in credits",
+      text: "20 manches · environ 6 h · environ 10,20\u00a0$ de crédits",
       estimated: true,
     });
   });
@@ -55,7 +55,7 @@ describe("estimateLine", () => {
     expect(
       estimateLine(5, { duration_ms: 5_400_000, credits_micro_usd: 0 }),
     ).toEqual({
-      text: "5 rounds · about 1.5 h · no credits consumed",
+      text: "5 manches · environ 1,5 h · aucun crédit consommé",
       estimated: true,
     });
   });
@@ -64,13 +64,13 @@ describe("estimateLine", () => {
     expect(
       estimateLine(20, { duration_ms: null, credits_micro_usd: null }),
     ).toEqual({
-      text: "20 rounds · duration not estimated · credits not estimated",
+      text: "20 manches · durée non estimée · crédits non estimés",
       estimated: false,
     });
     expect(
       estimateLine(1, { duration_ms: null, credits_micro_usd: 0 }),
     ).toEqual({
-      text: "1 round · duration not estimated · no credits consumed",
+      text: "1 manche · durée non estimée · aucun crédit consommé",
       estimated: false,
     });
   });
@@ -79,13 +79,13 @@ describe("estimateLine", () => {
     expect(
       estimateLine(10, { duration_ms: null, credits_micro_usd: 5_100_000 }),
     ).toEqual({
-      text: "10 rounds · duration not estimated · about $5.10 in credits",
+      text: "10 manches · durée non estimée · environ 5,10\u00a0$ de crédits",
       estimated: true,
     });
     expect(
       estimateLine(10, { duration_ms: 10_800_000, credits_micro_usd: null }),
     ).toEqual({
-      text: "10 rounds · about 3 h · credits not estimated",
+      text: "10 manches · environ 3 h · crédits non estimés",
       estimated: true,
     });
   });

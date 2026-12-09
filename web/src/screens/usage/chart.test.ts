@@ -30,7 +30,7 @@ describe("chartModel of a round", () => {
   it("draws the running sum over the round clock, from 00:00 to its longest", () => {
     const model = chartModel(roundReport);
 
-    expect(model.title).toBe("Cumulative tokens · round 03");
+    expect(model.title).toBe("Tokens cumulés · manche 03");
     expect(model.axis).toEqual(["00:00", "05:00", "10:00"]);
     // A point at the opening, then one at the end of each 10 s bucket.
     expect(model.points).toHaveLength(roundReport.series.points.length + 1);
@@ -53,7 +53,7 @@ describe("chartModel of a round", () => {
     expect(model.blue).toBe(roundReport.totals.blue.total_tokens);
     expect(model.empty).toBe(false);
     expect(model.summary).toBe(
-      "Running total of round 03: Red 3,310 tokens, Blue 8,910 tokens.",
+      "Cumul de la manche 03 : Red 3\u202f310 tokens, Blue 8\u202f910 tokens.",
     );
   });
 });
@@ -62,15 +62,15 @@ describe("chartModel of a tournament", () => {
   it("draws the tokens of each round, the rounds spread over the width", () => {
     const model = chartModel(tournamentReport);
 
-    expect(model.title).toBe("Tokens per round · Red AI vs Blue AI");
+    expect(model.title).toBe("Tokens par manche · Red AI vs Blue AI");
     expect(model.points.map((point) => point.x)).toEqual([0, 320, 640]);
     expect(model.points[1]).toEqual({ x: 320, red: 3310, blue: 24_000 });
-    expect(model.axis).toEqual(["R01", "R02", "R03"]);
+    expect(model.axis).toEqual(["M01", "M02", "M03"]);
   });
 
   it("says the totals and the round that used the most", () => {
     expect(chartModel(tournamentReport).summary).toBe(
-      "Over 3 rounds: Red 9,930 tokens, Blue 46,620 tokens. Round 02 used the most: 27,310 tokens.",
+      "Sur 3 manches : Red 9\u202f930 tokens, Blue 46\u202f620 tokens. La manche 02 a le plus consommé : 27\u202f310 tokens.",
     );
   });
 
@@ -85,12 +85,12 @@ describe("chartModel of a tournament", () => {
     const model = chartModel(one);
 
     expect(model.points.map((point) => point.x)).toEqual([0, CHART_WIDTH]);
-    expect(model.axis).toEqual(["R01", "", ""]);
+    expect(model.axis).toEqual(["M01", "", ""]);
   });
 
   it("is titled without a tournament", () => {
     expect(chartModel({ ...tournamentReport, tournament: null }).title).toBe(
-      "Tokens per round",
+      "Tokens par manche",
     );
   });
 });
@@ -109,10 +109,10 @@ describe("chartModel of a month", () => {
       ]),
     );
 
-    expect(model.title).toBe("Tokens per day · December");
-    expect(model.axis).toEqual(["Dec 1", "Dec 4", "Dec 7"]);
+    expect(model.title).toBe("Tokens par jour · décembre");
+    expect(model.axis).toEqual(["1 déc.", "4 déc.", "7 déc."]);
     expect(model.summary).toBe(
-      "Over 7 days: Red 111 tokens, Blue 362 tokens. Dec 5 used the most: 105 tokens.",
+      "Sur 7 jours : Red 111 tokens, Blue 362 tokens. Le 5 déc. a le plus consommé : 105 tokens.",
     );
   });
 
@@ -120,8 +120,10 @@ describe("chartModel of a month", () => {
     const model = chartModel(monthReport);
 
     expect(model.empty).toBe(true);
-    expect(model.summary).toBe("No tokens used in this period yet.");
-    expect(model.axis).toEqual(["Dec 1", "", ""]);
+    expect(model.summary).toBe(
+      "Aucun token consommé sur cette période pour l'instant.",
+    );
+    expect(model.axis).toEqual(["1 déc.", "", ""]);
   });
 });
 

@@ -32,17 +32,21 @@ describe("a tab alone: score, detection, MTTR, diagnoses", () => {
     const tab = tabOf(matchupTabs(sampleResults), SAMPLE_AI);
 
     expect(cards(kpisOf(tab))).toEqual([
-      ["Score so far", "Blue 170 · Red 160", "1 of 2 rounds for Blue"],
-      ["Median detection", "28 s", "after the attack started"],
-      ["Median MTTR", "48 s", "until back to green"],
-      ["Correct diagnoses", "50%", "1 of 2 rounds · 3 attempts maximum"],
+      ["Score actuel", "Blue 170 · Red 160", "1 manche sur 2 pour Blue"],
+      ["Détection médiane", "28 s", "après le début de l'attaque"],
+      ["MTTR médian", "48 s", "jusqu'au retour au vert"],
+      [
+        "Diagnostics corrects",
+        "50\u00a0%",
+        "1 manche sur 2 · 3 tentatives maximum",
+      ],
     ]);
   });
 
   it("calls the score final once the matchup is over", () => {
     const tab = tabOf(matchupTabs(finishedSampleResults), SAMPLE_AI);
 
-    expect(kpisOf(tab)[0]?.label).toBe("Final score");
+    expect(kpisOf(tab)[0]?.label).toBe("Score final");
   });
 
   it("shows dashes, never zeros, before any round is counted", () => {
@@ -58,10 +62,22 @@ describe("a tab alone: score, detection, MTTR, diagnoses", () => {
     }
 
     expect(cards(kpisOf(tab))).toEqual([
-      ["Score so far", "Blue 0 · Red 0", "no round finished yet"],
-      ["Median detection", "–", "no finished round to measure yet"],
-      ["Median MTTR", "–", "no finished round to measure yet"],
-      ["Correct diagnoses", "–", "no finished round to measure yet"],
+      [
+        "Score actuel",
+        "Blue 0 · Red 0",
+        "aucune manche terminée pour l'instant",
+      ],
+      [
+        "Détection médiane",
+        "–",
+        "aucune manche terminée à mesurer pour l'instant",
+      ],
+      ["MTTR médian", "–", "aucune manche terminée à mesurer pour l'instant"],
+      [
+        "Diagnostics corrects",
+        "–",
+        "aucune manche terminée à mesurer pour l'instant",
+      ],
     ]);
   });
 
@@ -80,10 +96,14 @@ describe("a tab alone: score, detection, MTTR, diagnoses", () => {
     }
 
     expect(cards(kpisOf(tab))).toEqual([
-      ["Final score", "Blue -15 · Red 420", "0 of 3 rounds for Blue"],
-      ["Median detection", "–", "no fault detected"],
-      ["Median MTTR", "–", "no round resolved"],
-      ["Correct diagnoses", "0%", "0 of 3 rounds · 3 attempts maximum"],
+      ["Score final", "Blue -15 · Red 420", "0 manche sur 3 pour Blue"],
+      ["Détection médiane", "–", "aucune panne détectée"],
+      ["MTTR médian", "–", "aucune manche résolue"],
+      [
+        "Diagnostics corrects",
+        "0\u00a0%",
+        "0 manche sur 3 · 3 tentatives maximum",
+      ],
     ]);
   });
 });
@@ -93,18 +113,22 @@ describe("Blue AI vs runbook: resolved, detection, network faults, useless actio
     const tab = tabOf(matchupTabs(sampleResults), SAMPLE_RUNBOOK);
 
     expect(cards(kpisOf(tab))).toEqual([
-      ["Resolved rounds", "AI 50% · script 50%", "out of 2 rounds each"],
       [
-        "Median detection",
-        "AI 28 s · script 12 s",
-        "the script detects faster",
+        "Manches résolues",
+        "IA 50\u00a0% · script 50\u00a0%",
+        "sur 2 manches chacun",
       ],
       [
-        "Network faults resolved",
-        "AI 0% · script –",
-        "latency, packet loss, error responses",
+        "Détection médiane",
+        "IA 28 s · script 12 s",
+        "le script détecte plus vite",
       ],
-      ["Useless actions", "AI 1 · script 0", "over the finished rounds"],
+      [
+        "Pannes réseau résolues",
+        "IA 0\u00a0% · script –",
+        "latence, perte de paquets, réponses en erreur",
+      ],
+      ["Actions inutiles", "IA 1 · script 0", "sur les manches terminées"],
     ]);
   });
 
@@ -131,14 +155,18 @@ describe("Blue AI vs runbook: resolved, detection, network faults, useless actio
     const tab = tabOf(matchupTabs(results(IDS.ai, [ai, runbook])), IDS.runbook);
 
     expect(cards(kpisOf(tab))).toEqual([
-      ["Resolved rounds", "AI 35% · script 71%", "out of 17 and 7 rounds"],
-      ["Median detection", "AI 9 s · script 12 s", "the AI detects faster"],
       [
-        "Network faults resolved",
-        "AI 75% · script 0%",
-        "latency, packet loss, error responses",
+        "Manches résolues",
+        "IA 35\u00a0% · script 71\u00a0%",
+        "sur 17 et 7 manches",
       ],
-      ["Useless actions", "AI 4 · script 0", "over the finished rounds"],
+      ["Détection médiane", "IA 9 s · script 12 s", "l'IA détecte plus vite"],
+      [
+        "Pannes réseau résolues",
+        "IA 75\u00a0% · script 0\u00a0%",
+        "latence, perte de paquets, réponses en erreur",
+      ],
+      ["Actions inutiles", "IA 4 · script 0", "sur les manches terminées"],
     ]);
   });
 
@@ -162,13 +190,13 @@ describe("Blue AI vs runbook: resolved, detection, network faults, useless actio
       );
 
     expect(kpisOf(tabOf(same(12_000), IDS.runbook))[1]?.sub).toBe(
-      "the same median for both",
+      "la même médiane pour les deux",
     );
     expect(kpisOf(tabOf(same(null), IDS.runbook))[1]?.sub).toBe(
-      "after the attack started",
+      "après le début de l'attaque",
     );
     expect(kpisOf(tabOf(same(null), IDS.runbook))[0]?.sub).toBe(
-      "no finished round to measure yet",
+      "aucune manche terminée à mesurer pour l'instant",
     );
   });
 });
@@ -212,20 +240,20 @@ describe("Red AI vs random: points, undetected, favourite target, attacks withou
 
     expect(cards(kpisOf(tab))).toEqual([
       [
-        "Points taken by Red",
-        "AI 2,780 · random 1,960",
-        "over 20 and 19 rounds",
+        "Points pris par Red",
+        "IA 2\u202f780 · aléatoire 1\u202f960",
+        "sur 20 et 19 manches",
       ],
       [
-        "Undetected faults",
-        "AI 4 · random 1",
-        "not detected before the round ended",
+        "Pannes non détectées",
+        "IA 4 · aléatoire 1",
+        "non détectées avant la fin de la manche",
       ],
-      ["Red AI's favourite target", "tasks", "11 attacks of 20"],
+      ["Cible préférée de Red IA", "tasks", "11 attaques sur 20"],
       [
-        "Attacks without effect",
-        "AI 1 · random 5",
-        "the fault did not degrade the target",
+        "Attaques sans effet",
+        "IA 1 · aléatoire 5",
+        "la panne n'a pas dégradé la cible",
       ],
     ]);
   });
@@ -241,7 +269,7 @@ describe("Red AI vs random: points, undetected, favourite target, attacks withou
       IDS.random,
     );
 
-    expect(kpisOf(tab)[0]?.sub).toBe("no round played yet");
+    expect(kpisOf(tab)[0]?.sub).toBe("aucune manche jouée pour l'instant");
   });
 
   it("has no favourite target before any attack is counted", () => {
@@ -259,16 +287,16 @@ describe("Red AI vs random: points, undetected, favourite target, attacks withou
     );
 
     expect(cards(kpisOf(tab))[2]).toEqual([
-      "Red AI's favourite target",
+      "Cible préférée de Red IA",
       "–",
-      "no attack counted yet",
+      "aucune attaque comptée pour l'instant",
     ]);
   });
 });
 
 describe("formatParts", () => {
   const parts: KpiPart[] = [
-    { side: "AI", figure: { type: "percent", value: 82 } },
+    { side: "IA", figure: { type: "percent", value: 82 } },
     { side: "script", figure: { type: "percent", value: null } },
     { side: null, figure: { type: "duration", ms: 168_000 } },
     { side: null, figure: { type: "count", value: 3420 } },
@@ -277,19 +305,19 @@ describe("formatParts", () => {
 
   it("writes every number at the share of the count-up", () => {
     expect(formatParts(parts, { progress: 0 })).toBe(
-      "AI 0% · script – · 0 s · 0 · tasks",
+      "IA 0\u00a0% · script – · 0 s · 0 · tasks",
     );
     expect(formatParts(parts, { progress: 0.5 })).toBe(
-      "AI 41% · script – · 1 min 24 s · 1,710 · tasks",
+      "IA 41\u00a0% · script – · 1 min 24 s · 1\u202f710 · tasks",
     );
     expect(formatParts(parts)).toBe(
-      "AI 82% · script – · 2 min 48 s · 3,420 · tasks",
+      "IA 82\u00a0% · script – · 2 min 48 s · 3\u202f420 · tasks",
     );
   });
 
   it("says a missing number in words for a screen reader", () => {
     expect(formatParts(parts, { spoken: true })).toBe(
-      "AI 82% · script no value · 2 min 48 s · 3,420 · tasks",
+      "IA 82\u00a0% · script aucune valeur · 2 min 48 s · 3\u202f420 · tasks",
     );
   });
 });

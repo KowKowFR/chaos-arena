@@ -2,7 +2,7 @@
  * The numbers under the terminal of an agent card: what is counted, and how
  * it is written.
  */
-import { messages } from "../../../i18n/index.ts";
+import { locale, messages } from "../../../i18n/index.ts";
 import type { ToolCallLive, UsageTotals } from "../../../live/index.ts";
 
 const t = messages.live.agents.stats;
@@ -42,7 +42,11 @@ export function countActions(calls: readonly ToolCallLive[]): number {
   ).length;
 }
 
-const COUNT = new Intl.NumberFormat("en-US");
+const COUNT = new Intl.NumberFormat(locale);
+const ONE_DECIMAL = new Intl.NumberFormat(locale, {
+  minimumFractionDigits: 1,
+  maximumFractionDigits: 1,
+});
 
 /** `12,345`. */
 export function formatCount(value: number): string {
@@ -53,7 +57,7 @@ export function formatCount(value: number): string {
 export function formatDuration(ms: number): string {
   const tenths = Math.round(ms / 100);
   if (tenths < 600) {
-    return t.seconds((tenths / 10).toFixed(1));
+    return t.seconds(ONE_DECIMAL.format(tenths / 10));
   }
   const seconds = Math.round(ms / 1000);
   return t.minutes(

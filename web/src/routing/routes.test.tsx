@@ -4,6 +4,7 @@ import { createBrowserRouter, matchRoutes } from "react-router";
 import { RouterProvider } from "react-router/dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { fakeApi, sampleAnswers } from "../api/fakeApi.ts";
+import { messages } from "../i18n/index.ts";
 import { apiWrapper, renderApp } from "../test/renderApp.tsx";
 import { paths, replayPath, resultsPath } from "./paths.ts";
 import { routes } from "./routes.tsx";
@@ -11,14 +12,14 @@ import { routes } from "./routes.tsx";
 const heading = (name: string) =>
   screen.findByRole("heading", { level: 1, name });
 // The Home page is titled by its hero, not by its screen name.
-const HOME_HEADING = "A model breaks it. Another one repairs.";
-const mainNav = () => screen.getByRole("navigation", { name: "Main" });
+const HOME_HEADING = `${messages.home.hero.titleLead} ${messages.home.hero.titleNext} ${messages.home.hero.verbs[0]}`;
+const mainNav = () => screen.getByRole("navigation", { name: "Principale" });
 const navLink = (name: string) => within(mainNav()).getByRole("link", { name });
 
 // What only the sidebar has, and what only the top navigation has.
-const sidebarMarker = () => screen.queryByText("Cluster ready");
+const sidebarMarker = () => screen.queryByText("Cluster prêt");
 const topNavMarker = () =>
-  screen.queryByRole("link", { name: "Start a match" });
+  screen.queryByRole("link", { name: "Lancer un match" });
 
 beforeEach(() => {
   document.title = "";
@@ -27,7 +28,7 @@ beforeEach(() => {
 describe("routes", () => {
   it.each([
     { path: "/", title: HOME_HEADING, tab: "Chaos Arena" },
-    { path: "/brand", title: "Brand", tab: "Brand · Chaos Arena" },
+    { path: "/brand", title: "Charte", tab: "Charte · Chaos Arena" },
   ])(
     "shows $title at $path under the top navigation",
     async ({ path, title, tab }) => {
@@ -41,13 +42,13 @@ describe("routes", () => {
   );
 
   it.each([
-    { path: "/new-match", title: "New match" },
-    { path: "/live", title: "Live" },
-    { path: "/results", title: "Results" },
-    { path: "/results/4", title: "Results" },
+    { path: "/new-match", title: "Nouveau match" },
+    { path: "/live", title: "En direct" },
+    { path: "/results", title: "Résultats" },
+    { path: "/results/4", title: "Résultats" },
     { path: "/replay", title: "Replay" },
     { path: "/replay/round-05", title: "Replay" },
-    { path: "/usage", title: "Usage" },
+    { path: "/usage", title: "Consommation" },
   ])("shows $title at $path next to the sidebar", async ({ path, title }) => {
     renderApp(path);
 
@@ -62,10 +63,12 @@ describe("routes", () => {
     async (path) => {
       renderApp(path);
 
-      expect(await heading("Page not found")).toBeInTheDocument();
-      expect(document.title).toBe("Page not found · Chaos Arena");
+      expect(await heading("Page introuvable")).toBeInTheDocument();
+      expect(document.title).toBe("Page introuvable · Chaos Arena");
 
-      await userEvent.click(screen.getByRole("link", { name: "Back to home" }));
+      await userEvent.click(
+        screen.getByRole("link", { name: "Retour à l'accueil" }),
+      );
       expect(await heading(HOME_HEADING)).toBeInTheDocument();
     },
   );
@@ -73,14 +76,14 @@ describe("routes", () => {
   it("renders exactly one main landmark holding the screen", async () => {
     renderApp("/live");
 
-    const title = await heading("Live");
+    const title = await heading("En direct");
     expect(screen.getByRole("main")).toContainElement(title);
   });
 
   it("shows the layout at once, before the code of the screen has loaded", () => {
     renderApp("/usage");
 
-    expect(navLink("Usage")).toBeInTheDocument();
+    expect(navLink("Consommation")).toBeInTheDocument();
     expect(screen.getByRole("main")).toBeEmptyDOMElement();
   });
 
@@ -107,8 +110,8 @@ describe("routes", () => {
       wrapper: apiWrapper(fakeApi(sampleAnswers())).wrapper,
     });
 
-    expect(await heading("Usage")).toBeInTheDocument();
-    expect(navLink("Usage")).toHaveAttribute("aria-current", "page");
+    expect(await heading("Consommation")).toBeInTheDocument();
+    expect(navLink("Consommation")).toHaveAttribute("aria-current", "page");
 
     router.dispose();
     window.history.replaceState(null, "", "/");
@@ -117,11 +120,11 @@ describe("routes", () => {
 
 describe("sidebar navigation", () => {
   it.each([
-    { link: "New match", title: "New match", path: "/new-match" },
-    { link: "Live", title: "Live", path: "/live" },
-    { link: "Tournaments", title: "Results", path: "/results" },
+    { link: "Nouveau match", title: "Nouveau match", path: "/new-match" },
+    { link: "En direct", title: "En direct", path: "/live" },
+    { link: "Tournois", title: "Résultats", path: "/results" },
     { link: "Replays", title: "Replay", path: "/replay" },
-    { link: "Usage", title: "Usage", path: "/usage" },
+    { link: "Consommation", title: "Consommation", path: "/usage" },
   ])("goes to $title through $link", async ({ link, title, path }) => {
     // Start from another app screen than the target.
     const router = renderApp(path === "/live" ? "/usage" : "/live");
@@ -136,7 +139,7 @@ describe("sidebar navigation", () => {
 
   it("marks the link of the current screen, and only that one", async () => {
     renderApp("/live");
-    await heading("Live");
+    await heading("En direct");
 
     const current = () =>
       within(mainNav())
@@ -144,16 +147,16 @@ describe("sidebar navigation", () => {
         .filter((link) => link.getAttribute("aria-current") === "page")
         .map((link) => link.textContent);
 
-    expect(current()).toEqual(["Live"]);
+    expect(current()).toEqual(["En direct"]);
 
-    await userEvent.click(navLink("Usage"));
-    await heading("Usage");
+    await userEvent.click(navLink("Consommation"));
+    await heading("Consommation");
 
-    expect(current()).toEqual(["Usage"]);
+    expect(current()).toEqual(["Consommation"]);
   });
 
   it.each([
-    { path: "/results/4", link: "Tournaments" },
+    { path: "/results/4", link: "Tournois" },
     { path: "/replay/round-05", link: "Replays" },
   ])("marks $link at $path", async ({ path, link }) => {
     renderApp(path);
@@ -164,7 +167,7 @@ describe("sidebar navigation", () => {
 
   it("goes back to Home through the logo", async () => {
     renderApp("/live");
-    await heading("Live");
+    await heading("En direct");
 
     await userEvent.click(screen.getByRole("link", { name: "Chaos Arena" }));
 
@@ -175,10 +178,10 @@ describe("sidebar navigation", () => {
 
 describe("top navigation", () => {
   it.each([
-    { link: "Live", title: "Live", path: "/live" },
-    { link: "Tournaments", title: "Results", path: "/results" },
-    { link: "Usage", title: "Usage", path: "/usage" },
-    { link: "Start a match", title: "New match", path: "/new-match" },
+    { link: "En direct", title: "En direct", path: "/live" },
+    { link: "Tournois", title: "Résultats", path: "/results" },
+    { link: "Consommation", title: "Consommation", path: "/usage" },
+    { link: "Lancer un match", title: "Nouveau match", path: "/new-match" },
   ])(
     "goes from Home to $title through $link, into the sidebar layout",
     async ({ link, title, path }) => {
@@ -196,12 +199,12 @@ describe("top navigation", () => {
   it("goes to Brand and marks it, then back to Home through the logo", async () => {
     renderApp("/");
     await heading(HOME_HEADING);
-    expect(navLink("Brand")).not.toHaveAttribute("aria-current");
+    expect(navLink("Charte")).not.toHaveAttribute("aria-current");
 
-    await userEvent.click(navLink("Brand"));
+    await userEvent.click(navLink("Charte"));
 
-    expect(await heading("Brand")).toBeInTheDocument();
-    expect(navLink("Brand")).toHaveAttribute("aria-current", "page");
+    expect(await heading("Charte")).toBeInTheDocument();
+    expect(navLink("Charte")).toHaveAttribute("aria-current", "page");
 
     await userEvent.click(screen.getByRole("link", { name: "Chaos Arena" }));
 
@@ -213,10 +216,10 @@ describe("keyboard and focus", () => {
   it("offers the skip link first; it moves focus to the content, not the URL", async () => {
     const user = userEvent.setup();
     renderApp("/live");
-    await heading("Live");
+    await heading("En direct");
 
     await user.tab();
-    const skip = screen.getByRole("link", { name: "Skip to content" });
+    const skip = screen.getByRole("link", { name: "Aller au contenu" });
     expect(skip).toHaveFocus();
 
     await user.keyboard("{Enter}");
@@ -228,7 +231,7 @@ describe("keyboard and focus", () => {
   it("reaches every sidebar control with Tab, in visual order", async () => {
     const user = userEvent.setup();
     renderApp("/live");
-    await heading("Live");
+    await heading("En direct");
 
     const visited: (string | null)[] = [];
     for (let stop = 0; stop < 8; stop += 1) {
@@ -237,26 +240,26 @@ describe("keyboard and focus", () => {
     }
 
     expect(visited).toEqual([
-      "Skip to content",
+      "Aller au contenu",
       "Chaos Arena",
-      "New match",
-      "Live",
-      "Tournaments",
+      "Nouveau match",
+      "En direct",
+      "Tournois",
       "Replays",
-      "Usage",
-      "Dark mode",
+      "Consommation",
+      "Mode sombre",
     ]);
   });
 
   it("follows a link with Enter and moves focus to the new screen", async () => {
     const user = userEvent.setup();
     renderApp("/live");
-    await heading("Live");
+    await heading("En direct");
 
-    navLink("Usage").focus();
+    navLink("Consommation").focus();
     await user.keyboard("{Enter}");
 
-    expect(await heading("Usage")).toBeInTheDocument();
+    expect(await heading("Consommation")).toBeInTheDocument();
     expect(screen.getByRole("main")).toHaveFocus();
   });
 
@@ -274,11 +277,11 @@ describe("keyboard and focus", () => {
   it("scrolls back to the top on a new screen", async () => {
     const scrollTo = vi.spyOn(window, "scrollTo");
     renderApp("/live");
-    await heading("Live");
+    await heading("En direct");
     scrollTo.mockClear();
 
-    await userEvent.click(navLink("Usage"));
-    await heading("Usage");
+    await userEvent.click(navLink("Consommation"));
+    await heading("Consommation");
 
     expect(scrollTo).toHaveBeenCalledWith(0, 0);
     scrollTo.mockRestore();
