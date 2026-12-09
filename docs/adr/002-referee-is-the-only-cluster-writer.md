@@ -39,4 +39,4 @@ Agents never get Kubernetes credentials. During a match, every read and every wr
 ## Open points
 
 - Red "sees the catalogue, cluster state and its attack history" (M4-10), but the roadmap defines no Red observation tool. Whatever provides that state has to go through the referee.
-- Round cleanup triggers an Argo CD sync of `arena` (M3-12). The RBAC in M1-11 does not cover it; the mechanism and its permission are not specified.
+- ~~Round cleanup triggers an Argo CD sync of `arena` (M3-12).~~ Settled in #53: the referee writes a sync operation on the `Application` `arena` through the Kubernetes API (`crates/referee/src/argocd`), with a Role in `argocd` limited to `get` and `patch` on that one object (arena-deploy, `docs/referee-rbac.md`). No Argo CD token, no network path to `argocd-server`.

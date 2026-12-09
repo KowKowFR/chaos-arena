@@ -48,7 +48,7 @@ use super::store::{
     AcceptedAttack, KeyedAnswer, RecordedCall, RecordedUsage, StoreError, StoredAnswer,
     StoredRound, Used,
 };
-use super::{CreateError, Deps, RequestError, Snapshot, StopError};
+use super::{CreateError, Deps, RequestError, Snapshot, StopError, SyncError};
 use crate::cluster::{Cluster, Description, ObjectRef};
 use crate::db::DbError;
 use crate::faults::{self, Injection};
@@ -150,6 +150,9 @@ struct Waiting {
     streak: GreenStreak,
     /// Why the round could not be opened yet, for the stop reason.
     problem: WaitProblem,
+    /// The round after which the sync of `arena` runs: until it is done,
+    /// no reading counts towards the green period.
+    syncing: Option<RoundId>,
 }
 
 /// Why the next round is not opened yet.
@@ -165,6 +168,8 @@ pub(super) enum WaitProblem {
     LoadGeneratorDown,
     /// The cluster could not be asked about the load generator.
     Cluster(String),
+    /// The sync of `arena` after the previous round is not done.
+    Syncing,
 }
 
 pub(super) struct LiveRound {
@@ -231,6 +236,15 @@ pub(super) struct Actor {
     /// What the tool calls gave once they ran.
     returned: mpsc::Receiver<Returned>,
     returned_tx: mpsc::Sender<Returned>,
+    /// How the syncs of `arena` ended.
+    synced: mpsc::Receiver<Synced>,
+    synced_tx: mpsc::Sender<Synced>,
+}
+
+/// How the sync of `arena` after a round ended.
+struct Synced {
+    round: RoundId,
+    result: Result<(), SyncError>,
 }
 
 /// Why the end of a round was not recorded. Nothing was.
@@ -247,6 +261,7 @@ enum Next {
     Timer,
     Reading(Reading),
     Returned(Returned),
+    Synced(Synced),
     Command(Option<Command>),
 }
 
@@ -256,6 +271,7 @@ impl Actor {
     pub(super) fn new(deps: Deps, commands: mpsc::Receiver<Command>) -> Self {
         let (readings_tx, readings) = mpsc::channel(4);
         let (returned_tx, returned) = mpsc::channel(RETURNED_QUEUE);
+        let (synced_tx, synced) = mpsc::channel(4);
         let now = deps.clock.now();
         Self {
             snapshot: watch::Sender::new(Snapshot::default()),
@@ -277,6 +293,8 @@ impl Actor {
             calls: HashMap::new(),
             returned,
             returned_tx,
+            synced,
+            synced_tx,
         }
     }
 
@@ -395,6 +413,7 @@ impl Actor {
                 green_for: None,
                 streak: GreenStreak::default(),
                 problem: WaitProblem::NothingYet,
+                syncing: None,
             }),
             Some(StoredRound { round, .. }) if round.phase == Phase::Finished => {
                 // The cleanup may not have run, or not to its end: it runs
@@ -477,6 +496,7 @@ impl Actor {
                 () = timer => Next::Timer,
                 Some(reading) = self.readings.recv() => Next::Reading(reading),
                 Some(returned) = self.returned.recv() => Next::Returned(returned),
+                Some(synced) = self.synced.recv() => Next::Synced(synced),
                 command = self.commands.recv() => Next::Command(command),
             };
             match next {
@@ -487,6 +507,7 @@ impl Actor {
                     self.catch_up(now).await;
                     self.complete_tool(returned, now).await;
                 }
+                Next::Synced(synced) => self.on_synced(synced).await,
                 Next::Command(Some(Command::Shutdown { reply })) => {
                     self.stop_sampler();
                     let _ = reply.send(());
@@ -640,6 +661,15 @@ impl Actor {
         else {
             return;
         };
+        if waiting.syncing.is_some() {
+            // The green period starts once `arena` is back to Git.
+            waiting.streak = GreenStreak::default();
+            waiting.problem = WaitProblem::Syncing;
+            if now >= waiting.deadline {
+                self.give_up_waiting(now).await;
+            }
+            return;
+        }
         waiting.streak.observe(now, green);
         let ready = waiting
             .green_for
@@ -1039,9 +1069,7 @@ impl Actor {
 
         match removed {
             Ok(()) => {
-                if let Err(error) = self.deps.sync.sync_after(round.id).await {
-                    tracing::warn!(%error, round_id = %round.id, "cleanup goes on without the sync");
-                }
+                self.start_sync(round.id);
                 tracing::info!(round_id = %round.id, "round cleaned up");
                 if stopped {
                     // Its end is recorded: the stopped tournament is over.
@@ -1059,6 +1087,7 @@ impl Actor {
                             green_for: Some(settings.green_period),
                             streak: GreenStreak::default(),
                             problem: WaitProblem::NothingYet,
+                            syncing: Some(round.id),
                         })
                     };
                 }
@@ -1089,6 +1118,60 @@ impl Actor {
                 {
                     cleaning.next_attempt = after(now, self.deps.settings.retry_delay);
                 }
+            }
+        }
+    }
+
+    /// Starts the sync of `arena` after `round` on a task of its own: it may
+    /// take a minute, during which the engine serves the agents and keeps
+    /// its deadlines. Its end comes back as [`Synced`].
+    fn start_sync(&self, round: RoundId) {
+        let sync = Arc::clone(&self.deps.sync);
+        let synced = self.synced_tx.clone();
+        tokio::spawn(async move {
+            let result = sync.sync_after(round).await;
+            // The engine is gone: nobody waits for the sync any more.
+            let _ = synced.send(Synced { round, result }).await;
+        });
+    }
+
+    /// The sync of `arena` after a round ended. Done, the green period of
+    /// the next round can start; failed, the tournament stops: the next
+    /// round would be played on what Blue left of the previous one.
+    async fn on_synced(&mut self, Synced { round, result }: Synced) {
+        let now = self.now();
+        let waiting = match &mut self.run {
+            Some(Run {
+                stage: Stage::Waiting(waiting),
+                ..
+            }) if waiting.syncing == Some(round) => waiting,
+            // The last round, or a stopped tournament: nothing waits for it.
+            _ => {
+                match result {
+                    Ok(()) => tracing::info!(round_id = %round, "`arena` synced"),
+                    Err(error) => {
+                        tracing::error!(%error, round_id = %round, "the sync of `arena` failed");
+                    }
+                }
+                return;
+            }
+        };
+        match result {
+            Ok(()) => {
+                tracing::info!(round_id = %round, "`arena` synced; the green period starts");
+                waiting.syncing = None;
+                waiting.streak = GreenStreak::default();
+                waiting.problem = WaitProblem::NothingYet;
+            }
+            Err(error) => {
+                let number = waiting.number;
+                let reason = format!(
+                    "round {number} could not start: the sync of `arena` after round {} failed: \
+                     {error}",
+                    number - 1
+                );
+                tracing::warn!(%reason, "the tournament stops");
+                self.end_with(now, Some(reason)).await;
             }
         }
     }
@@ -1425,6 +1508,7 @@ impl Actor {
                 green_for: None,
                 streak: GreenStreak::default(),
                 problem: WaitProblem::NothingYet,
+                syncing: None,
             }),
             tournament: tournament.clone(),
             stopped: false,
@@ -2090,6 +2174,10 @@ pub(super) fn wait_failure(
             rules::LOAD_GENERATOR
         ),
         WaitProblem::Cluster(error) => format!("the cluster could not be read: {error}"),
+        WaitProblem::Syncing => format!(
+            "the sync of `arena` after round {} was not done",
+            number.saturating_sub(1)
+        ),
     };
     match number {
         1 => format!(
@@ -2142,5 +2230,10 @@ mod tests {
         .ends_with("the cluster could not be read: refused"));
         assert!(wait_failure(2, green, timeout, &WaitProblem::NothingYet)
             .ends_with("no reading of the SLOs came"));
+        assert_eq!(
+            wait_failure(3, green, timeout, &WaitProblem::Syncing),
+            "round 3 could not start within 180 s of the end of round 2: the sync of `arena` \
+             after round 2 was not done"
+        );
     }
 }

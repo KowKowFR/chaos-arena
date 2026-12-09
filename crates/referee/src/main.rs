@@ -3,9 +3,13 @@
 use std::sync::Arc;
 
 use anyhow::Context;
+use referee::argocd::{ArgoCdSync, KubeApplications};
 use referee::bus::{EventBus, PgEventStore, Settings};
 use referee::cluster::{Cluster, KubeCluster, UnavailableCluster, ARENA_NAMESPACE};
-use referee::engine::{self, slo, Clock, Deps, Engine, LogOnlySync, PgGameStore, PrometheusSlo};
+use referee::config::ArenaSyncConfig;
+use referee::engine::{
+    self, slo, ArenaSync, Clock, Deps, Engine, LogOnlySync, PgGameStore, PrometheusSlo,
+};
 use referee::faults::Catalogue;
 use referee::scoring::ScoringRules;
 use referee::tools::prometheus::HttpPrometheus;
@@ -56,6 +60,25 @@ async fn main() -> anyhow::Result<()> {
             Arc::new(UnavailableCluster::new(error.to_string()))
         }
     };
+    // The sync of `arena` after each round: a sync operation on its Argo CD
+    // application, through the API server like the cluster above.
+    let sync: Arc<dyn ArenaSync> = match &config.arena_sync {
+        ArenaSyncConfig::ArgoCd {
+            namespace,
+            application,
+        } => match KubeApplications::connect(namespace, application).await {
+            Ok(applications) => Arc::new(ArgoCdSync::new(Arc::new(applications))),
+            // No round can be played without a cluster: nothing to sync.
+            Err(error) => {
+                tracing::warn!(%error, "no Kubernetes configuration: `arena` is not synced after a round");
+                Arc::new(LogOnlySync)
+            }
+        },
+        ArenaSyncConfig::Off => {
+            tracing::warn!("ARENA_SYNC=off: `arena` is not synced after a round");
+            Arc::new(LogOnlySync)
+        }
+    };
     if config.agent_keys.is_none() {
         tracing::warn!(
             "RED_AGENT_KEY and BLUE_AGENT_KEY are not set: the agent API refuses every request"
@@ -76,7 +99,7 @@ async fn main() -> anyhow::Result<()> {
                 .context("cannot build the client of Prometheus")?
                 .with_timeout(slo::QUERY_TIMEOUT),
         ))),
-        sync: Arc::new(LogOnlySync),
+        sync,
         // The provisional table of `docs/scoring.md`, with the thresholds of
         // green the configuration gives: one rule of green for the state
         // machine and the score. Recorded with every new tournament.

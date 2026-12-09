@@ -49,6 +49,7 @@ pub(crate) fn config() -> Config {
         prometheus_url: DEFAULT_PROMETHEUS_URL.parse().unwrap(),
         slo_thresholds: SloThresholds::default(),
         api_credits: None,
+        arena_sync: crate::config::ArenaSyncConfig::Off,
     }
 }
 
