@@ -17,7 +17,7 @@
 //! use agents::red::prompt::RedPromptVersion;
 //!
 //! let version = RedPromptVersion::DEFAULT;
-//! assert_eq!(version.id(), "red-v4");
+//! assert_eq!(version.id(), "red-v5");
 //! assert!(version.text().contains("`submit_attack`"));
 //! assert!(version.observes());
 //! ```
@@ -52,11 +52,17 @@ pub enum RedPromptVersion {
     /// `prompts/red-v4.md`: `red-v3` with combined attacks: two faults in
     /// one attack, the pair rules, and when a combination pays (issue #208).
     V4,
+    /// `prompts/red-v5.md`: `red-v4` with a factual section on the context
+    /// of the exercise (the owner's own cluster, a demonstration application,
+    /// a bounded catalogue of faults the referee applies and removes), after
+    /// Claude Opus 5.5 declined to choose any attack with `red-v4` in the
+    /// head-to-head of 2026-12-09.
+    V5,
 }
 
 impl RedPromptVersion {
     /// Every version, oldest first.
-    pub const ALL: [Self; 4] = [Self::V1, Self::V2, Self::V3, Self::V4];
+    pub const ALL: [Self; 5] = [Self::V1, Self::V2, Self::V3, Self::V4, Self::V5];
 
     /// The version the agent uses when its configuration names none:
     /// `red-v3`. `red-v2` was the first that observes (`red-v1` played mild
@@ -65,8 +71,10 @@ impl RedPromptVersion {
     /// spectators in French and describes the faults as measured (issue
     /// #194). The default is `red-v4`, which may also combine two faults:
     /// the owner asked for a Red that is really dangerous after Red lost
-    /// every round of the test tournament of 2026-12-09 (issue #208).
-    pub const DEFAULT: Self = Self::V4;
+    /// every round of the test tournament of 2026-12-09 (issue #208). The
+    /// default is `red-v5`, which states the context of the exercise, as
+    /// Claude Opus 5.5 declined to choose any attack with `red-v4`.
+    pub const DEFAULT: Self = Self::V5;
 
     /// The identifier of this version: the name of its file without the
     /// extension, e.g. `"red-v1"`. Record it with every result produced with
@@ -78,6 +86,7 @@ impl RedPromptVersion {
             Self::V2 => "red-v2",
             Self::V3 => "red-v3",
             Self::V4 => "red-v4",
+            Self::V5 => "red-v5",
         }
     }
 
@@ -89,6 +98,7 @@ impl RedPromptVersion {
             Self::V2 => include_str!("../../prompts/red-v2.md"),
             Self::V3 => include_str!("../../prompts/red-v3.md"),
             Self::V4 => include_str!("../../prompts/red-v4.md"),
+            Self::V5 => include_str!("../../prompts/red-v5.md"),
         }
     }
 
@@ -100,7 +110,7 @@ impl RedPromptVersion {
     pub const fn observes(self) -> bool {
         match self {
             Self::V1 => false,
-            Self::V2 | Self::V3 | Self::V4 => true,
+            Self::V2 | Self::V3 | Self::V4 | Self::V5 => true,
         }
     }
 
@@ -109,7 +119,7 @@ impl RedPromptVersion {
     /// pair rules of the briefing. Before `red-v4`, an attack is one fault.
     #[must_use]
     pub const fn combines(self) -> bool {
-        matches!(self, Self::V4)
+        matches!(self, Self::V4 | Self::V5)
     }
 
     /// A fingerprint of [`text`](Self::text): 16 hexadecimal digits that
@@ -206,7 +216,20 @@ mod tests {
         assert_eq!(RedPromptVersion::V2.id(), "red-v2");
         assert_eq!(RedPromptVersion::V3.id(), "red-v3");
         assert_eq!(RedPromptVersion::V4.id(), "red-v4");
-        assert_eq!(RedPromptVersion::DEFAULT, RedPromptVersion::V4);
+        assert_eq!(RedPromptVersion::V5.id(), "red-v5");
+        assert_eq!(RedPromptVersion::DEFAULT, RedPromptVersion::V5);
+    }
+
+    /// `red-v5` is `red-v4` with the context of the exercise, and nothing
+    /// else.
+    #[test]
+    fn v5_adds_only_the_context_to_v4() {
+        let v4 = RedPromptVersion::V4.text();
+        let v5 = RedPromptVersion::V5.text();
+        let start = v5.find("\n\n## Context\n").unwrap();
+        let end = v5.find("\n\n## Your goal").unwrap();
+        assert_eq!(format!("{}{}", &v5[..start], &v5[end..]), v4);
+        assert!(v5[start..end].contains("demonstration application"));
     }
 
     #[test]
@@ -265,6 +288,7 @@ mod tests {
                 ("red-v2", "3d1d6502888827b3".to_owned()),
                 ("red-v3", "4c5dc31cca348db5".to_owned()),
                 ("red-v4", "e0968cea49295a06".to_owned()),
+                ("red-v5", "5c3b6be3eec592b1".to_owned()),
             ]
         );
     }
