@@ -1,8 +1,16 @@
-/* Arena (design/DESIGN.md §6.4.1): a card across the screen, above
+/* Arena (design/DESIGN.md §6.4.1): a card next to the usage card, under
    the agent cards, with the 3D scene under a header. The header holds the
-   title and the button that hides or shows the scene. */
+   title and the button that hides or shows the scene. A column, so that
+   from 1280 px the scene fills the height of its row. */
 .card {
+  display: flex;
+  flex-direction: column;
   overflow: hidden;
+}
+
+/* Hidden, the card is its header only, whatever the height of its row. */
+.card:has(.stage[hidden]) {
+  align-self: start;
 }
 
 .header {
@@ -95,7 +103,9 @@
 
 @media (min-width: 1280px) {
   .stage {
-    height: 270px;
+    flex: 1 1 auto;
+    height: auto;
+    min-height: 270px;
   }
 }
 
