@@ -31,6 +31,7 @@ fn entry(kind: FaultKind, intensity: Option<(&str, u32, u32)>) -> CatalogueEntry
             max,
         }),
         available: true,
+        combinable: false,
     }
 }
 
@@ -76,6 +77,7 @@ fn briefing() -> RedBriefing {
                     target: Service::Notifier,
                     intensity: Some(30),
                     justification: "Start far from the gateway.".to_owned(),
+                    second: None,
                 },
                 Some(DiagnosisOutcome::Partial),
                 Side::Red,
@@ -87,11 +89,13 @@ fn briefing() -> RedBriefing {
                     target: Service::Tasks,
                     intensity: None,
                     justification: "No replica, no service.".to_owned(),
+                    second: None,
                 },
                 Some(DiagnosisOutcome::Correct),
                 Side::Blue,
             ),
         ],
+        pair_rules: Vec::new(),
     }
 }
 

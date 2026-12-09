@@ -91,9 +91,9 @@ mod typescript;
 mod usage;
 mod wire;
 
-pub use diagnosis::{Diagnosis, DiagnosisOutcome, GradedDiagnosis};
+pub use diagnosis::{Diagnosis, DiagnosisOutcome, GradedDiagnosis, ANOTHER_FAULT_ACTIVE};
 pub use event::{AgentText, Event, EventPayload, PhaseChange};
-pub use fault::{Attack, FaultKind};
+pub use fault::{Attack, Fault, FaultKind};
 pub use id::{RoundId, ToolCallId, TournamentId};
 pub use round::{Phase, Round};
 pub use score::{Score, ScoreUpdate};

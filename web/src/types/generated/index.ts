@@ -19,6 +19,7 @@ export type { ErrorCode } from "./ErrorCode.ts";
 export type { ErrorDetail } from "./ErrorDetail.ts";
 export type { Event } from "./Event.ts";
 export type { EventPayload } from "./EventPayload.ts";
+export type { Fault } from "./Fault.ts";
 export type { FaultKind } from "./FaultKind.ts";
 export type { FaultStats } from "./FaultStats.ts";
 export type { GradedDiagnosis } from "./GradedDiagnosis.ts";

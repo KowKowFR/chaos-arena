@@ -13,7 +13,13 @@ import {
   useLive,
   type LiveState,
 } from "../../../live/index.ts";
-import type { RoundId, Side } from "../../../types/index.ts";
+import {
+  faultsOf,
+  isCombined,
+  type Attack,
+  type RoundId,
+  type Side,
+} from "../../../types/index.ts";
 import { classNames } from "../../../ui/classNames.ts";
 import { VisuallyHidden } from "../../../ui/VisuallyHidden.tsx";
 import {
@@ -68,6 +74,18 @@ interface TimelineProps {
 }
 
 /**
+ * What Red attacked, in words: the fault and its target, or both of a
+ * combined attack.
+ */
+function claimOf(attack: Attack): string {
+  const t = messages.live.answerSheet;
+  const [first, second] = faultsOf(attack).map((fault) =>
+    t.attack(faultLabel(fault.kind), inline(fault.target, 40)),
+  );
+  return second === undefined ? first : t.combined(first, second);
+}
+
+/**
  * Red's attack, at the time it was applied: what it was and why once the
  * round is over, fixed blocks before. What the attack is comes from
  * `selectRevealedAttack` only, which answers nothing before the end.
@@ -102,24 +120,26 @@ function AttackItem({
         </p>
       ) : (
         <div className={styles.revealed}>
-          <p className={styles.commandLine}>
-            <span className={styles.prompt} aria-hidden="true">
-              $
-            </span>
-            <code className={styles.command}>
-              {messages.live.agents.attack.revealed(
-                inline(attack.kind, 40),
-                inline(attack.target, 40),
-                attack.intensity,
-              )}
-            </code>
-          </p>
-          <p className={styles.claim}>
-            {messages.live.answerSheet.attack(
-              faultLabel(attack.kind),
-              inline(attack.target, 40),
-            )}
-          </p>
+          {faultsOf(attack).map((fault) => (
+            <p key={fault.kind} className={styles.commandLine}>
+              <span className={styles.prompt} aria-hidden="true">
+                $
+              </span>
+              <code className={styles.command}>
+                {messages.live.agents.attack.revealed(
+                  inline(fault.kind, 40),
+                  inline(fault.target, 40),
+                  fault.intensity,
+                )}
+              </code>
+            </p>
+          ))}
+          <p className={styles.claim}>{claimOf(attack)}</p>
+          {isCombined(attack) && (
+            <p className={styles.combined}>
+              {messages.live.answerSheet.combinedLabel}
+            </p>
+          )}
           {attack.justification !== "" && (
             <p className={styles.reason}>
               <VisuallyHidden>

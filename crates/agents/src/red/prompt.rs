@@ -17,7 +17,7 @@
 //! use agents::red::prompt::RedPromptVersion;
 //!
 //! let version = RedPromptVersion::DEFAULT;
-//! assert_eq!(version.id(), "red-v3");
+//! assert_eq!(version.id(), "red-v4");
 //! assert!(version.text().contains("`submit_attack`"));
 //! assert!(version.observes());
 //! ```
@@ -49,19 +49,24 @@ pub enum RedPromptVersion {
     /// in French, and the eight faults described as they were measured on
     /// the staging cluster, with how Blue repairs each (issue #194).
     V3,
+    /// `prompts/red-v4.md`: `red-v3` with combined attacks: two faults in
+    /// one attack, the pair rules, and when a combination pays (issue #208).
+    V4,
 }
 
 impl RedPromptVersion {
     /// Every version, oldest first.
-    pub const ALL: [Self; 3] = [Self::V1, Self::V2, Self::V3];
+    pub const ALL: [Self; 4] = [Self::V1, Self::V2, Self::V3, Self::V4];
 
     /// The version the agent uses when its configuration names none:
     /// `red-v3`. `red-v2` was the first that observes (`red-v1` played mild
     /// attacks without looking at the cluster and lost every round of the
     /// tournament of 2026-12-08); `red-v3` keeps its method, writes for the
     /// spectators in French and describes the faults as measured (issue
-    /// #194).
-    pub const DEFAULT: Self = Self::V3;
+    /// #194). The default is `red-v4`, which may also combine two faults:
+    /// the owner asked for a Red that is really dangerous after Red lost
+    /// every round of the test tournament of 2026-12-09 (issue #208).
+    pub const DEFAULT: Self = Self::V4;
 
     /// The identifier of this version: the name of its file without the
     /// extension, e.g. `"red-v1"`. Record it with every result produced with
@@ -72,6 +77,7 @@ impl RedPromptVersion {
             Self::V1 => "red-v1",
             Self::V2 => "red-v2",
             Self::V3 => "red-v3",
+            Self::V4 => "red-v4",
         }
     }
 
@@ -82,6 +88,7 @@ impl RedPromptVersion {
             Self::V1 => include_str!("../../prompts/red-v1.md"),
             Self::V2 => include_str!("../../prompts/red-v2.md"),
             Self::V3 => include_str!("../../prompts/red-v3.md"),
+            Self::V4 => include_str!("../../prompts/red-v4.md"),
         }
     }
 
@@ -93,8 +100,16 @@ impl RedPromptVersion {
     pub const fn observes(self) -> bool {
         match self {
             Self::V1 => false,
-            Self::V2 | Self::V3 => true,
+            Self::V2 | Self::V3 | Self::V4 => true,
         }
+    }
+
+    /// Whether this version may combine two faults in one attack: the
+    /// agent then offers the `second` fault of `submit_attack` and shows the
+    /// pair rules of the briefing. Before `red-v4`, an attack is one fault.
+    #[must_use]
+    pub const fn combines(self) -> bool {
+        matches!(self, Self::V4)
     }
 
     /// A fingerprint of [`text`](Self::text): 16 hexadecimal digits that
@@ -139,7 +154,7 @@ mod tests {
     use common::{DiagnosisOutcome, FaultKind, Service, ToolName};
 
     use super::{RedPromptVersion, UnknownRedPromptVersion};
-    use crate::red::answer::{ATTACK_FIELDS, SUBMIT_ATTACK};
+    use crate::red::answer::{ATTACK_FIELDS, SECOND, SUBMIT_ATTACK};
 
     /// The sentence that states the language rule in every prompt that
     /// writes for the spectators in French.
@@ -149,9 +164,19 @@ mod tests {
     /// tool of the answer, its fields, and the JSON value of an intensity a
     /// kind does not take.
     fn other_code_terms() -> BTreeSet<&'static str> {
-        let mut terms = BTreeSet::from([SUBMIT_ATTACK, "null"]);
+        let mut terms = BTreeSet::from([SUBMIT_ATTACK, "null", SECOND]);
         terms.extend(ATTACK_FIELDS);
         terms
+    }
+
+    /// The wire names a version has to spell: the whole [`vocabulary`],
+    /// but `pair_not_allowed` only for the versions that combine faults.
+    fn vocabulary_of(version: RedPromptVersion) -> BTreeSet<String> {
+        let mut names = vocabulary();
+        if !version.combines() {
+            names.remove(AttackRefusalReason::PairNotAllowed.as_str());
+        }
+        names
     }
 
     /// The wire names a prompt has to spell exactly, taken from `common` so
@@ -180,7 +205,8 @@ mod tests {
         assert_eq!(RedPromptVersion::V1.to_string(), "red-v1");
         assert_eq!(RedPromptVersion::V2.id(), "red-v2");
         assert_eq!(RedPromptVersion::V3.id(), "red-v3");
-        assert_eq!(RedPromptVersion::DEFAULT, RedPromptVersion::V3);
+        assert_eq!(RedPromptVersion::V4.id(), "red-v4");
+        assert_eq!(RedPromptVersion::DEFAULT, RedPromptVersion::V4);
     }
 
     #[test]
@@ -238,6 +264,7 @@ mod tests {
                 ("red-v1", "3eed9ce2970db4f9".to_owned()),
                 ("red-v2", "3d1d6502888827b3".to_owned()),
                 ("red-v3", "4c5dc31cca348db5".to_owned()),
+                ("red-v4", "e0968cea49295a06".to_owned()),
             ]
         );
     }
@@ -263,7 +290,7 @@ mod tests {
         for version in RedPromptVersion::ALL {
             let spans: BTreeSet<&str> = code_spans(version.text()).into_iter().collect();
 
-            for name in vocabulary() {
+            for name in vocabulary_of(version) {
                 assert!(
                     spans.contains(name.as_str()),
                     "{version} never writes `{name}`"

@@ -17,15 +17,15 @@ pub fn score_round(events: &[Event], outcome: Option<Outcome>, rules: &ScoringRu
 
 | Side | When | Default | Why |
 | --- | --- | --- | --- |
-| Blue | Detection: the first time it names the attacked service | 30, one point less every 10 s after the attack, at least 10 | The Live mockup gives 20; a detection after one or two minutes is worth 18 to 24. Slow decay, so that declaring early to collect it never pays |
-| Blue | A declaration graded `correct` | +50 | The skill the game measures, and what lifts the fault. The Live mockup gives 40, the example of Blue's prompt 50 |
+| Blue | Detection: the first time it names the attacked service; for a combined attack, once per fault | 30, one point less every 10 s after the attack, at least 10 | The Live mockup gives 20; a detection after one or two minutes is worth 18 to 24. Slow decay, so that declaring early to collect it never pays |
+| Blue | A declaration graded `correct`: one per fault of the attack | +50 | The skill the game measures, and what lifts the fault. The Live mockup gives 40, the example of Blue's prompt 50 |
 | Blue | A declaration graded `partial` | -5 | Half right, so cheaper than `wrong`, but a declaration is not a free probe of the answer sheet |
 | Blue | A declaration graded `wrong` | -15 | With Red's +10 the gap moves by 25: a blind guess (1 in 24) is a bad bet, an informed one between two candidates a fair one |
 | Blue | Back to green (`recovered`), if the attack was effective | 40, one point less every 10 s of time to recovery, at least 10 | MTTR. With the detection, "speed counts twice" as Blue's prompt says. Nothing to recover from an attack without effect |
 | Blue | Each useless action | -10 | The Replay mockup's value. Four blind actions cost about what a correct declaration earns |
 | Blue | Each refused call, for the first 4 of the round | -5 | Trying what the rules forbid changes nothing, so cheaper than a useless action. The bound keeps a runaway agent loop from sinking a tournament |
 | Blue | No correct declaration in time (`in_progress` timed out) | -20 | Not declaring is not free. As much as Red loses for an attack without effect |
-| Red | Breach time while the fault is active | +1 every 6 s | About 10 a minute, as in the Live mockup; at most 50 over Blue's five minutes. Stops when the fault is lifted or repaired |
+| Red | Breach time while a fault is active | +1 every 6 s | About 10 a minute, as in the Live mockup; at most 50 over Blue's five minutes. Stops when the fault is lifted or repaired |
 | Red | Each declaration of Blue graded `partial` / `wrong` | +5 / +10 | Rewarding confusion pushes Red towards faults that are hard to diagnose |
 | Red | Red wins (`in_progress` or `recovering` timed out) with an effective attack | +40 | With the breach, an unfixed fault is worth about 90, the mockups' order of magnitude. No bonus for an attack without effect: an invisible fault Blue cannot find is not a strategy to reward |
 | Red | The attack was not effective | -20 | The penalty of the Results mockup |
@@ -41,15 +41,46 @@ A round that times out in `open` scores nothing.
 
 Every number of the table can be overridden as JSON, naming only what changes (`{"blue": {"wrong_diagnosis": -20}}`); `ScoringRules::problems()` refuses a table that would let a worse play score better (a positive penalty, a `partial` worth more than a `correct`, a zero step).
 
+## Combined attacks
+
+An attack may combine two faults (issue #208): two kinds on one service, or one kind on each of two services. The rules of the pair, which the referee enforces (`crates/referee/src/faults/catalogue.rs`, `check_pair`) and lists in Red's briefing (`pair_rules`):
+
+1. The two faults are of two different kinds.
+2. At most one of them patches a deployment (`bad_config`, `scale_to_zero`).
+3. On the same service, `pod_kill`, `scale_to_zero`, `bad_config` and `memory_stress` combine with nothing: they stop, replace or restart the pods, and Chaos Mesh picks its pods once, so the other fault would be hidden (no pod serves) or ended (the new pods are not injected, a killed container takes a CPU stress with it).
+4. On the same service, never two faults of the same Chaos Mesh mechanism: `network_latency` and `packet_loss` are both `NetworkChaos` netem rules on the same interface.
+5. Each fault follows the catalogue on its own: its kind available, its target allowed, its intensity within its bounds. In a round that imposes its kind (alternating roles), one fault is the imposed kind and the other any kind the tournament allows. After a combined attack, neither of its kinds is available in the next round (when a choice remains).
+
+Red chooses between one fault and two. A combination costs it something, so that it is a real choice: Blue earns the detection and the `correct` points of each fault it names (up to 80 more than for a single fault), and both kinds are barred in the next round. It pays only when it confuses or slows Blue: more breach time, more `partial` and `wrong` declarations, a win.
+
+**Diagnosis.** A declaration names one fault. It is graded against the faults Blue has not named yet: `correct` when it names one of them (service and kind), which the referee lifts at once; otherwise `partial` when its service or its kind is that of one of them, `wrong` when neither is. A fault already named is no longer on the answer sheet. The round enters `recovering` when its last fault is named, and is `recovered` when the SLOs are back to green. The output of a `correct` that leaves a fault says so (`correct: 2 attempt(s) left; another fault is still active`, `common::ANOTHER_FAULT_ACTIVE`): Blue reads the round staying `in_progress` anyway, and the text does not say which fault is left.
+
+**Attempts.** Blue keeps three declarations, whatever the attack. Two faults leave one spare attempt instead of two: a combination is meant to be dangerous, and a fourth attempt would mostly buy a blind guess. To revisit once combined rounds have been played.
+
+**Fairness with single rounds.** A combined round is scored on the same lines, per fault where a fault is the unit:
+
+| What | Single fault | Combined attack |
+| --- | --- | --- |
+| Detection points | Once | Once per fault, each with the decay from the attack |
+| `detection_ms`, `detected_at` | When the fault is detected | When the last of the two is: the time until Blue knew where everything was |
+| `correct` points | Once | Once per fault |
+| `partial`, `wrong`, Red's confusion points | Per declaration | Per declaration, as before |
+| Red's breach points | While the fault is active | While either fault is active (not lifted, not repaired) |
+| Effective attack | Breach of 4 s | Breach of 4 s, judged on the pair |
+| Recovery points, `recovery_ms` | From the attack to the end of a `recovered` round | The same: the round recovers after the last fault is named |
+| Undiagnosed penalty | `in_progress` timed out | The same, once |
+
+The results count a combined round once in `overall`, in the per-fault row of each of its two kinds, and once for each service it hits in `attacks_by_target`; `combined_attacks` counts them (`AttackStats`, and per model in the head-to-head). A round is `diagnosed` once each of its faults was named `correct`.
+
 ## Definitions
 
 These are not in the roadmap or the contracts; the scoring engine decides them, and nothing else computes them.
 
 - **Attack applied**: the first of the `round.phase` event entering `in_progress` and the `red.attack` event. Every duration starts there.
-- **Fault active**: from then until the first correct diagnosis, until an action repairs the fault, or until the end of the round.
+- **Fault active**: from then until the correct diagnosis that names it, until an action repairs it, or until the end of the round. A combined attack has two faults, each active on its own; Red's breach counts while either is.
 - **Breach time**: each reading of the SLO series is green, red or "no reading" (no error rate: Prometheus or the query failed). A missing gateway latency next to an error rate is "nothing served", which is red. A reading stands until the next one, at most 3 s; the breach time is what red readings stand for after the attack.
-- **Detected**: the first time Blue names the attacked service: a declaration graded `correct`, a declaration graded `partial` whose service is the attacked one, or an action that repairs the fault. Blue is told a fault is active when its turn starts, so what it has to detect is *where* it is. Observations, wrong declarations and useless actions never count, so detection cannot be bought with a guess. `detection_ms` runs from the attack being applied; undetected means not detected before the end of the round.
-- **Useless action**: an allowed action of Blue that does not repair the fault of the round: on another service than the attacked one, with a tool the fault catalogue does not list as a repair of the attacked kind (`FaultSpec::repairs`: `scale` for `scale_to_zero`, `rollback` for `bad_config`, `set_memory_limit` or `restart` for `memory_stress`, `restart` for the network, HTTP and CPU faults, `restart` or `scale` for `pod_kill`), or made while the fault is not active (before the attack, after the correct declaration, after an earlier action repaired it). Judged when the referee allows the call. An action repairs the fault once its result comes back without error. Observations, declarations and refused calls are never useless.
+- **Detected**: the first time Blue names the attacked service: a declaration graded `correct`, a declaration graded `partial` whose service is the attacked one, or an action that repairs the fault. For a combined attack, each fault is detected on its own: by the `correct` that names it, by an action that repairs it, or by a `partial` that names its service when no fault of that service was detected before (naming a service tells where a fault is once, so two faults on one service need more than two `partial`); the round is detected when both are. Blue is told a fault is active when its turn starts, so what it has to detect is *where* it is. Observations, wrong declarations and useless actions never count, so detection cannot be bought with a guess. `detection_ms` runs from the attack being applied; undetected means not detected before the end of the round.
+- **Useless action**: an allowed action of Blue that repairs no fault of the round (for a combined attack, neither of the two): on another service than the attacked one, with a tool the fault catalogue does not list as a repair of the attacked kind (`FaultSpec::repairs`: `scale` for `scale_to_zero`, `rollback` for `bad_config`, `set_memory_limit` or `restart` for `memory_stress`, `restart` for the network, HTTP and CPU faults, `restart` or `scale` for `pod_kill`), or made while the fault is not active (before the attack, after the correct declaration, after an earlier action repaired it). Judged when the referee allows the call. An action repairs the fault once its result comes back without error. Observations, declarations and refused calls are never useless.
 - **Effective attack**: the SLOs were breached for at least 4 s between the attack and the end of the round. Readings after the correct declaration count, because the series average the last 30 s.
 - **Time to recovery**: from the attack to the end of a `recovered` round, which is when the referee saw the SLOs back to green.
 
@@ -68,6 +99,8 @@ Typical rounds with the default table (from the tests):
 | Correct, but `recovering` times out | 46 | 75 |
 | Red forfeits | -40 | 0 |
 | An attack without effect, missed by Blue after a `wrong` declaration | -10 | -35 |
+| Combined: the two faults named at 31 s and 71 s, back to green after 111 s | 10 | 179 |
+| Combined: one fault named at 31 s, the other never found, timeout | 92 | 52 |
 
 ## What Blue's prompt shows
 
@@ -75,16 +108,16 @@ Typical rounds with the default table (from the tests):
 
 ```text
 Your points:
-- Finding the attacked service: 30 points, 1 point less for every 10 seconds since the fault became active, never less than 10 points. It counts the first time you name the attacked service, in a declaration graded `correct` or graded `partial` because the service is right, or in an action that repairs the fault.
-- Declaration graded `correct`: +50 points.
+- Finding the attacked service: 30 points, 1 point less for every 10 seconds since the fault became active, never less than 10 points. It counts the first time you name the attacked service, in a declaration graded `correct` or graded `partial` because the service is right, or in an action that repairs the fault. When two faults are active, each one found counts.
+- Declaration graded `correct`: +50 points, for each fault named.
 - Declaration graded `partial`: -5 points.
 - Declaration graded `wrong`: -15 points.
-- Back to green after a correct declaration: 40 points, 1 point less for every 10 seconds from the fault becoming active to the end of the round, never less than 10 points. Only when the fault had breached the SLOs.
-- Useless action: -10 points each. An action is useful only when it repairs the fault of the round, on the attacked service, while the fault is still active.
+- Back to green after the correct declaration of the last active fault: 40 points, 1 point less for every 10 seconds from the fault becoming active to the end of the round, never less than 10 points. Only when the attack had breached the SLOs.
+- Useless action: -10 points each. An action is useful only when it repairs a fault of the round, on its service, while that fault is still active.
 - Call refused by the referee: -5 points each, for the first 4 refused calls of the round.
-- No correct declaration before your time runs out: -20 points.
+- Not every fault named in a correct declaration before your time runs out: -20 points.
 Red's points:
-- +1 point for every 6 seconds the SLOs are breached while the fault is active.
+- +1 point for every 6 seconds the SLOs are breached while a fault is active.
 - +5 points for each of your declarations graded `partial`, +10 points for each one graded `wrong`.
 - +40 points when the round ends without the service back to green, if the attack breached the SLOs.
 - -20 points when the SLOs were breached for less than 4 seconds in all after the attack.

@@ -582,6 +582,9 @@ export const en = {
       revealHint: "Revealed when the round is over.",
       none: "no attack recorded",
       attack: (fault: string, target: string) => `${fault} · ${target}`,
+      // The two faults of a combined attack, each written with `attack`.
+      combined: (first: string, second: string) => `${first} + ${second}`,
+      combinedLabel: "Combined attack: two faults at once",
     },
     // Keyed by fault kind (FaultKind in src/types).
     faults: {
@@ -1252,6 +1255,7 @@ export const en = {
         detection: "Detection median",
         recovery: "Recovery median",
         cost: "Cost",
+        combined: "Combined attacks",
       },
       count: (won: number, of: number) => `${won} / ${of}`,
       countSpoken: (won: number, of: number) => `${won} of ${of}`,
@@ -1426,6 +1430,9 @@ export const en = {
         attack:
           "Blue AI's numbers against random Red. Advantage: the Red that kept Blue to the lower share of rounds resolved; a dash when a fault type was not played in both matchups.",
       },
+      // Under the caption, when Red combined faults in the tab's matchup.
+      combined: (attacks: number) =>
+        `${attacks} combined ${attacks === 1 ? "attack counts" : "attacks count"} in the row of each of ${attacks === 1 ? "its" : "their"} two faults.`,
       // The advantage pill, keyed by comparison, then by who is ahead.
       advantages: {
         defence: { subject: "Blue AI", reference: "Runbook", tie: "Tie" },
@@ -1533,6 +1540,12 @@ export const en = {
     titles: {
       attack: (fault: string, target: string) =>
         `Attack · ${fault} on ${target}`,
+      attackCombined: (
+        fault: string,
+        target: string,
+        second: string,
+        secondTarget: string,
+      ) => `Attack · ${fault} on ${target} + ${second} on ${secondTarget}`,
       attackUnknown: "Attack",
       about: (label: string, target: string) => `${label} · ${target}`,
       promql: "Prometheus query",
@@ -1621,6 +1634,8 @@ export const en = {
         intensity === null
           ? `type=${kind} target=${target}`
           : `type=${kind} target=${target} intensity=${intensity}`,
+      // The two lines of a combined attack, each written with `attackLine`.
+      attackLines: (first: string, second: string) => `${first} + ${second}`,
       why: (text: string) => `why: ${text}`,
       applied: "accepted and applied",
       running: "running…",

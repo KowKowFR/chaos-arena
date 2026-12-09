@@ -167,6 +167,15 @@ describe("describeTraffic", () => {
         target: "tasks",
       }),
     ).toMatch(/Red a attaqué tasks : Latence réseau\.$/);
+    expect(
+      describeTraffic(true, state, false, {
+        kind: "network_latency",
+        target: "tasks",
+        second: { kind: "http_error", target: "notifier", intensity: null },
+      }),
+    ).toMatch(
+      /Red a attaqué tasks : Latence réseau\. Red a attaqué notifier : Réponses en erreur\.$/,
+    );
   });
 });
 

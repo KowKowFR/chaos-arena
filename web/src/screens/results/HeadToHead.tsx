@@ -61,6 +61,10 @@ const ROWS: { label: string; value: (record: ModelRecord) => ReactNode }[] = [
     value: (record) => median(record.defence.recovery_median_ms),
   },
   {
+    label: t.rows.combined,
+    value: (record) => formatCount(record.combined_attacks),
+  },
+  {
     label: t.rows.cost,
     value: (record) => formatUsd(record.usage.cost_micro_usd),
   },

@@ -18,6 +18,7 @@ import type { UsageTotals } from "./UsageTotals.ts";
  *   "points": 412,
  *   "rounds_attacking": 10,
  *   "won_attacking": 4,
+ *   "combined_attacks": 3,
  *   "rounds_defending": 10,
  *   "won_defending": 7,
  *   "defence": { "rounds": 10, "resolved": 7, "detection_median_ms": 41000, "...": "..." },
@@ -43,6 +44,10 @@ rounds_attacking: number,
  * Those it won.
  */
 won_attacking: number, 
+/**
+ * Those in which it combined two faults.
+ */
+combined_attacks: number, 
 /**
  * Finished rounds in which it defended.
  */

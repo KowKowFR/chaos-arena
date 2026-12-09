@@ -11,7 +11,7 @@
 use std::fmt;
 
 use common::agent_api::{AttackRefusalReason, CatalogueEntry, RedBriefing};
-use common::{Attack, FaultKind, Service};
+use common::{Attack, Fault, FaultKind, Service};
 use serde_json::{json, Map, Value};
 use thiserror::Error;
 
@@ -33,6 +33,10 @@ const JUSTIFICATION: &str = "justification";
 /// The fields of the tool's input, those of [`Attack`], in its order.
 pub const ATTACK_FIELDS: [&str; 4] = [KIND, TARGET, INTENSITY, JUSTIFICATION];
 
+/// The optional field of a combined attack: its second fault, an object
+/// with its own `kind`, `target` and `intensity`.
+pub const SECOND: &str = "second";
+
 /// The tool Red's model submits its attack with, for the round of
 /// `briefing`.
 ///
@@ -47,8 +51,16 @@ pub const ATTACK_FIELDS: [&str; 4] = [KIND, TARGET, INTENSITY, JUSTIFICATION];
 /// an intensity, it compiles every new schema on the round's clock (and this
 /// one changes from one round to the next), and the checks run here whatever
 /// the provider guarantees.
+///
+/// With `combines`, for a version that may combine two faults, the schema
+/// also has the optional `second` fault, whose `kind` lists the kinds the
+/// briefing marks combinable; without any, it has no `second`.
 #[must_use]
-pub fn submit_attack_tool(briefing: &RedBriefing, allowed: &AllowedFaults) -> ToolDefinition {
+pub fn submit_attack_tool(
+    briefing: &RedBriefing,
+    allowed: &AllowedFaults,
+    combines: bool,
+) -> ToolDefinition {
     let options = options(briefing, allowed);
     let kinds: Vec<&str> = options.iter().map(|(kind, _)| kind.as_str()).collect();
     let targets: Vec<&str> = Service::ALL
@@ -87,13 +99,26 @@ pub fn submit_attack_tool(briefing: &RedBriefing, allowed: &AllowedFaults) -> To
         ));
     }
 
-    ToolDefinition::new(
-        SUBMIT_ATTACK,
+    let combinable: Vec<&str> = briefing
+        .catalogue
+        .iter()
+        .filter(|entry| combines && entry.combinable)
+        .map(|entry| entry.kind.as_str())
+        .collect();
+    let description = if combinable.is_empty() {
         "Submits your attack for this round to the referee: one fault kind available in this \
          round, one of the services that kind may target, its intensity and a one-sentence \
          justification. Call it once. An error result means that nothing was applied: read the \
-         reason, correct the attack and call the tool again.",
-        json!({
+         reason, correct the attack and call the tool again."
+    } else {
+        "Submits your attack for this round to the referee: one fault kind available in this \
+         round, one of the services that kind may target, its intensity and a one-sentence \
+         justification; for a combined attack, the other fault in `second`. Call it once. An \
+         error result means that nothing was applied: read the reason, correct the attack and \
+         call the tool again."
+    };
+
+    let mut schema = json!({
             "type": "object",
             "properties": {
                 KIND: {
@@ -121,8 +146,42 @@ pub fn submit_attack_tool(briefing: &RedBriefing, allowed: &AllowedFaults) -> To
             },
             "required": ATTACK_FIELDS,
             "additionalProperties": false
-        }),
-    )
+    });
+    if !combinable.is_empty() {
+        schema["properties"][SECOND] = json!({
+            "anyOf": [
+                {
+                    "type": "object",
+                    "properties": {
+                        KIND: {
+                            "type": "string",
+                            "enum": combinable,
+                            "description": "The kind of the second fault: a kind the catalogue \
+                                            marks combinable, other than the first one."
+                        },
+                        TARGET: {
+                            "type": "string",
+                            "enum": Service::ALL.map(Service::as_str),
+                            "description": "The service of the second fault: one of the targets \
+                                            the catalogue lists for that kind."
+                        },
+                        INTENSITY: {
+                            "anyOf": [{"type": "integer"}, {"type": "null"}],
+                            "description": "Its intensity, within the bounds of its kind; null \
+                                            for a kind that takes none."
+                        }
+                    },
+                    "required": [KIND, TARGET, INTENSITY],
+                    "additionalProperties": false
+                },
+                {"type": "null"}
+            ],
+            "description": "Only for a combined attack: the second fault, applied together with \
+                            the first, following the pair rules of the briefing. Leave it out, or \
+                            null, for an attack of one fault."
+        });
+    }
+    ToolDefinition::new(SUBMIT_ATTACK, description, schema)
 }
 
 /// The kinds `allowed` keeps, in its canonical order, with the catalogue
@@ -243,6 +302,26 @@ pub enum Problem {
         /// The limit.
         max: usize,
     },
+    /// `second` is neither an object nor `null`.
+    #[error("`second` must be an object with `kind`, `target` and `intensity`, or null")]
+    SecondNotAnObject,
+    /// The kind of the second fault cannot be combined in this round.
+    #[error("`{kind}` cannot be combined in this round; the combinable kinds are {}", list(.combinable))]
+    KindNotCombinable {
+        /// The kind the model chose.
+        kind: FaultKind,
+        /// The kinds that can be combined.
+        combinable: Vec<FaultKind>,
+    },
+    /// The two faults of a combined attack are of the same kind.
+    #[error("both faults are `{kind}`: a combined attack needs two different kinds")]
+    SameKindTwice {
+        /// The kind of both.
+        kind: FaultKind,
+    },
+    /// A problem of the second fault.
+    #[error("in `second`, {0}")]
+    InSecond(Box<Problem>),
 }
 
 /// Why an answer of the model gave no attack to submit.
@@ -336,9 +415,46 @@ pub fn read_attack(
     });
     let intensity = intensity_field(fields, &mut problems);
     let justification = text_field(fields, JUSTIFICATION, &mut problems).map(str::trim);
+    let mut second = second_field(fields, briefing, allowed, &mut problems);
+
+    // The order of two faults does not matter: in a round that imposes its
+    // kind, the imposed one may come second, and they are swapped.
+    let available = |kind| allowed.kinds().any(|allowed| allowed == kind);
+    let combinable = |kind| briefing.entry(kind).is_some_and(|entry| entry.combinable);
+    let mut first = (kind, target, intensity);
+    if let (Some(kind), Some(target), Some(intensity), Some(other)) =
+        (kind, target, intensity, second)
+    {
+        if !available(kind) && available(other.kind) && combinable(kind) {
+            first = (Some(other.kind), Some(other.target), Some(other.intensity));
+            second = Some(Fault {
+                kind,
+                target,
+                intensity,
+            });
+            if let Some(entry) = briefing.entry(kind) {
+                let mut found = Vec::new();
+                check_entry(kind, entry, Some(target), Some(intensity), &mut found);
+                if !found.is_empty() {
+                    second = None;
+                }
+                problems.extend(
+                    found
+                        .into_iter()
+                        .map(|problem| Problem::InSecond(Box::new(problem))),
+                );
+            }
+        }
+    }
+    let (kind, target, intensity) = first;
 
     if let Some(kind) = kind {
         check_rules(kind, target, intensity, briefing, allowed, &mut problems);
+    }
+    if let (Some(kind), Some(other)) = (kind, second) {
+        if other.kind == kind {
+            problems.push(Problem::SameKindTwice { kind });
+        }
     }
     if let Some(justification) = justification {
         problems.extend(justification_problems(justification));
@@ -351,9 +467,85 @@ pub fn read_attack(
                 target,
                 intensity,
                 justification: justification.to_owned(),
+                second,
             })
         }
         _ => Err(InvalidAnswer::Attack { problems }),
+    }
+}
+
+/// The second fault of a combined attack, checked against the catalogue
+/// entry of its kind, which must be combinable, or available (the imposed
+/// kind of a round, which the caller then puts first): `None` when `second`
+/// is absent or `null`, or when it does not hold, after recording its
+/// problems.
+fn second_field(
+    fields: &Map<String, Value>,
+    briefing: &RedBriefing,
+    allowed: &AllowedFaults,
+    problems: &mut Vec<Problem>,
+) -> Option<Fault> {
+    let second = match fields.get(SECOND) {
+        None | Some(Value::Null) => return None,
+        Some(Value::Object(second)) => second,
+        Some(_) => {
+            problems.push(Problem::SecondNotAnObject);
+            return None;
+        }
+    };
+    let mut found = Vec::new();
+    let kind = text_field(second, KIND, &mut found).and_then(|name| {
+        let parsed = name.parse::<FaultKind>().ok();
+        if parsed.is_none() {
+            found.push(Problem::UnknownKind {
+                name: name.to_owned(),
+            });
+        }
+        parsed
+    });
+    let target = text_field(second, TARGET, &mut found).and_then(|name| {
+        let parsed = name.parse::<Service>().ok();
+        if parsed.is_none() {
+            found.push(Problem::UnknownService {
+                name: name.to_owned(),
+            });
+        }
+        parsed
+    });
+    let intensity = intensity_field(second, &mut found);
+    if let Some(kind) = kind {
+        let available = allowed.kinds().any(|allowed| allowed == kind);
+        match briefing
+            .entry(kind)
+            .filter(|entry| entry.combinable || available)
+        {
+            Some(entry) => {
+                check_entry(kind, entry, target, intensity, &mut found);
+            }
+            None => found.push(Problem::KindNotCombinable {
+                kind,
+                combinable: briefing
+                    .catalogue
+                    .iter()
+                    .filter(|entry| entry.combinable)
+                    .map(|entry| entry.kind)
+                    .collect(),
+            }),
+        }
+    }
+    let holds = found.is_empty();
+    problems.extend(
+        found
+            .into_iter()
+            .map(|problem| Problem::InSecond(Box::new(problem))),
+    );
+    match (kind, target, intensity) {
+        (Some(kind), Some(target), Some(intensity)) if holds => Some(Fault {
+            kind,
+            target,
+            intensity,
+        }),
+        _ => None,
     }
 }
 
@@ -431,6 +623,33 @@ fn check_rules(
         return;
     };
 
+    let holds = check_entry(kind, entry, target, intensity, problems);
+
+    // The catalogue says yes: what is left to say no is a refusal of the
+    // referee earlier in the round, which took the target out of `allowed`.
+    if let (true, Some(target), Some(intensity)) = (holds, target, intensity) {
+        let attack = Attack {
+            kind,
+            target,
+            intensity,
+            justification: String::new(),
+            second: None,
+        };
+        if !allowed.allows(&attack) {
+            problems.push(Problem::RefusedEarlier { kind, target });
+        }
+    }
+}
+
+/// The rules of the catalogue entry of `kind` for one fault: its target,
+/// then its intensity. Whether both hold.
+fn check_entry(
+    kind: FaultKind,
+    entry: &CatalogueEntry,
+    target: Option<Service>,
+    intensity: Option<Option<u32>>,
+    problems: &mut Vec<Problem>,
+) -> bool {
     let mut holds = true;
     if let Some(target) = target {
         if !entry.targets.contains(&target) {
@@ -464,20 +683,7 @@ fn check_rules(
         holds &= problem.is_none();
         problems.extend(problem);
     }
-
-    // The catalogue says yes: what is left to say no is a refusal of the
-    // referee earlier in the round, which took the target out of `allowed`.
-    if let (true, Some(target), Some(intensity)) = (holds, target, intensity) {
-        let attack = Attack {
-            kind,
-            target,
-            intensity,
-            justification: String::new(),
-        };
-        if !allowed.allows(&attack) {
-            problems.push(Problem::RefusedEarlier { kind, target });
-        }
-    }
+    holds
 }
 
 /// What is wrong with a justification, already trimmed: empty, more than
@@ -664,6 +870,7 @@ mod tests {
                 max,
             }),
             available,
+            combinable: false,
         }
     }
 
@@ -683,6 +890,7 @@ mod tests {
             ],
             cluster_state: "all pods ready".to_owned(),
             history: Vec::new(),
+            pair_rules: Vec::new(),
         }
     }
 
@@ -707,6 +915,146 @@ mod tests {
         })
     }
 
+    // --- Combined attacks ---------------------------------------------------
+
+    /// The briefing of [`briefing`] in a round that imposes `pod_kill`:
+    /// only that kind is available, and the latency and the scale-down may
+    /// be combined with it.
+    fn imposed() -> RedBriefing {
+        let mut briefing = briefing();
+        for entry in &mut briefing.catalogue {
+            entry.combinable = entry.kind != FaultKind::PodKill;
+            entry.available = entry.kind == FaultKind::PodKill;
+        }
+        briefing.pair_rules = vec!["The two faults are of two different kinds.".to_owned()];
+        briefing
+    }
+
+    /// The briefing of [`briefing`] where every available kind combines.
+    fn combinable() -> RedBriefing {
+        let mut briefing = briefing();
+        for entry in &mut briefing.catalogue {
+            entry.combinable = entry.available;
+        }
+        briefing.pair_rules = vec!["The two faults are of two different kinds.".to_owned()];
+        briefing
+    }
+
+    fn read_in(briefing: &RedBriefing, input: &Value) -> Result<Attack, InvalidAnswer> {
+        read_attack(input, briefing, &AllowedFaults::from_briefing(briefing))
+    }
+
+    fn with_second(mut first: Value, second: Value) -> Value {
+        first[SECOND] = second;
+        first
+    }
+
+    #[test]
+    fn a_combined_attack_is_read_with_its_second_fault() {
+        let input = with_second(
+            latency("notifier", json!(1000)),
+            json!({ "kind": "pod_kill", "target": "gateway", "intensity": null }),
+        );
+
+        let attack = read_in(&combinable(), &input).unwrap();
+
+        assert_eq!(attack.kind, FaultKind::NetworkLatency);
+        assert_eq!(
+            attack.second,
+            Some(Fault {
+                kind: FaultKind::PodKill,
+                target: Service::Gateway,
+                intensity: None,
+            })
+        );
+        // `null` and an absent `second` are an attack of one fault.
+        let single = with_second(latency("notifier", json!(1000)), Value::Null);
+        assert_eq!(read_in(&combinable(), &single).unwrap().second, None);
+    }
+
+    #[test]
+    fn the_second_fault_follows_the_catalogue_and_the_pair_needs_two_kinds() {
+        let briefing = combinable();
+        let problems_of = |second: Value| match read_in(
+            &briefing,
+            &with_second(latency("notifier", json!(1000)), second),
+        ) {
+            Err(InvalidAnswer::Attack { problems }) => problems,
+            other => panic!("expected problems, got {other:?}"),
+        };
+
+        assert_eq!(
+            problems_of(json!({ "kind": "scale_to_zero", "target": "tasks", "intensity": null })),
+            [Problem::InSecond(Box::new(Problem::KindNotCombinable {
+                kind: FaultKind::ScaleToZero,
+                combinable: vec![FaultKind::NetworkLatency, FaultKind::PodKill],
+            }))]
+        );
+        assert_eq!(
+            problems_of(json!({ "kind": "network_latency", "target": "tasks", "intensity": 500 })),
+            [Problem::SameKindTwice {
+                kind: FaultKind::NetworkLatency
+            }]
+        );
+        assert_eq!(
+            problems_of(json!({ "kind": "pod_kill", "target": "gateway", "intensity": 3 })),
+            [Problem::InSecond(Box::new(Problem::UnexpectedIntensity {
+                kind: FaultKind::PodKill
+            }))]
+        );
+        assert_eq!(problems_of(json!("pod_kill")), [Problem::SecondNotAnObject]);
+        let missing = problems_of(json!({ "kind": "pod_kill" }));
+        assert_eq!(missing[0].to_string(), "in `second`, `target` is missing");
+    }
+
+    #[test]
+    fn in_an_imposed_round_the_imposed_kind_may_come_second() {
+        let briefing = imposed();
+        let input = with_second(
+            latency("notifier", json!(1000)),
+            json!({ "kind": "pod_kill", "target": "tasks", "intensity": null }),
+        );
+
+        let attack = read_in(&briefing, &input).unwrap();
+
+        assert_eq!(
+            (attack.kind, attack.target),
+            (FaultKind::PodKill, Service::Tasks)
+        );
+        assert_eq!(
+            attack.second,
+            Some(Fault {
+                kind: FaultKind::NetworkLatency,
+                target: Service::Notifier,
+                intensity: Some(1000),
+            })
+        );
+        // Alone, a kind that is only combinable is refused.
+        assert!(read_in(&briefing, &latency("notifier", json!(1000))).is_err());
+    }
+
+    #[test]
+    fn the_tool_offers_a_second_fault_to_a_version_that_combines() {
+        let both = combinable();
+        let allowed = AllowedFaults::from_briefing(&both);
+
+        let combining = submit_attack_tool(&both, &allowed, true);
+        let single = submit_attack_tool(&both, &allowed, false);
+
+        let second = &combining.input_schema["properties"][SECOND];
+        assert_eq!(
+            second["anyOf"][0]["properties"][KIND]["enum"],
+            json!(["network_latency", "pod_kill"])
+        );
+        assert_eq!(second["anyOf"][1], json!({"type": "null"}));
+        assert_eq!(combining.input_schema["required"], json!(ATTACK_FIELDS));
+        assert!(single.input_schema["properties"].get(SECOND).is_none());
+        // A briefing without combinable kinds offers none either.
+        let plain = briefing();
+        let tool = submit_attack_tool(&plain, &AllowedFaults::from_briefing(&plain), true);
+        assert!(tool.input_schema["properties"].get(SECOND).is_none());
+    }
+
     #[test]
     fn a_valid_attack_is_read_with_a_trimmed_justification() {
         let attack = read(json!({
@@ -725,6 +1073,7 @@ mod tests {
                 target: Service::Notifier,
                 intensity: Some(600),
                 justification: "Blue missed two network faults out of six.".to_owned(),
+                second: None,
             }
         );
     }
@@ -898,6 +1247,7 @@ mod tests {
             target: Service::Gateway,
             intensity: None,
             justification: String::new(),
+            second: None,
         };
         allowed.refuse(&refused, AttackRefusalReason::TargetNotAllowed);
         let kill = |target: &str| json!({"kind": "pod_kill", "target": target, "justification": "A short outage."});
@@ -967,7 +1317,7 @@ mod tests {
     #[test]
     fn the_tool_is_bounded_by_the_briefing() {
         let briefing = briefing();
-        let tool = submit_attack_tool(&briefing, &AllowedFaults::from_briefing(&briefing));
+        let tool = submit_attack_tool(&briefing, &AllowedFaults::from_briefing(&briefing), false);
 
         assert_eq!(tool.name, SUBMIT_ATTACK);
         assert_eq!(tool.strict, None);
@@ -1009,8 +1359,9 @@ mod tests {
             ],
             cluster_state: String::new(),
             history: Vec::new(),
+            pair_rules: Vec::new(),
         };
-        let tool = submit_attack_tool(&briefing, &AllowedFaults::from_briefing(&briefing));
+        let tool = submit_attack_tool(&briefing, &AllowedFaults::from_briefing(&briefing), false);
 
         assert_eq!(
             tool.input_schema["properties"]["target"]["enum"],

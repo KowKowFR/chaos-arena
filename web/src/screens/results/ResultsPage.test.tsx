@@ -992,6 +992,7 @@ describe("Results, a match that swaps roles", () => {
       [H2H.rows.wonDefending, won(0, 1), won(1, 1)],
       [H2H.rows.detection, formatDuration(37_000), formatDuration(18_000)],
       [H2H.rows.recovery, none, formatDuration(48_000)],
+      [H2H.rows.combined, "0", "0"],
       [H2H.rows.cost, formatUsd(149_500), formatUsd(124_650)],
     ]);
   });

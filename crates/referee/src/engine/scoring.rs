@@ -208,6 +208,7 @@ mod tests {
                     target: Service::Notifier,
                     intensity: Some(600),
                     justification: "test".to_owned(),
+                    second: None,
                 }),
             ),
             (

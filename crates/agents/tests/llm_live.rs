@@ -166,6 +166,7 @@ async fn real_claude_model_reads_the_prompt_cache_on_its_second_turn() {
         target: Service::Notifier,
         intensity: None,
         justification: "Scripted for the live test.".to_owned(),
+        second: None,
     });
     let usage = UsageReporter::start(
         referee.client(Side::Blue),

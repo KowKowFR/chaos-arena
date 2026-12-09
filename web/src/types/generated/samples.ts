@@ -20,6 +20,7 @@ import type {
   ErrorDetail,
   Event,
   EventPayload,
+  Fault,
   FaultKind,
   FaultStats,
   GradedDiagnosis,
@@ -119,6 +120,17 @@ export const samples = {
       "intensity": null,
       "justification": "No replica, no service."
     },
+    {
+      "kind": "network_latency",
+      "target": "notifier",
+      "intensity": 600,
+      "justification": "The latency hides the errors of tasks behind it.",
+      "second": {
+        "kind": "http_error",
+        "target": "tasks",
+        "intensity": null
+      }
+    },
   ],
   AttackStats: [
     {
@@ -127,7 +139,8 @@ export const samples = {
         "tasks": 1
       },
       "favourite_target": "gateway",
-      "ineffective_attacks": 1
+      "ineffective_attacks": 1,
+      "combined_attacks": 0
     },
     {
       "attacks_by_target": {
@@ -135,7 +148,8 @@ export const samples = {
         "notifier": 1
       },
       "favourite_target": "tasks",
-      "ineffective_attacks": 0
+      "ineffective_attacks": 0,
+      "combined_attacks": 0
     },
   ],
   BlueBudget: [
@@ -582,6 +596,23 @@ export const samples = {
       }
     },
   ],
+  Fault: [
+    {
+      "kind": "network_latency",
+      "target": "notifier",
+      "intensity": 600
+    },
+    {
+      "kind": "scale_to_zero",
+      "target": "tasks",
+      "intensity": null
+    },
+    {
+      "kind": "network_latency",
+      "target": "notifier",
+      "intensity": 600
+    },
+  ],
   FaultKind: [
     "pod_kill",
     "network_latency",
@@ -666,6 +697,7 @@ export const samples = {
         "points": 65,
         "rounds_attacking": 1,
         "won_attacking": 0,
+        "combined_attacks": 0,
         "rounds_defending": 1,
         "won_defending": 0,
         "defence": {
@@ -698,6 +730,7 @@ export const samples = {
         "points": 265,
         "rounds_attacking": 1,
         "won_attacking": 1,
+        "combined_attacks": 0,
         "rounds_defending": 1,
         "won_defending": 1,
         "defence": {
@@ -937,7 +970,8 @@ export const samples = {
           "notifier": 1
         },
         "favourite_target": "tasks",
-        "ineffective_attacks": 0
+        "ineffective_attacks": 0,
+        "combined_attacks": 0
       },
       "usage": {
         "red": {
@@ -1393,6 +1427,7 @@ export const samples = {
       "points": 65,
       "rounds_attacking": 1,
       "won_attacking": 0,
+      "combined_attacks": 0,
       "rounds_defending": 1,
       "won_defending": 0,
       "defence": {
@@ -1425,6 +1460,7 @@ export const samples = {
       "points": 265,
       "rounds_attacking": 1,
       "won_attacking": 1,
+      "combined_attacks": 0,
       "rounds_defending": 1,
       "won_defending": 1,
       "defence": {
@@ -3159,7 +3195,8 @@ export const samples = {
               "tasks": 1
             },
             "favourite_target": "gateway",
-            "ineffective_attacks": 1
+            "ineffective_attacks": 1,
+            "combined_attacks": 0
           },
           "usage": {
             "red": {
@@ -3525,7 +3562,8 @@ export const samples = {
               "notifier": 1
             },
             "favourite_target": "tasks",
-            "ineffective_attacks": 0
+            "ineffective_attacks": 0,
+            "combined_attacks": 0
           },
           "usage": {
             "red": {
@@ -5319,6 +5357,7 @@ export const samples = {
   ErrorDetail: ErrorDetail[];
   Event: Event[];
   EventPayload: EventPayload[];
+  Fault: Fault[];
   FaultKind: FaultKind[];
   FaultStats: FaultStats[];
   GradedDiagnosis: GradedDiagnosis[];

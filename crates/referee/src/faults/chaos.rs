@@ -89,11 +89,30 @@ pub fn resource_of(kind: FaultKind) -> Option<CustomKind> {
 }
 
 /// The name of the object of a round: `fault-<round id>`. A round has one
-/// attack, so it has at most one object, and creating it twice conflicts
-/// instead of injecting twice.
+/// attack, so it has at most one object per fault, and creating it twice
+/// conflicts instead of injecting twice.
 #[must_use]
 pub fn object_name(round: RoundId) -> String {
     format!("fault-{round}")
+}
+
+/// The name of the object of the second fault of a combined attack:
+/// `fault-<round id>-2`. The two faults of a pair may be objects of the same
+/// resource (`http_error` on two services), so each has a name of its own.
+#[must_use]
+pub fn second_object_name(round: RoundId) -> String {
+    format!("fault-{round}-2")
+}
+
+/// The name of the object of the first fault of `round`, or of its second
+/// one.
+#[must_use]
+pub fn object_name_of(round: RoundId, second: bool) -> String {
+    if second {
+        second_object_name(round)
+    } else {
+        object_name(round)
+    }
 }
 
 /// The labels of the object of a fault.
@@ -305,12 +324,13 @@ impl ChaosFault {
         }
     }
 
-    /// The object that injects the fault on `target` for `round`.
+    /// The object that injects the fault on `target` for `round`: its first
+    /// fault, or the second one of a combined attack.
     #[must_use]
-    pub fn object(&self, round: RoundId, target: Service) -> CustomObject {
+    pub fn object(&self, round: RoundId, target: Service, second: bool) -> CustomObject {
         CustomObject {
             kind: self.resource(),
-            name: object_name(round),
+            name: object_name_of(round, second),
             labels: labels(round, self.kind(), target),
             spec: self.spec(target),
         }
@@ -325,7 +345,8 @@ mod tests {
     use serde_json::{json, Value};
 
     use super::{
-        labels, lifetime, object_name, owned_by_the_referee, resource_of, resources, ChaosFault,
+        labels, lifetime, object_name, object_name_of, owned_by_the_referee, resource_of,
+        resources, second_object_name, ChaosFault,
     };
     use crate::cluster::CustomObject;
     use crate::faults::tuning;
@@ -377,7 +398,7 @@ mod tests {
     }
 
     fn build(kind: FaultKind, target: Service, intensity: Option<u32>) -> CustomObject {
-        fault(kind, intensity).object(round(), target)
+        fault(kind, intensity).object(round(), target, false)
     }
 
     fn tasks_selector() -> Value {
@@ -496,6 +517,22 @@ mod tests {
         // Every Chaos Mesh fault lasts, `pod_kill` included: a record
         // without a lifetime is not one of them.
         assert!(serde_json::from_value::<ChaosFault>(json!({ "kind": "pod_kill" })).is_err());
+    }
+
+    #[test]
+    fn the_object_of_the_second_fault_has_a_name_of_its_own() {
+        assert_eq!(
+            second_object_name(round()),
+            "fault-0193a0c2-7d1e-7b3a-9c4f-5e6a7b8c9d01-2"
+        );
+        assert_eq!(object_name_of(round(), false), object_name(round()));
+        assert_eq!(object_name_of(round(), true), second_object_name(round()));
+        let second = fault(FaultKind::HttpError, None).object(round(), Service::Tasks, true);
+        assert_eq!(second.name, second_object_name(round()));
+        assert_eq!(
+            second.labels,
+            labels(round(), FaultKind::HttpError, Service::Tasks)
+        );
     }
 
     #[test]

@@ -165,8 +165,13 @@ impl GameStore for PgGameStore {
         Ok(())
     }
 
-    async fn save_injection(&self, injection: &Injection) -> Result<(), StoreError> {
-        Ok(injections::insert(&self.pool, injection).await?)
+    async fn save_injections(&self, injections: &[Injection]) -> Result<(), StoreError> {
+        let mut tx = self.pool.begin().await.map_err(DbError::from)?;
+        for injection in injections {
+            injections::insert(&mut *tx, injection).await?;
+        }
+        tx.commit().await.map_err(DbError::from)?;
+        Ok(())
     }
 
     async fn injection_removed(&self, round: RoundId, at: Timestamp) -> Result<(), StoreError> {
@@ -182,12 +187,12 @@ impl GameStore for PgGameStore {
         Ok(attacks::find(&self.pool, round).await?)
     }
 
-    async fn kind_of_round(
+    async fn kinds_of_round(
         &self,
         tournament: TournamentId,
         number: u32,
-    ) -> Result<Option<FaultKind>, StoreError> {
-        Ok(attacks::kind_of_round(&self.pool, tournament, number).await?)
+    ) -> Result<Vec<FaultKind>, StoreError> {
+        Ok(attacks::kinds_of_round(&self.pool, tournament, number).await?)
     }
 
     async fn attack_history(
@@ -230,6 +235,10 @@ impl GameStore for PgGameStore {
                 return Err(conflict("the round does not exist or is finished"));
             }
             injections::mark_removed(&mut *tx, recorded.round, since).await?;
+        }
+        if let Some(lifted) = recorded.lifted {
+            injections::mark_one_removed(&mut *tx, recorded.round, lifted.second, lifted.at)
+                .await?;
         }
         insert_answer(&mut tx, &recorded.answer).await?;
         tx.commit().await.map_err(crate::db::DbError::from)?;

@@ -223,6 +223,7 @@ mod tests {
             target: Service::Notifier,
             intensity: Some(30),
             justification: "Blue confuses loss with latency.".to_owned(),
+            second: None,
         }
     }
 

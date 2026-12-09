@@ -92,7 +92,7 @@ function callTitle(tool: string, rawArgs: unknown, result: unknown): string {
  *
  * | Step | Title |
  * | --- | --- |
- * | `attack` | `Attack · Packet loss on notifier` |
+ * | `attack` | `Attack · Packet loss on notifier`, or with ` + HTTP errors on tasks` for a combined attack |
  * | `tool_call`, `promql` | `Prometheus query` |
  * | `tool_call` on a service | `Logs · tasks`, `Restart · tasks`, `Pods` (no service) |
  * | `tool_call`, `describe` | `Description · pod tasks-7d9f` |
@@ -109,9 +109,22 @@ export function stepTitle(step: RoundStep): string {
       const attack = objectOf(step.attack);
       const kind = textOf(attack, "kind");
       const target = textOf(attack, "target");
-      return kind === null || target === null
-        ? t.attackUnknown
-        : t.attack(faultLabel(kind), target);
+      if (kind === null || target === null) {
+        return t.attackUnknown;
+      }
+      // The second fault of a combined attack, when the log has a readable
+      // one.
+      const second = objectOf(attack.second);
+      const secondKind = textOf(second, "kind");
+      const secondTarget = textOf(second, "target");
+      return secondKind === null || secondTarget === null
+        ? t.attack(faultLabel(kind), target)
+        : t.attackCombined(
+            faultLabel(kind),
+            target,
+            faultLabel(secondKind),
+            secondTarget,
+          );
     }
     case "tool_call":
       return callTitle(step.call.tool, step.call.args, step.result);

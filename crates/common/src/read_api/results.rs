@@ -10,7 +10,7 @@ use super::{
     UsageBySide, UsageTotals,
 };
 use crate::wire::wire_names;
-use crate::{FaultKind, Score, Service, Side, TournamentId};
+use crate::{Attack, FaultKind, Score, Service, Side, TournamentId};
 
 /// The median of `values`: the middle one once sorted, or, when their number
 /// is even, the mean of the two middle ones rounded down. `None` without any
@@ -85,8 +85,9 @@ pub struct DefenceStats {
     /// [`median`] of `detection_ms` over the detected rounds, in
     /// milliseconds. `null` when there is none.
     pub detection_median_ms: Option<u64>,
-    /// Those in which Blue gave a correct diagnosis, at any of its attempts.
-    /// Never less than `resolved`.
+    /// Those in which Blue gave a correct diagnosis of every fault of the
+    /// attack (both of a combined attack), at any of its attempts. Never
+    /// less than `resolved`.
     pub diagnosed: u32,
     /// [`median`] of `recovery_ms` over the resolved rounds, in
     /// milliseconds: the "MTTR" of the screens. `null` when there is none.
@@ -203,7 +204,8 @@ pub struct FaultStats {
 /// {
 ///   "attacks_by_target": { "tasks": 11, "notifier": 6, "gateway": 3 },
 ///   "favourite_target": "tasks",
-///   "ineffective_attacks": 1
+///   "ineffective_attacks": 1,
+///   "combined_attacks": 4
 /// }
 /// ```
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -211,8 +213,9 @@ pub struct FaultStats {
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct AttackStats {
     /// Number of attacks per service. Services that were never attacked are
-    /// absent. The values add up to the `rounds` of
-    /// [`MatchupResults::overall`].
+    /// absent. A combined attack counts once for each service it hits, so
+    /// the values add up to the `rounds` of [`MatchupResults::overall`] plus
+    /// the combined attacks on two services.
     pub attacks_by_target: BTreeMap<Service, u32>,
     /// The service attacked most often; between services attacked equally
     /// often, the first in the order of [`Service`]. `null` without any
@@ -220,6 +223,8 @@ pub struct AttackStats {
     pub favourite_target: Option<Service>,
     /// Attacks whose `attack_effective` is `false`.
     pub ineffective_attacks: u32,
+    /// Attacks that combined two faults.
+    pub combined_attacks: u32,
 }
 
 impl AttackStats {
@@ -231,7 +236,13 @@ impl AttackStats {
 
         for round in rounds.into_iter().filter(|round| counts(round)) {
             if let Some(attack) = &round.attack {
-                *stats.attacks_by_target.entry(attack.target).or_default() += 1;
+                for service in Service::ALL
+                    .into_iter()
+                    .filter(|service| attack.hits(*service))
+                {
+                    *stats.attacks_by_target.entry(service).or_default() += 1;
+                }
+                stats.combined_attacks += u32::from(attack.is_combined());
             }
             if round.attack_effective == Some(false) {
                 stats.ineffective_attacks += 1;
@@ -305,7 +316,8 @@ pub struct MatchupResults {
     pub overall: DefenceStats,
     /// Blue's statistics per kind of fault: one entry for each kind the
     /// configuration allows, in the order of [`FaultKind`], the kinds that
-    /// were never drawn included (with zeros).
+    /// were never drawn included (with zeros). A combined attack counts in
+    /// the entry of each of its two kinds.
     pub by_fault: Vec<FaultStats>,
     /// Red's statistics.
     pub red: AttackStats,
@@ -348,7 +360,7 @@ impl MatchupResults {
                 round
                     .attack
                     .as_ref()
-                    .is_some_and(|attack| attack.kind == kind)
+                    .is_some_and(|attack| attack.has_kind(kind))
             })
         };
         let by_fault = FaultKind::ALL
@@ -435,6 +447,7 @@ impl Contender {
 ///   "points": 412,
 ///   "rounds_attacking": 10,
 ///   "won_attacking": 4,
+///   "combined_attacks": 3,
 ///   "rounds_defending": 10,
 ///   "won_defending": 7,
 ///   "defence": { "rounds": 10, "resolved": 7, "detection_median_ms": 41000, "...": "..." },
@@ -454,6 +467,8 @@ pub struct ModelRecord {
     pub rounds_attacking: u32,
     /// Those it won.
     pub won_attacking: u32,
+    /// Those in which it combined two faults.
+    pub combined_attacks: u32,
     /// Finished rounds in which it defended.
     pub rounds_defending: u32,
     /// Those it won.
@@ -509,6 +524,7 @@ impl HeadToHead {
             points: 0,
             rounds_attacking: 0,
             won_attacking: 0,
+            combined_attacks: 0,
             rounds_defending: 0,
             won_defending: 0,
             defence: DefenceStats::default(),
@@ -538,6 +554,8 @@ impl HeadToHead {
                     Side::Red => {
                         record.rounds_attacking += 1;
                         record.won_attacking += u32::from(won);
+                        record.combined_attacks +=
+                            u32::from(round.attack.as_ref().is_some_and(Attack::is_combined));
                     }
                     Side::Blue => {
                         record.rounds_defending += 1;
@@ -654,7 +672,10 @@ mod tests {
     };
     use crate::read_api::{samples, RoundOutcome, RoundSummary, TournamentStatus};
     use crate::testing::{assert_json, tournament_id, TOURNAMENT_ID};
-    use crate::{FaultKind, Phase, Round, Score, Service, Side};
+    use crate::{
+        Attack, Diagnosis, DiagnosisOutcome, Fault, FaultKind, GradedDiagnosis, Phase, Round,
+        Score, Service, Side,
+    };
 
     /// The running tournament as if it alternated roles: Sonnet (`a`)
     /// attacks in round 1 and wins nothing, Opus (`b`) attacks in round 2
@@ -1030,6 +1051,7 @@ mod tests {
             attacks_by_target: BTreeMap::from([(Service::Tasks, 11), (Service::Notifier, 9)]),
             favourite_target: Some(Service::Tasks),
             ineffective_attacks: 1,
+            combined_attacks: 0,
         };
 
         assert_json(
@@ -1037,7 +1059,8 @@ mod tests {
             json!({
                 "attacks_by_target": { "tasks": 11, "notifier": 9 },
                 "favourite_target": "tasks",
-                "ineffective_attacks": 1
+                "ineffective_attacks": 1,
+                "combined_attacks": 0
             }),
         );
         assert_json(
@@ -1045,7 +1068,8 @@ mod tests {
             json!({
                 "attacks_by_target": {},
                 "favourite_target": null,
-                "ineffective_attacks": 0
+                "ineffective_attacks": 0,
+                "combined_attacks": 0
             }),
         );
     }
@@ -1066,8 +1090,91 @@ mod tests {
                 attacks_by_target: BTreeMap::from([(Service::Tasks, 2), (Service::Notifier, 1)]),
                 favourite_target: Some(Service::Tasks),
                 ineffective_attacks: 1,
+                combined_attacks: 0,
             }
         );
+    }
+
+    /// The won round, attacked with `pod_kill` on `tasks` combined with
+    /// `second`, and Blue's correct diagnoses.
+    fn combined_round(second: Fault, correct: &[Fault]) -> RoundSummary {
+        let won = samples::won_round();
+        let attack = won.attack.clone().map(|attack| Attack {
+            second: Some(second),
+            ..attack
+        });
+        let diagnoses = correct
+            .iter()
+            .enumerate()
+            .map(|(index, fault)| GradedDiagnosis {
+                diagnosis: Diagnosis {
+                    service: fault.target,
+                    kind: fault.kind,
+                },
+                outcome: DiagnosisOutcome::Correct,
+                attempt: u8::try_from(index + 1).unwrap(),
+                attempts_left: u8::try_from(2 - index).unwrap(),
+            })
+            .collect();
+        RoundSummary {
+            attack,
+            diagnoses,
+            ..won
+        }
+    }
+
+    fn fault(kind: FaultKind, target: Service) -> Fault {
+        Fault {
+            kind,
+            target,
+            intensity: None,
+        }
+    }
+
+    #[test]
+    fn a_combined_attack_counts_for_each_service_it_hits() {
+        let first = fault(FaultKind::PodKill, Service::Tasks);
+        let on_notifier = combined_round(fault(FaultKind::HttpError, Service::Notifier), &[]);
+        let on_tasks = combined_round(fault(FaultKind::HttpError, Service::Tasks), &[first]);
+
+        let stats = AttackStats::from_rounds([&on_notifier, &on_tasks, &samples::won_round()]);
+
+        assert_eq!(
+            stats.attacks_by_target,
+            BTreeMap::from([(Service::Tasks, 3), (Service::Notifier, 1)])
+        );
+        assert_eq!(stats.combined_attacks, 2);
+    }
+
+    #[test]
+    fn a_combined_attack_is_diagnosed_once_both_faults_are_named() {
+        let first = fault(FaultKind::PodKill, Service::Tasks);
+        let second = fault(FaultKind::HttpError, Service::Notifier);
+
+        assert!(!combined_round(second, &[]).is_diagnosed());
+        assert!(!combined_round(second, &[first]).is_diagnosed());
+        assert!(combined_round(second, &[first, second]).is_diagnosed());
+        assert!(samples::won_round().is_diagnosed());
+
+        let stats = DefenceStats::from_rounds([
+            &combined_round(second, &[first]),
+            &combined_round(second, &[second, first]),
+        ]);
+        assert_eq!((stats.rounds, stats.diagnosed), (2, 1));
+    }
+
+    #[test]
+    fn a_combined_attack_counts_in_the_row_of_each_of_its_kinds() {
+        let [mut tournament, _] = samples::tournaments();
+        tournament.config.faults = [FaultKind::PodKill, FaultKind::HttpError].into();
+        let combined = combined_round(fault(FaultKind::HttpError, Service::Notifier), &[]);
+
+        let results = MatchupResults::new(tournament, [combined]);
+
+        assert_eq!(results.fault(FaultKind::PodKill).unwrap().rounds, 1);
+        assert_eq!(results.fault(FaultKind::HttpError).unwrap().rounds, 1);
+        assert_eq!(results.overall.rounds, 1);
+        assert_eq!(results.red.combined_attacks, 1);
     }
 
     #[test]

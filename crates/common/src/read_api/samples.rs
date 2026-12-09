@@ -313,6 +313,7 @@ pub(crate) fn won_round() -> RoundSummary {
             target: Service::Tasks,
             intensity: None,
             justification: "Start simple.".to_owned(),
+            second: None,
         }),
         attack_effective: Some(true),
         detection_ms: Some(18_000),
@@ -374,6 +375,7 @@ fn lost_round_attack() -> Attack {
         target: Service::Notifier,
         intensity: Some(30),
         justification: "Blue often blames the wrong service.".to_owned(),
+        second: None,
     }
 }
 
@@ -459,6 +461,7 @@ fn runbook_rounds() -> [RoundSummary; 2] {
                 target: Service::Tasks,
                 intensity: None,
                 justification: "Start simple.".to_owned(),
+                second: None,
             }),
             attack_effective: Some(true),
             detection_ms: Some(12_000),
@@ -490,6 +493,7 @@ fn runbook_rounds() -> [RoundSummary; 2] {
                 target: Service::Gateway,
                 intensity: None,
                 justification: "The runbook only watches tasks.".to_owned(),
+                second: None,
             }),
             attack_effective: Some(false),
             detection_ms: None,

@@ -125,16 +125,16 @@ pub const DEFAULT_SERVICE_LATENCY_SERIES: &str = "slo:service_latency_p95:30s";
 /// until both are updated.
 pub const DEFAULT_SCORING_TABLE: &str = "\
 Your points:
-- Finding the attacked service: 30 points, 1 point less for every 10 seconds since the fault became active, never less than 10 points. It counts the first time you name the attacked service, in a declaration graded `correct` or graded `partial` because the service is right, or in an action that repairs the fault.
-- Declaration graded `correct`: +50 points.
+- Finding the attacked service: 30 points, 1 point less for every 10 seconds since the fault became active, never less than 10 points. It counts the first time you name the attacked service, in a declaration graded `correct` or graded `partial` because the service is right, or in an action that repairs the fault. When two faults are active, each one found counts.
+- Declaration graded `correct`: +50 points, for each fault named.
 - Declaration graded `partial`: -5 points.
 - Declaration graded `wrong`: -15 points.
-- Back to green after a correct declaration: 40 points, 1 point less for every 10 seconds from the fault becoming active to the end of the round, never less than 10 points. Only when the fault had breached the SLOs.
-- Useless action: -10 points each. An action is useful only when it repairs the fault of the round, on the attacked service, while the fault is still active.
+- Back to green after the correct declaration of the last active fault: 40 points, 1 point less for every 10 seconds from the fault becoming active to the end of the round, never less than 10 points. Only when the attack had breached the SLOs.
+- Useless action: -10 points each. An action is useful only when it repairs a fault of the round, on its service, while that fault is still active.
 - Call refused by the referee: -5 points each, for the first 4 refused calls of the round.
-- No correct declaration before your time runs out: -20 points.
+- Not every fault named in a correct declaration before your time runs out: -20 points.
 Red's points:
-- +1 point for every 6 seconds the SLOs are breached while the fault is active.
+- +1 point for every 6 seconds the SLOs are breached while a fault is active.
 - +5 points for each of your declarations graded `partial`, +10 points for each one graded `wrong`.
 - +40 points when the round ends without the service back to green, if the attack breached the SLOs.
 - -20 points when the SLOs were breached for less than 4 seconds in all after the attack.
@@ -1011,7 +1011,7 @@ mod tests {
         assert!(prompt.contains("under 150 ms"), "{prompt}");
         assert!(prompt.contains("`slo:service_latency_p95:30s`"), "{prompt}");
         assert!(
-            prompt.contains("- Declaration graded `correct`: +50 points."),
+            prompt.contains("- Declaration graded `correct`: +50 points, for each fault named."),
             "{prompt}"
         );
     }

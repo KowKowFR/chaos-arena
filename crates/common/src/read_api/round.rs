@@ -123,14 +123,15 @@ pub struct RoundSummary {
     /// `null` until the round is finished, and without an attack.
     pub attack_effective: Option<bool>,
     /// Detection time, in milliseconds: from the attack being applied to the
-    /// instant the scoring engine counts the fault as detected by Blue.
-    /// `null` when Blue has not detected it, or never did.
+    /// instant the scoring engine counts the fault as detected by Blue; for
+    /// a combined attack, the instant both faults are. `null` when Blue has
+    /// not detected it, or never did.
     pub detection_ms: Option<u64>,
     /// Time to recovery, in milliseconds: from the attack being applied to
     /// the end of the round. `null` unless the outcome is `recovered`.
     pub recovery_ms: Option<u64>,
     /// Blue's graded diagnoses, in the order they were declared. At most
-    /// three.
+    /// three. A combined attack needs one `correct` per fault.
     pub diagnoses: Vec<GradedDiagnosis>,
     /// Blue's actions the scoring engine counted as useless.
     pub useless_actions: u32,
@@ -153,12 +154,22 @@ impl RoundSummary {
         self.round.phase == Phase::Finished
     }
 
-    /// Whether Blue gave a correct diagnosis in this round.
+    /// Whether Blue named every fault of the attack in a correct diagnosis:
+    /// one for an attack of one fault, two for a combined attack. While the
+    /// attack is not served (the round is not finished), one correct
+    /// diagnosis is enough.
     #[must_use]
     pub fn is_diagnosed(&self) -> bool {
-        self.diagnoses
+        let correct = self
+            .diagnoses
             .iter()
-            .any(|graded| graded.outcome == DiagnosisOutcome::Correct)
+            .filter(|graded| graded.outcome == DiagnosisOutcome::Correct)
+            .count();
+        let faults = self
+            .attack
+            .as_ref()
+            .map_or(1, |attack| attack.faults().len());
+        correct >= faults
     }
 
     /// The summary as the read API may serve it: unchanged when the round is

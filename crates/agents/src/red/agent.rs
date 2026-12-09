@@ -401,12 +401,13 @@ impl<R: Referee, L: Llm> RedAgent<R, L> {
         } else {
             Vec::new()
         };
-        tools.push(submit_attack_tool(briefing, allowed));
+        let combines = self.config.prompt.combines();
+        tools.push(submit_attack_tool(briefing, allowed, combines));
         let scouting = observes.then(|| self.scouting(&scout, deadline));
         let mut conversation = Conversation::new(
             self.config.prompt.text(),
             tools,
-            opening_message(round.number, briefing, allowed, scouting.as_ref()),
+            opening_message(round.number, briefing, allowed, scouting.as_ref(), combines),
         );
         let mut text = RedText::default();
         let mut asked = 0;
@@ -1348,6 +1349,7 @@ mod tests {
                 max,
             }),
             available: true,
+            combinable: false,
         }
     }
 
@@ -1375,10 +1377,12 @@ mod tests {
                     target: Service::Tasks,
                     intensity: None,
                     justification: "No replica, no service.".to_owned(),
+                    second: None,
                 },
                 diagnosis: Some(DiagnosisOutcome::Correct),
                 winner: Some(Side::Blue),
             }],
+            pair_rules: Vec::new(),
         }
     }
 
@@ -1395,6 +1399,7 @@ mod tests {
             target,
             intensity,
             justification: why.to_owned(),
+            second: None,
         }
     }
 
@@ -1953,7 +1958,7 @@ mod tests {
     fn the_configuration_has_the_documented_defaults() {
         let config = RedConfig::default();
 
-        assert_eq!(config.prompt, RedPromptVersion::V3);
+        assert_eq!(config.prompt, RedPromptVersion::V4);
         assert_eq!(config.max_observing_answers, 6);
         assert_eq!(config.observation_reserve, Duration::from_secs(40));
         assert_eq!(config.max_model_calls.get(), 4);
@@ -2005,7 +2010,7 @@ mod tests {
         assert_eq!(request.system, RedPromptVersion::V1.text());
         assert_eq!(
             request.tools,
-            [submit_attack_tool(&game.briefing, &allowed)]
+            [submit_attack_tool(&game.briefing, &allowed, false)]
         );
         assert_eq!(
             request.messages,
@@ -2013,7 +2018,8 @@ mod tests {
                 1,
                 &game.briefing,
                 &allowed,
-                None
+                None,
+                false
             ))]
         );
         assert_eq!(

@@ -279,6 +279,7 @@ describe("Red AI vs random: points, undetected, favourite target, attacks withou
         attacks_by_target: {},
         favourite_target: null,
         ineffective_attacks: 0,
+        combined_attacks: 0,
       },
     };
     const tab = tabOf(

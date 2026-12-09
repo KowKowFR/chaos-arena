@@ -314,10 +314,12 @@ async fn red_reads_its_briefing_and_attacks_then_blue_diagnoses() {
             "kind": "network_latency",
             "targets": ["gateway", "tasks", "notifier"],
             "intensity": { "unit": "ms", "min": 200, "max": 1000 },
-            "available": true
+            "available": true,
+            "combinable": true
         })
     );
     assert_eq!(briefing["history"], json!([]));
+    assert!(!briefing["pair_rules"].as_array().unwrap().is_empty());
 
     let (status, accepted) = api
         .post(&paths::attack(round.id), RED_KEY, Some(KEY), ATTACK)

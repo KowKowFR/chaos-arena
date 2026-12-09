@@ -102,6 +102,8 @@ export function FaultTable({ tab, rows, className }: FaultTableProps) {
         </h2>
         <p id={captionId} className={styles.caption}>
           {t.table.caption[comparison]}
+          {tab.matchup.red.combined_attacks > 0 &&
+            ` ${t.table.combined(tab.matchup.red.combined_attacks)}`}
         </p>
       </div>
       <div

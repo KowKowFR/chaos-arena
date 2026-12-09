@@ -44,6 +44,7 @@ async fn inject(cluster: &FakeCluster, kind: FaultKind, target: Service) -> Inje
         target,
         intensity: None,
         justification: "test".to_owned(),
+        second: None,
     };
     let attack = Catalogue::standard().validate(&attack).unwrap();
     let injection = faults::plan(

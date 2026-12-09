@@ -71,6 +71,7 @@ fn fault(kind: FaultKind, target: Service) -> Attack {
         target,
         intensity: None,
         justification: "Scripted.".to_owned(),
+        second: None,
     }
 }
 

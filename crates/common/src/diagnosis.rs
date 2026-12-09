@@ -47,6 +47,15 @@ wire_names!(DiagnosisOutcome as "diagnosis outcome" {
     Wrong => "wrong",
 });
 
+/// The words that end the output of a `correct` diagnosis that leaves
+/// another fault of a combined attack active: the round goes on, and Blue
+/// has to find the other fault. Which one it is, is not said.
+///
+/// ```text
+/// correct: 2 attempt(s) left; another fault is still active
+/// ```
+pub const ANOTHER_FAULT_ACTIVE: &str = "another fault is still active";
+
 /// A [`Diagnosis`] once the referee has graded it.
 ///
 /// It is the referee's answer to Blue and the record it keeps of the attempt.

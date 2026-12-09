@@ -39,7 +39,7 @@ use crate::read_api::{
 };
 use crate::testing::{round_id, timestamp, tool_call_id, tournament_id};
 use crate::{
-    AgentText, Attack, Diagnosis, DiagnosisOutcome, Event, EventPayload, FaultKind,
+    AgentText, Attack, Diagnosis, DiagnosisOutcome, Event, EventPayload, Fault, FaultKind,
     GradedDiagnosis, LlmUsage, Phase, PhaseChange, RefusalReason, Round, Score, ScoreUpdate,
     Service, Side, SloSample, ToolCall, ToolKind, ToolName, ToolResult, ToolVerdict,
 };
@@ -317,6 +317,7 @@ fn bindings() -> Bindings {
     bindings.add(scores());
     bindings.add([score_update()]);
     bindings.add(rounds());
+    bindings.add(attacks().map(|attack| attack.first()));
     bindings.add(attacks());
     bindings.add([diagnosis()]);
     bindings.add(graded_diagnoses());
@@ -512,19 +513,32 @@ fn rounds() -> [Round; 2] {
     [opened, finished]
 }
 
-fn attacks() -> [Attack; 2] {
+fn attacks() -> [Attack; 3] {
     [
         Attack {
             kind: FaultKind::NetworkLatency,
             target: Service::Notifier,
             intensity: Some(600),
             justification: "Blue missed two network faults out of six.".to_owned(),
+            second: None,
         },
         Attack {
             kind: FaultKind::ScaleToZero,
             target: Service::Tasks,
             intensity: None,
             justification: "No replica, no service.".to_owned(),
+            second: None,
+        },
+        Attack {
+            kind: FaultKind::NetworkLatency,
+            target: Service::Notifier,
+            intensity: Some(600),
+            justification: "The latency hides the errors of tasks behind it.".to_owned(),
+            second: Some(Fault {
+                kind: FaultKind::HttpError,
+                target: Service::Tasks,
+                intensity: None,
+            }),
         },
     ]
 }
@@ -678,7 +692,7 @@ fn agent_text() -> AgentText {
 /// One payload per kind of event, in the order a round emits them.
 fn event_payloads() -> Vec<EventPayload> {
     let [opened, finished] = rounds();
-    let [attack, _] = attacks();
+    let [attack, _, _] = attacks();
     let [tool_call, ..] = tool_calls();
     let [tool_result, _] = tool_results();
     let [slo_sample, ..] = slo_samples();
@@ -757,6 +771,7 @@ fn every_public_wire_type_is_exported_once() {
             "ErrorDetail",
             "Event",
             "EventPayload",
+            "Fault",
             "FaultKind",
             "FaultStats",
             "GradedDiagnosis",

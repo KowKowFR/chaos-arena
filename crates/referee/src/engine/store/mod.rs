@@ -93,8 +93,8 @@ pub struct AcceptedAttack {
 }
 
 /// A tool call the referee ruled on, with its result if it was allowed and,
-/// for a correct diagnosis, the round entering `recovering` and its fault
-/// removed, in one change.
+/// for a correct diagnosis, the fault it lifted, or the round entering
+/// `recovering` with its faults removed, in one change.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RecordedCall {
     /// The round of the call.
@@ -103,11 +103,24 @@ pub struct RecordedCall {
     pub call: ToolCall,
     /// What it returned; for a `declare`, with the graded diagnosis.
     pub result: Option<ToolResult>,
-    /// When the round entered `recovering` and its fault was removed, for a
-    /// correct diagnosis.
+    /// When the round entered `recovering` and its faults were removed, for
+    /// the correct diagnosis that named its last fault.
     pub recovering_since: Option<Timestamp>,
+    /// The fault a correct diagnosis lifted while another one of a combined
+    /// attack stays active: recorded as removed with the call.
+    pub lifted: Option<LiftedFault>,
     /// The caller's answer.
     pub answer: KeyedAnswer,
+}
+
+/// One fault of a combined attack lifted by a correct diagnosis, while the
+/// other one stays active.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LiftedFault {
+    /// Whether it is the second fault of the attack.
+    pub second: bool,
+    /// When it was removed.
+    pub at: Timestamp,
 }
 
 /// The end of a tool call that was recorded as allowed before it ran: its
@@ -212,20 +225,22 @@ pub trait GameStore: Send + Sync {
 
     // Faults.
 
-    /// Records a fault about to be applied, as pending.
-    async fn save_injection(&self, injection: &Injection) -> Result<(), StoreError>;
-    /// Records that the pending fault of `round`, if any, was removed.
+    /// Records the faults of an attack about to be applied, as pending: one,
+    /// or both of a combined attack, in one change.
+    async fn save_injections(&self, injections: &[Injection]) -> Result<(), StoreError>;
+    /// Records that the pending faults of `round`, if any, were removed.
     async fn injection_removed(&self, round: RoundId, at: Timestamp) -> Result<(), StoreError>;
     /// The faults that may still be in the cluster, oldest first.
     async fn pending_injections(&self) -> Result<Vec<Injection>, StoreError>;
     /// The answer sheet of a round, or `None` before the attack.
     async fn attack(&self, round: RoundId) -> Result<Option<Attack>, StoreError>;
-    /// The kind of the attack of round `number` of `tournament`.
-    async fn kind_of_round(
+    /// The kinds of the attack of round `number` of `tournament`: none, one,
+    /// or two for a combined attack.
+    async fn kinds_of_round(
         &self,
         tournament: TournamentId,
         number: u32,
-    ) -> Result<Option<FaultKind>, StoreError>;
+    ) -> Result<Vec<FaultKind>, StoreError>;
     /// Red's attacks in the finished rounds before `before`, oldest first.
     async fn attack_history(
         &self,

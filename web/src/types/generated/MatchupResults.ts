@@ -46,7 +46,8 @@ overall: DefenceStats,
 /**
  * Blue's statistics per kind of fault: one entry for each kind the
  * configuration allows, in the order of [`FaultKind`], the kinds that
- * were never drawn included (with zeros).
+ * were never drawn included (with zeros). A combined attack counts in
+ * the entry of each of its two kinds.
  */
 by_fault: Array<FaultStats>, 
 /**

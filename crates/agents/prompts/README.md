@@ -5,10 +5,12 @@ The system prompts of the agents, one file per version. They are product code: a
 | File | Identifier | What it is |
 | --- | --- | --- |
 | `blue-v1.md` | `blue-v1` | Blue's system prompt, on-call method: confirm the symptom, find the faulty service, find the cause, take the smallest action, declare |
-| `blue-v2.md` | `blue-v2` | `blue-v1` with every sentence for the spectators in French and the eight faults as measured on the staging cluster, with the repair of each (issue #194). The default |
+| `blue-v2.md` | `blue-v2` | `blue-v1` with every sentence for the spectators in French and the eight faults as measured on the staging cluster, with the repair of each (issue #194) |
+| `blue-v3.md` | `blue-v3` | `blue-v2` with combined attacks (issue #208): one or two faults may be active, one declaration names one fault, and after a `correct` that leaves another fault active Blue keeps investigating. The default |
 | `red-v1.md` | `red-v1` | Red's system prompt: an attack that hurts and that Blue is slow to diagnose, what Blue can do, the eight faults, how to read the briefing, the `submit_attack` answer |
 | `red-v2.md` | `red-v2` | Red's system prompt with observation (issue #201): look at the cluster with the six observation tools first (12 calls, the referee's `RED_CALL_BUDGET`), then the most damaging and hardest-to-diagnose attack, the top of the bounds unless there is a reason, and the criteria set out in the text that spectators read after the round |
-| `red-v3.md` | `red-v3` | `red-v2` with every sentence for the spectators in French and the eight faults as measured on the staging cluster: what each looks like from the tools, its measured effect and Blue's repair (issue #194). The default |
+| `red-v3.md` | `red-v3` | `red-v2` with every sentence for the spectators in French and the eight faults as measured on the staging cluster: what each looks like from the tools, its measured effect and Blue's repair (issue #194) |
+| `red-v4.md` | `red-v4` | `red-v3` with combined attacks (issue #208): two faults in one attack with the `second` field of `submit_attack`, the pair rules, and when a combination pays against what it gives Blue. The default |
 
 The files are embedded at compile time: Blue's are rendered by `agents::blue_prompt` (`src/blue_prompt.rs`), Red's are sent as they are by `agents::red::prompt` (`src/red/prompt.rs`).
 
@@ -20,6 +22,7 @@ The files are embedded at compile time: Blue's are rendered by `agents::blue_pro
 | `red-v1` | the start | The first prompt of Red, without observation tools. It played mild attacks and lost every round of the tournament of 2026-12-08. |
 | `red-v2` | issue #201 | Red observes the cluster first and aims for the strongest attack, with its criteria written for the spectators. Its fault descriptions are still those of `red-v1`. |
 | `red-v3`, `blue-v2` | issue #194 | The owner asked for two things. The spectators are French speakers, so the agents write in French everything spectators read (Red's thoughts, its decision and its justification, Blue's reasoning, the evidence for its declarations and its closing words); the instructions stay in English, with a firm rule about the language of the output, and names, arguments, queries and commands stay as the system spells them. And the faults are described as they were measured on the staging cluster (`docs/observability.md`, the notes of `crates/referee/src/faults`) instead of as expected on paper: `pod_kill` is a pod failure that stays until `restart` or `scale` repairs it, `memory_stress` is one kill and a clean restart, `cpu_stress` needs one worker per CPU of the node and no longer targets `gateway`, `packet_loss` starts at 40 %, the network faults at their maxima take the gateway error rate to about 1, and each fault comes with its repair. |
+| `red-v4`, `blue-v3` | issue #208 | In the test tournament of 2026-12-09, Red observed, attacked at full strength and had every attack take effect, and still lost 6 rounds of 6, 31 points to 657: Blue names a single fault in 20 to 40 s, and naming it lifts it. The owner wants a dangerous Red, and combined attacks are the lever: Red may submit two faults at once, Blue has to name each in a declaration of its own. `red-v4` explains the pairs the referee allows and when one pays, since Blue earns detection and diagnosis points per fault; the opening message of its turn adds the kinds that may be combined and the pair rules of the briefing. `blue-v3` knows that two faults may be active and keeps investigating after a `correct` that leaves one. |
 
 The defaults moved without a comparison against a model (step 5 below): the change is a request of the owner, and the method of each side is the one of the version before. A comparison of the old and new versions stays to be run.
 
@@ -52,7 +55,7 @@ Placeholder values are constants of a tournament. Keep them so: the rendered sys
 
 ## What the prompt does not contain
 
-- **Tool schemas.** The tool definitions are sent through the API's tool-use mechanism (M4-03, M4-08). The prompt explains what each tool is for and what a call costs, never the shape of its arguments. Red's names the four fields of `submit_attack`, whose schema comes from the briefing of the round.
+- **Tool schemas.** The tool definitions are sent through the API's tool-use mechanism (M4-03, M4-08). The prompt explains what each tool is for and what a call costs, never the shape of its arguments. Red's names the four fields of `submit_attack`, and from `red-v4` its optional `second` fault, whose schema comes from the briefing of the round.
 - **The answer.** Blue's describes all eight fault kinds by their symptoms and never anything about the fault of the current round.
 
 The names of services, fault kinds, tools, refusal reasons and diagnosis outcomes are written between backticks exactly as `common` defines them (for Red, the refusal reasons of an attack and Blue's tools). Two unit tests of each side check it in both directions: every wire name appears in the prompt, and the prompt uses no code term that `common` does not define (apart from a short allow-list in the test). Renaming something in `common` therefore fails the tests of this crate until a prompt version with the new name exists.

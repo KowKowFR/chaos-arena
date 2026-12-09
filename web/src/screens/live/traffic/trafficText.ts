@@ -100,7 +100,8 @@ export function describeTraffic(
   hasRound: boolean,
   traffic: TrafficState,
   stale: boolean,
-  attack: Pick<Attack, "kind" | "target"> | null,
+  attack:
+    (Pick<Attack, "kind" | "target"> & Partial<Pick<Attack, "second">>) | null,
 ): string {
   if (!hasRound) {
     return `${t.summary.topology} ${t.summary.noRound}`;
@@ -114,8 +115,12 @@ export function describeTraffic(
     ...SERVICES.map((name) => describeService(name, traffic.services[name])),
     describeErrors(traffic.errors),
     t.summary.postgres,
-    attack !== null &&
-      t.summary.attacked(attack.target, messages.live.faults[attack.kind]),
+    ...(attack === null
+      ? []
+      : [attack, ...(attack.second === undefined ? [] : [attack.second])].map(
+          (fault) =>
+            t.summary.attacked(fault.target, messages.live.faults[fault.kind]),
+        )),
   ]
     .filter((sentence) => sentence !== false)
     .join(" ");

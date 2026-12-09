@@ -16,7 +16,7 @@ use std::time::Duration;
 use common::agent_api::{IdempotencyKey, PastAttack};
 use common::read_api::{BluePlayer, RedPlayer, Tournament, TournamentConfig};
 use common::{
-    AgentText, Attack, Diagnosis, DiagnosisOutcome, Event, EventPayload, FaultKind,
+    AgentText, Attack, Diagnosis, DiagnosisOutcome, Event, EventPayload, Fault, FaultKind,
     GradedDiagnosis, LlmUsage, Phase, PhaseChange, RefusalReason, Round, RoundId, Score,
     ScoreUpdate, Service, Side, SloSample, Timestamp, ToolCall, ToolCallId, ToolKind, ToolName,
     ToolResult, ToolVerdict, TournamentId,
@@ -99,6 +99,7 @@ fn attack(kind: FaultKind, target: Service) -> Attack {
         target,
         intensity: Some(600),
         justification: "Blue missed two network faults out of six.".to_owned(),
+        second: None,
     }
 }
 
@@ -2120,7 +2121,8 @@ async fn the_kind_of_a_round_and_red_s_history_are_read_from_finished_rounds() {
         return;
     };
     seed_tournament(&pool).await;
-    // Round 1: Red's packet loss, Blue's last attempt correct, Blue wins.
+    // Round 1: Red's packet loss combined with errors on notifier, Blue's
+    // last attempt correct, Blue wins.
     // Round 2: no attack (it timed out in `attack`).
     // Round 3: Red's pod kill, being played.
     let first = Round {
@@ -2134,7 +2136,14 @@ async fn the_kind_of_a_round_and_red_s_history_are_read_from_finished_rounds() {
     rounds::insert(&pool, &round(3, Phase::InProgress))
         .await
         .unwrap();
-    let packet_loss = attack(FaultKind::PacketLoss, Service::Tasks);
+    let packet_loss = Attack {
+        second: Some(Fault {
+            kind: FaultKind::HttpError,
+            target: Service::Notifier,
+            intensity: None,
+        }),
+        ..attack(FaultKind::PacketLoss, Service::Tasks)
+    };
     attacks::insert(&pool, round_id(1), &packet_loss)
         .await
         .unwrap();
@@ -2166,16 +2175,24 @@ async fn the_kind_of_a_round_and_red_s_history_are_read_from_finished_rounds() {
     }
 
     assert_eq!(
-        attacks::kind_of_round(&pool, TOURNAMENT, 1).await.unwrap(),
-        Some(FaultKind::PacketLoss)
+        attacks::kinds_of_round(&pool, TOURNAMENT, 1).await.unwrap(),
+        [FaultKind::PacketLoss, FaultKind::HttpError]
     );
     assert_eq!(
-        attacks::kind_of_round(&pool, TOURNAMENT, 2).await.unwrap(),
-        None
+        attacks::kinds_of_round(&pool, TOURNAMENT, 3).await.unwrap(),
+        [FaultKind::PodKill]
     );
+    assert!(attacks::kinds_of_round(&pool, TOURNAMENT, 2)
+        .await
+        .unwrap()
+        .is_empty());
+    assert!(attacks::kinds_of_round(&pool, TOURNAMENT, 9)
+        .await
+        .unwrap()
+        .is_empty());
     assert_eq!(
-        attacks::kind_of_round(&pool, TOURNAMENT, 9).await.unwrap(),
-        None
+        attacks::find(&pool, round_id(1)).await.unwrap(),
+        Some(packet_loss.clone())
     );
     assert_eq!(
         attacks::history(&pool, TOURNAMENT, 4).await.unwrap(),
@@ -2246,6 +2263,116 @@ async fn a_fault_is_pending_until_it_is_removed_and_a_round_has_one_pending_at_m
         )
         .await,
         "injections_injection_check"
+    );
+
+    pool.close().await;
+    test_db.drop().await;
+}
+
+/// The second fault of a combined attack on round 1: errors on notifier.
+fn second_injection() -> referee::faults::Injection {
+    serde_json::from_value(json!({
+        "round": round_id(1),
+        "target": "notifier",
+        "second": true,
+        "kind": "http_error",
+        "expires_after_s": 900
+    }))
+    .unwrap()
+}
+
+#[tokio::test]
+async fn a_combined_attack_has_two_pending_faults_removed_one_by_one() {
+    let Some((test_db, pool)) = TestDb::migrated().await else {
+        return;
+    };
+    seed_rounds(&pool, 1).await;
+    let first = injection_of(1);
+    let second = second_injection();
+
+    injections::insert(&pool, &first).await.unwrap();
+    injections::insert(&pool, &second).await.unwrap();
+    let twice = injections::insert(&pool, &second).await;
+
+    assert_eq!(violated(twice), "injections_round_pending_key");
+    assert_eq!(
+        injections::pending(&pool).await.unwrap(),
+        [first.clone(), second.clone()]
+    );
+
+    // A correct diagnosis lifts the first fault: the second stays.
+    assert!(
+        injections::mark_one_removed(&pool, round_id(1), false, at("2026-12-07T14:50:00Z"))
+            .await
+            .unwrap()
+    );
+    assert!(
+        !injections::mark_one_removed(&pool, round_id(1), false, at("2026-12-07T14:51:00Z"))
+            .await
+            .unwrap()
+    );
+    assert_eq!(
+        injections::pending(&pool).await.unwrap(),
+        std::slice::from_ref(&second)
+    );
+
+    // The cleanup removes whatever is left.
+    injections::insert(&pool, &first).await.unwrap();
+    assert!(
+        injections::mark_removed(&pool, round_id(1), at("2026-12-07T14:52:00Z"))
+            .await
+            .unwrap()
+    );
+    assert!(injections::pending(&pool).await.unwrap().is_empty());
+
+    pool.close().await;
+    test_db.drop().await;
+}
+
+#[tokio::test]
+async fn the_second_fault_of_an_attack_is_checked_by_the_database() {
+    let Some((test_db, pool)) = TestDb::migrated().await else {
+        return;
+    };
+    seed_rounds(&pool, 1).await;
+
+    assert_eq!(
+        violated_by(
+            &pool,
+            "INSERT INTO attacks (round_id, kind, target, justification, second_kind) \
+             VALUES ($1, 'pod_kill', 'tasks', 'x', 'http_error')"
+        )
+        .await,
+        "attacks_second_check"
+    );
+    assert_eq!(
+        violated_by(
+            &pool,
+            "INSERT INTO attacks (round_id, kind, target, justification, second_kind, \
+                                  second_target) \
+             VALUES ($1, 'pod_kill', 'tasks', 'x', 'pod_kill', 'gateway')"
+        )
+        .await,
+        "attacks_second_check"
+    );
+    assert_eq!(
+        violated_by(
+            &pool,
+            "INSERT INTO attacks (round_id, kind, target, justification, second_intensity) \
+             VALUES ($1, 'pod_kill', 'tasks', 'x', 30)"
+        )
+        .await,
+        "attacks_second_check"
+    );
+    assert_eq!(
+        violated_by(
+            &pool,
+            "INSERT INTO attacks (round_id, kind, target, justification, second_kind, \
+                                  second_target) \
+             VALUES ($1, 'pod_kill', 'tasks', 'x', 'disk_full', 'gateway')"
+        )
+        .await,
+        "attacks_second_kind_check"
     );
 
     pool.close().await;
@@ -2486,6 +2613,7 @@ async fn record_running(store: &PgGameStore, n: u128, call: &ToolCall) {
             result: None,
             recovering_since: None,
             answer: keyed(n, "tools", json!("lost")),
+            lifted: None,
         })
         .await
         .unwrap();

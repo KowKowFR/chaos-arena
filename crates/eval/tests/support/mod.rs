@@ -241,6 +241,7 @@ pub fn recovered_round(tournament: TournamentId) -> RoundSummary {
             intensity: None,
             justification: "Killing \"tasks\" hurts most, the queue backs up.\nNo replica is left."
                 .to_owned(),
+            second: None,
         }),
         attack_effective: Some(true),
         detection_ms: Some(27_000),
@@ -281,6 +282,7 @@ pub fn lost_round(tournament: TournamentId) -> RoundSummary {
             target: Service::Notifier,
             intensity: Some(30),
             justification: "Loss on the notifier is slow to show".to_owned(),
+            second: None,
         }),
         attack_effective: Some(true),
         detection_ms: Some(37_000),

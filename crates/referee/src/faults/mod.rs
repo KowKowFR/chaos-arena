@@ -28,6 +28,7 @@
 //!     target: Service::Notifier,
 //!     intensity: Some(600),
 //!     justification: "Blue missed two network faults out of six.".to_owned(),
+//!     second: None,
 //! };
 //!
 //! // Refuse what the catalogue does not allow, with a message for Red.
@@ -121,9 +122,17 @@
 //!   until its [`Injection`] is removed or the deployments are restored from
 //!   Git, which is what the cleanup of a round does.
 //!
-//! Every Chaos Mesh object is named `fault-<round id>` and labelled with
+//! Every Chaos Mesh object is named `fault-<round id>` (`fault-<round id>-2`
+//! for the second fault of a combined attack) and labelled with
 //! `app.kubernetes.io/managed-by: referee` and `arena/round: <round id>`
 //! (plus `arena/fault`, `arena/target` and `app.kubernetes.io/part-of`).
+//!
+//! # Combined attacks
+//!
+//! An attack may combine two faults. [`check_pair`] says which pairs are
+//! allowed, [`pair_rules`] says it to Red; each fault is planned
+//! ([`plan_fault`]) and stored before either is applied, and each is an
+//! [`Injection`] of its own, removed on its own when Blue names it.
 //!
 //! Removing a deployment fault restores what [`plan`] read from the live
 //! deployment just before the fault, and only if the fault is still there;
@@ -232,9 +241,11 @@ mod injection;
 pub mod tuning;
 
 pub use self::catalogue::{
-    AttackError, Bounds, Catalogue, Expectation, FaultSpec, Intensity, Unit, ValidAttack,
+    check_pair, pair_rules, AttackError, Bounds, Catalogue, Expectation, FaultSpec, Intensity,
+    PairError, Unit, ValidAttack, DEPLOYMENT_KINDS, POD_STOPPING_KINDS,
 };
 pub use self::chaos::ChaosFault;
 pub use self::injection::{
-    plan, remove_chaos, safety_duration, Applied, FaultError, Injection, Mechanism, Removed,
+    plan, plan_fault, remove_chaos, safety_duration, Applied, FaultError, Injection, Mechanism,
+    Removed,
 };

@@ -11,7 +11,8 @@ use crate::{Attack, DiagnosisOutcome, FaultKind, Service, Side};
 ///
 /// Only Red may read it, and only on its turn. It holds the three things the
 /// roadmap gives Red: the fault catalogue with its bounds, the state of the
-/// cluster and the history of its own attacks.
+/// cluster and the history of its own attacks; and the rules a combined
+/// attack of two faults must follow.
 ///
 /// ```json
 /// {
@@ -20,14 +21,20 @@ use crate::{Attack, DiagnosisOutcome, FaultKind, Service, Side};
 ///       "kind": "network_latency",
 ///       "targets": ["gateway", "tasks", "notifier"],
 ///       "intensity": { "unit": "ms", "min": 100, "max": 2000 },
-///       "available": true
+///       "available": true,
+///       "combinable": true
 ///     },
 ///     {
 ///       "kind": "scale_to_zero",
 ///       "targets": ["tasks", "notifier"],
 ///       "intensity": null,
-///       "available": false
+///       "available": false,
+///       "combinable": false
 ///     }
+///   ],
+///   "pair_rules": [
+///     "the two faults are of two different kinds",
+///     "at most one of them is `bad_config` or `scale_to_zero`"
 ///   ],
 ///   "cluster_state": "gateway 2/2 ready, tasks 2/2 ready, notifier 1/1 ready",
 ///   "history": [
@@ -57,6 +64,12 @@ pub struct RedBriefing {
     pub cluster_state: String,
     /// Red's attacks in the earlier rounds of the tournament, oldest first.
     pub history: Vec<PastAttack>,
+    /// The rules of a combined attack, one sentence each, written by the
+    /// referee for Red's model: which pairs of faults it refuses. Empty when
+    /// the round allows no combined attack. A briefing written before
+    /// combined attacks has none.
+    #[serde(default)]
+    pub pair_rules: Vec<String>,
 }
 
 impl RedBriefing {
@@ -77,10 +90,17 @@ pub struct CatalogueEntry {
     /// The bounds of [`Attack::intensity`] for this kind; `null` when the
     /// kind takes no intensity, and the attack must then leave it `null`.
     pub intensity: Option<IntensityBounds>,
-    /// Whether Red may choose this kind in this round. `false` for the kind
-    /// of the previous round (the same kind is not allowed twice in a row)
-    /// and for a kind the referee has taken out of the tournament.
+    /// Whether Red may choose this kind in this round. `false` for the
+    /// kinds of the previous round (the same kind is not allowed twice in a
+    /// row) and for a kind the referee has taken out of the tournament.
     pub available: bool,
+    /// Whether this kind may be the other fault of a combined attack whose
+    /// first fault is available. The same as `available`, but in a round
+    /// that imposes its kind: only that kind is available, and any other
+    /// kind of the tournament may be combined with it. `false` in a
+    /// briefing written before combined attacks.
+    #[serde(default)]
+    pub combinable: bool,
 }
 
 /// The allowed range of an attack's intensity, bounds included.
@@ -141,6 +161,9 @@ pub enum AttackRefusalReason {
     InvalidIntensity,
     /// The intensity is outside the bounds of the catalogue.
     OutOfBounds,
+    /// The two faults of a combined attack may not be played together: see
+    /// [`RedBriefing::pair_rules`].
+    PairNotAllowed,
 }
 
 wire_names!(AttackRefusalReason as "attack refusal reason" {
@@ -148,6 +171,7 @@ wire_names!(AttackRefusalReason as "attack refusal reason" {
     TargetNotAllowed => "target_not_allowed",
     InvalidIntensity => "invalid_intensity",
     OutOfBounds => "out_of_bounds",
+    PairNotAllowed => "pair_not_allowed",
 });
 
 /// The referee's decision on an attack.
@@ -234,12 +258,14 @@ mod tests {
                         max: 2000,
                     }),
                     available: true,
+                    combinable: true,
                 },
                 CatalogueEntry {
                     kind: FaultKind::ScaleToZero,
                     targets: vec![Service::Tasks, Service::Notifier],
                     intensity: None,
                     available: false,
+                    combinable: false,
                 },
             ],
             cluster_state: "gateway 2/2 ready, tasks 2/2 ready, notifier 1/1 ready".to_owned(),
@@ -250,10 +276,15 @@ mod tests {
                     target: Service::Tasks,
                     intensity: None,
                     justification: "No replica, no service.".to_owned(),
+                    second: None,
                 },
                 diagnosis: Some(DiagnosisOutcome::Correct),
                 winner: Some(Side::Blue),
             }],
+            pair_rules: vec![
+                "the two faults are of two different kinds".to_owned(),
+                "at most one of them is `bad_config` or `scale_to_zero`".to_owned(),
+            ],
         }
     }
 
@@ -267,13 +298,15 @@ mod tests {
                         "kind": "network_latency",
                         "targets": ["gateway", "tasks", "notifier"],
                         "intensity": { "unit": "ms", "min": 100, "max": 2000 },
-                        "available": true
+                        "available": true,
+                        "combinable": true
                     },
                     {
                         "kind": "scale_to_zero",
                         "targets": ["tasks", "notifier"],
                         "intensity": null,
-                        "available": false
+                        "available": false,
+                        "combinable": false
                     }
                 ],
                 "cluster_state": "gateway 2/2 ready, tasks 2/2 ready, notifier 1/1 ready",
@@ -289,9 +322,31 @@ mod tests {
                         "diagnosis": "correct",
                         "winner": "blue"
                     }
+                ],
+                "pair_rules": [
+                    "the two faults are of two different kinds",
+                    "at most one of them is `bad_config` or `scale_to_zero`"
                 ]
             }),
         );
+    }
+
+    #[test]
+    fn a_briefing_written_before_combined_attacks_still_reads() {
+        let briefing: RedBriefing = serde_json::from_value(json!({
+            "catalogue": [{
+                "kind": "pod_kill",
+                "targets": ["tasks"],
+                "intensity": null,
+                "available": true
+            }],
+            "cluster_state": "",
+            "history": []
+        }))
+        .unwrap();
+
+        assert!(briefing.pair_rules.is_empty());
+        assert!(!briefing.catalogue[0].combinable);
     }
 
     #[test]
@@ -300,11 +355,12 @@ mod tests {
             catalogue: Vec::new(),
             cluster_state: String::new(),
             history: Vec::new(),
+            pair_rules: Vec::new(),
         };
 
         assert_json(
             &briefing,
-            json!({ "catalogue": [], "cluster_state": "", "history": [] }),
+            json!({ "catalogue": [], "cluster_state": "", "history": [], "pair_rules": [] }),
         );
     }
 
@@ -340,6 +396,7 @@ mod tests {
                 target: Service::Notifier,
                 intensity: Some(30),
                 justification: "Start far from the gateway.".to_owned(),
+                second: None,
             },
             diagnosis: None,
             winner: Some(Side::Red),
@@ -370,6 +427,7 @@ mod tests {
                 "target_not_allowed",
                 "invalid_intensity",
                 "out_of_bounds",
+                "pair_not_allowed",
             ],
         );
     }

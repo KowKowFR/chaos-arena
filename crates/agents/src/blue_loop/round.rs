@@ -7,7 +7,7 @@ use std::time::Duration;
 use common::agent_api::{Budget, RoundStatus, ToolRequest, ToolResponse};
 use common::{
     DiagnosisOutcome, GradedDiagnosis, Phase, RefusalReason, RoundId, Side, Timestamp, ToolKind,
-    ToolName, ToolVerdict,
+    ToolName, ToolVerdict, ANOTHER_FAULT_ACTIVE,
 };
 use serde_json::{Map, Value};
 use tokio::time::Instant;
@@ -597,7 +597,10 @@ impl<'a, L: Llm, R: Referee> Play<'a, L, R> {
                 let output = result.as_ref().map_or("", |result| result.output.as_str());
                 if let Some(graded) = result.as_ref().and_then(|result| result.diagnosis) {
                     self.diagnoses.push(graded);
-                    if graded.outcome == DiagnosisOutcome::Correct {
+                    // A correct declaration that leaves another fault of a
+                    // combined attack active does not end the round.
+                    let fault_left = output.ends_with(ANOTHER_FAULT_ACTIVE);
+                    if graded.outcome == DiagnosisOutcome::Correct && !fault_left {
                         self.time_to_solve = Some(self.started.elapsed());
                         end = Some(RoundEnd::Solved);
                     }

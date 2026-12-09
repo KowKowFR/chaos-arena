@@ -120,6 +120,11 @@ enum Change {
 /// }
 /// ```
 ///
+/// The second fault of a combined attack carries `"second": true`, and its
+/// Chaos Mesh object is named `fault-<round id>-2`
+/// ([`chaos::second_object_name`]). The field is absent for the first fault,
+/// so the records written before combined attacks read as first faults.
+///
 /// A record that is read back is trusted: its numbers are not checked
 /// against the catalogue again. Whatever it holds, the object it generates
 /// can only select the pods of its target.
@@ -130,6 +135,8 @@ enum Change {
 pub struct Injection {
     round: RoundId,
     target: Service,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    second: bool,
     #[serde(flatten)]
     change: Change,
 }
@@ -234,6 +241,26 @@ pub async fn plan(
     attack: &ValidAttack,
     max_round_duration: Duration,
 ) -> Result<Injection, FaultError> {
+    plan_fault(cluster, round, attack, false, max_round_duration).await
+}
+
+/// Prepares one fault of `round`, as [`plan`] does: the first fault of the
+/// attack, or with `second` the second fault of a combined attack.
+///
+/// Plan both faults of a combined attack, and store both, before applying
+/// either: planning reads what removing a fault restores, which applying
+/// the other one could change.
+///
+/// # Errors
+///
+/// Those of [`plan`].
+pub async fn plan_fault(
+    cluster: &dyn Cluster,
+    round: RoundId,
+    attack: &ValidAttack,
+    second: bool,
+    max_round_duration: Duration,
+) -> Result<Injection, FaultError> {
     in_arena(cluster)?;
     let target = attack.target();
     let deployment = deployment(cluster, target).await?;
@@ -299,6 +326,7 @@ pub async fn plan(
     Ok(Injection {
         round,
         target,
+        second,
         change,
     })
 }
@@ -314,6 +342,12 @@ impl Injection {
     #[must_use]
     pub const fn target(&self) -> Service {
         self.target
+    }
+
+    /// Whether this is the second fault of a combined attack.
+    #[must_use]
+    pub const fn is_second(&self) -> bool {
+        self.second
     }
 
     /// The kind of fault.
@@ -341,7 +375,9 @@ impl Injection {
     #[must_use]
     pub fn mechanism(&self) -> Mechanism {
         match &self.change {
-            Change::Chaos(fault) => Mechanism::Chaos(fault.object(self.round, self.target)),
+            Change::Chaos(fault) => {
+                Mechanism::Chaos(fault.object(self.round, self.target, self.second))
+            }
             Change::Deployment(DeploymentFault::BadConfig {
                 variable, value, ..
             }) => Mechanism::EnvVar {
@@ -437,7 +473,7 @@ impl Injection {
 
         match &self.change {
             Change::Chaos(fault) => {
-                let name = chaos::object_name(self.round);
+                let name = chaos::object_name_of(self.round, self.second);
                 match cluster.delete_object(&fault.resource(), &name).await {
                     Ok(()) => Ok(Removed::Lifted),
                     Err(error) if error.is_not_found() => Ok(Removed::NothingLeft),
@@ -608,6 +644,7 @@ mod tests {
             target,
             intensity,
             justification: "Because.".to_owned(),
+            second: None,
         };
         let attack = Catalogue::standard().validate(&attack).unwrap();
 
@@ -1575,6 +1612,81 @@ mod tests {
                 "previous_replicas": 2
             })
         );
+    }
+
+    /// The second fault of a combined attack: the same record with
+    /// `"second": true`, its own object, applied and removed without
+    /// touching the first fault.
+    #[tokio::test]
+    async fn the_second_fault_of_a_combined_attack_has_its_own_object() {
+        let cluster = FakeCluster::healthy();
+        let catalogue = Catalogue::standard();
+        let valid = |kind, target| {
+            catalogue
+                .validate_fault(&common::Fault {
+                    kind,
+                    target,
+                    intensity: None,
+                })
+                .unwrap()
+        };
+        let first = plan(
+            &cluster,
+            round(),
+            &valid(FaultKind::HttpError, Service::Tasks),
+            TEN_MINUTES,
+        )
+        .await
+        .unwrap();
+        let second = super::plan_fault(
+            &cluster,
+            round(),
+            &valid(FaultKind::HttpError, Service::Notifier),
+            true,
+            TEN_MINUTES,
+        )
+        .await
+        .unwrap();
+
+        assert!(!first.is_second() && second.is_second());
+        assert_eq!(
+            serde_json::to_value(&second).unwrap(),
+            json!({
+                "round": ROUND,
+                "target": "notifier",
+                "second": true,
+                "kind": "http_error",
+                "expires_after_s": 900
+            })
+        );
+        let read: Injection =
+            serde_json::from_value(serde_json::to_value(&second).unwrap()).unwrap();
+        assert_eq!(read, second);
+
+        first.apply(&cluster).await.unwrap();
+        assert_eq!(second.apply(&cluster).await, Ok(Applied::Injected));
+        let mut names: Vec<String> = cluster
+            .objects()
+            .into_iter()
+            .map(|object| object.name)
+            .collect();
+        names.sort();
+        assert_eq!(
+            names,
+            [
+                chaos::object_name(round()),
+                chaos::second_object_name(round())
+            ]
+        );
+
+        assert_eq!(second.remove(&cluster).await, Ok(Removed::Lifted));
+        let left: Vec<String> = cluster
+            .objects()
+            .into_iter()
+            .map(|object| object.name)
+            .collect();
+        assert_eq!(left, [chaos::object_name(round())]);
+        assert_eq!(second.remove(&cluster).await, Ok(Removed::NothingLeft));
     }
 
     /// The referee restarted between the two steps: the fault is removed

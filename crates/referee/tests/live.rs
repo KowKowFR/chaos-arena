@@ -106,6 +106,7 @@ fn every_kind(number: u32) -> Vec<EventPayload> {
             target: Service::Notifier,
             intensity: Some(30),
             justification: "Blue often blames the wrong service.".to_owned(),
+            second: None,
         }),
         text(
             Side::Blue,
@@ -792,6 +793,7 @@ async fn red_reasoning_comes_out_only_at_the_end_of_its_round(h: &Harness) {
                 target: Service::Notifier,
                 intensity: Some(600),
                 justification: "Blue misses latency.".to_owned(),
+                second: None,
             }),
         )
         .await;

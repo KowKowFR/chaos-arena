@@ -9,15 +9,17 @@ import type { Service } from "./Service.ts";
  * {
  *   "attacks_by_target": { "tasks": 11, "notifier": 6, "gateway": 3 },
  *   "favourite_target": "tasks",
- *   "ineffective_attacks": 1
+ *   "ineffective_attacks": 1,
+ *   "combined_attacks": 4
  * }
  * ```
  */
 export type AttackStats = { 
 /**
  * Number of attacks per service. Services that were never attacked are
- * absent. The values add up to the `rounds` of
- * [`MatchupResults::overall`].
+ * absent. A combined attack counts once for each service it hits, so
+ * the values add up to the `rounds` of [`MatchupResults::overall`] plus
+ * the combined attacks on two services.
  */
 attacks_by_target: { [key in Service]?: number }, 
 /**
@@ -29,4 +31,8 @@ favourite_target: Service | null,
 /**
  * Attacks whose `attack_effective` is `false`.
  */
-ineffective_attacks: number, };
+ineffective_attacks: number, 
+/**
+ * Attacks that combined two faults.
+ */
+combined_attacks: number, };

@@ -54,8 +54,11 @@ interface TrafficDiagramProps {
    * reading, or reduced motion), a chevron gives the direction instead.
    */
   animated: boolean;
-  /** The service Red attacked, once the round is over. */
-  attacked: Service | null;
+  /**
+   * The services Red attacked, once the round is over: one, or two for a
+   * combined attack on two services. Empty before.
+   */
+  attacked: readonly Service[];
   /** Text alternative: the situation in words. */
   label: string;
 }
@@ -145,7 +148,7 @@ export function TrafficDiagram({
             data-service={name}
             data-status={reading.status}
             data-errors={name === "gateway" ? traffic.errors.status : undefined}
-            data-attacked={attacked === name ? "true" : undefined}
+            data-attacked={attacked.includes(name) ? "true" : undefined}
           >
             <rect
               className={styles.box}
@@ -158,7 +161,7 @@ export function TrafficDiagram({
             <text className={styles.name} x={center} y="75">
               {name}
             </text>
-            {attacked === name && (
+            {attacked.includes(name) && (
               <>
                 <rect
                   className={styles.chip}

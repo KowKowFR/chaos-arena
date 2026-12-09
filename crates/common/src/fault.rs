@@ -57,11 +57,38 @@ wire_names!(FaultKind as "fault kind" {
     ScaleToZero => "scale_to_zero",
 });
 
-/// Red's move for a round: one fault on one service, with its justification.
+/// One fault of an attack: a kind of fault on one service, with its
+/// intensity.
+///
+/// ```json
+/// { "kind": "http_error", "target": "tasks", "intensity": null }
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct Fault {
+    /// The kind of fault to inject.
+    pub kind: FaultKind,
+    /// The service the fault is applied to.
+    pub target: Service,
+    /// How hard the fault hits, for the kinds that take a parameter; `null`
+    /// for the others. See [`Attack::intensity`].
+    #[serde(default)]
+    pub intensity: Option<u32>,
+}
+
+/// Red's move for a round: one fault on one service, or a combination of
+/// two faults, with its justification.
 ///
 /// This is both the body Red submits to `POST /agents/rounds/{id}/attack` and
 /// the hidden answer sheet Blue's [`Diagnosis`](crate::Diagnosis) is compared
 /// with. It is also the payload of the `red.attack` event.
+///
+/// The first fault is written in the fields of the attack itself, as before
+/// combined attacks existed: a single fault reads and writes the same JSON
+/// as always, and attacks stored before combinations still read. A combined
+/// attack adds its other fault in [`second`](Self::second), which is absent
+/// otherwise. The referee's catalogue says which pairs are allowed.
 ///
 /// **Secret until the round is finished.** An `Attack` must never reach Blue
 /// while the round is played; see [`Event`](crate::Event) for what that means
@@ -75,17 +102,27 @@ wire_names!(FaultKind as "fault kind" {
 ///   "justification": "Blue missed two network faults out of six."
 /// }
 /// ```
+///
+/// ```json
+/// {
+///   "kind": "network_latency",
+///   "target": "notifier",
+///   "intensity": 600,
+///   "justification": "The latency hides the errors of tasks behind it.",
+///   "second": { "kind": "http_error", "target": "tasks", "intensity": null }
+/// }
+/// ```
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 pub struct Attack {
-    /// The kind of fault to inject.
+    /// The kind of the first fault.
     pub kind: FaultKind,
-    /// The service the fault is applied to. It is the service Blue has to name
-    /// in its diagnosis.
+    /// The service the first fault is applied to. Blue has to name it, with
+    /// its kind, in a diagnosis.
     pub target: Service,
-    /// How hard the fault hits, for the kinds that take a parameter; `null`
-    /// for the others.
+    /// How hard the first fault hits, for the kinds that take a parameter;
+    /// `null` for the others.
     ///
     /// The unit depends on [`kind`](Self::kind) and is fixed, together with
     /// the allowed bounds, by the referee's fault catalogue. The design
@@ -94,13 +131,69 @@ pub struct Attack {
     pub intensity: Option<u32>,
     /// Red's one-sentence reason for choosing this attack.
     pub justification: String,
+    /// The second fault of a combined attack, applied together with the
+    /// first; absent for an attack of one fault. Blue has to name each fault
+    /// in a diagnosis of its own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, ts(optional))]
+    pub second: Option<Fault>,
+}
+
+impl Attack {
+    /// An attack of one fault.
+    #[must_use]
+    pub fn single(fault: Fault, justification: impl Into<String>) -> Self {
+        Self {
+            kind: fault.kind,
+            target: fault.target,
+            intensity: fault.intensity,
+            justification: justification.into(),
+            second: None,
+        }
+    }
+
+    /// The first fault of the attack.
+    #[must_use]
+    pub const fn first(&self) -> Fault {
+        Fault {
+            kind: self.kind,
+            target: self.target,
+            intensity: self.intensity,
+        }
+    }
+
+    /// The faults of the attack, the first one first: one or two.
+    #[must_use]
+    pub fn faults(&self) -> Vec<Fault> {
+        let mut faults = vec![self.first()];
+        faults.extend(self.second);
+        faults
+    }
+
+    /// Whether the attack combines two faults.
+    #[must_use]
+    pub const fn is_combined(&self) -> bool {
+        self.second.is_some()
+    }
+
+    /// Whether `kind` is the kind of one of the faults.
+    #[must_use]
+    pub fn has_kind(&self, kind: FaultKind) -> bool {
+        self.kind == kind || self.second.is_some_and(|second| second.kind == kind)
+    }
+
+    /// Whether `service` is the target of one of the faults.
+    #[must_use]
+    pub fn hits(&self, service: Service) -> bool {
+        self.target == service || self.second.is_some_and(|second| second.target == service)
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use serde_json::json;
 
-    use super::{Attack, FaultKind};
+    use super::{Attack, Fault, FaultKind};
     use crate::testing::{assert_json, assert_wire_names};
     use crate::Service;
 
@@ -133,6 +226,7 @@ mod tests {
             target: Service::Notifier,
             intensity: Some(600),
             justification: "Blue missed two network faults out of six.".to_owned(),
+            second: None,
         };
 
         assert_json(
@@ -153,6 +247,7 @@ mod tests {
             target: Service::Tasks,
             intensity: None,
             justification: "No replica, no service.".to_owned(),
+            second: None,
         };
 
         assert_json(
@@ -186,5 +281,86 @@ mod tests {
 
         assert!(serde_json::from_value::<Attack>(unknown_kind).is_err());
         assert!(serde_json::from_value::<Attack>(unknown_target).is_err());
+    }
+    #[test]
+    fn combined_attack_json() {
+        let attack = Attack {
+            kind: FaultKind::NetworkLatency,
+            target: Service::Notifier,
+            intensity: Some(600),
+            justification: "The latency hides the errors of tasks behind it.".to_owned(),
+            second: Some(Fault {
+                kind: FaultKind::HttpError,
+                target: Service::Tasks,
+                intensity: None,
+            }),
+        };
+
+        assert_json(
+            &attack,
+            json!({
+                "kind": "network_latency",
+                "target": "notifier",
+                "intensity": 600,
+                "justification": "The latency hides the errors of tasks behind it.",
+                "second": { "kind": "http_error", "target": "tasks", "intensity": null }
+            }),
+        );
+        assert!(attack.is_combined());
+        assert_eq!(
+            attack.faults(),
+            [
+                Fault {
+                    kind: FaultKind::NetworkLatency,
+                    target: Service::Notifier,
+                    intensity: Some(600),
+                },
+                Fault {
+                    kind: FaultKind::HttpError,
+                    target: Service::Tasks,
+                    intensity: None,
+                },
+            ]
+        );
+        assert!(
+            attack.has_kind(FaultKind::HttpError) && attack.has_kind(FaultKind::NetworkLatency)
+        );
+        assert!(!attack.has_kind(FaultKind::PodKill));
+        assert!(attack.hits(Service::Tasks) && attack.hits(Service::Notifier));
+        assert!(!attack.hits(Service::Gateway));
+    }
+
+    #[test]
+    fn an_attack_stored_before_combinations_reads_as_one_fault() {
+        let attack: Attack = serde_json::from_value(json!({
+            "kind": "pod_kill",
+            "target": "gateway",
+            "intensity": null,
+            "justification": "Start simple."
+        }))
+        .unwrap();
+
+        assert_eq!(attack.second, None);
+        assert!(!attack.is_combined());
+        assert_eq!(attack.faults(), [attack.first()]);
+        assert_eq!(
+            attack,
+            Attack::single(
+                Fault {
+                    kind: FaultKind::PodKill,
+                    target: Service::Gateway,
+                    intensity: None,
+                },
+                "Start simple."
+            )
+        );
+    }
+
+    #[test]
+    fn the_intensity_of_the_second_fault_may_be_omitted() {
+        let fault: Fault =
+            serde_json::from_value(json!({ "kind": "http_error", "target": "tasks" })).unwrap();
+
+        assert_eq!(fault.intensity, None);
     }
 }

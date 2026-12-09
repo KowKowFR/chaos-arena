@@ -7,7 +7,7 @@
 
 use std::fmt;
 
-use common::{Attack, FaultKind, Service, ToolName};
+use common::{Attack, Fault, FaultKind, Service, ToolName};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
@@ -191,8 +191,14 @@ impl Catalogue {
     /// The error says which rule was broken, in words that can be sent back
     /// to Red as they are.
     pub fn validate(&self, attack: &Attack) -> Result<ValidAttack, AttackError> {
-        let kind = attack.kind;
-        let target = attack.target;
+        self.validate_fault(&attack.first())
+    }
+
+    /// Checks one fault of an attack against the catalogue, as
+    /// [`validate`](Self::validate) checks the first one.
+    pub fn validate_fault(&self, fault: &Fault) -> Result<ValidAttack, AttackError> {
+        let kind = fault.kind;
+        let target = fault.target;
         let spec = self
             .spec(kind)
             .ok_or(AttackError::KindNotInCatalogue { kind })?;
@@ -205,7 +211,7 @@ impl Catalogue {
             });
         }
 
-        let intensity = match (&spec.intensity, attack.intensity) {
+        let intensity = match (&spec.intensity, fault.intensity) {
             (None, None) => None,
             (None, Some(intensity)) => {
                 return Err(AttackError::UnexpectedIntensity { kind, intensity })
@@ -229,6 +235,124 @@ impl Catalogue {
             intensity,
         })
     }
+}
+
+/// Why two faults may not be combined in one attack. Each variant is one of
+/// the pair rules of [`pair_rules`]; the messages can be sent back to Red as
+/// they are.
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
+pub enum PairError {
+    /// The two faults are of the same kind.
+    #[error("the two faults are both `{0}`: a combined attack needs two different kinds")]
+    SameKind(FaultKind),
+
+    /// Both faults patch a deployment.
+    #[error(
+        "`{0}` and `{1}` both patch a deployment: a combined attack has at most one of          `bad_config` and `scale_to_zero`"
+    )]
+    TwoDeploymentFaults(FaultKind, FaultKind),
+
+    /// One fault stops, replaces or restarts the pods of the service the
+    /// other one hits.
+    #[error(
+        "`{stopping}` stops, replaces or restarts the pods of `{target}`, which would hide or end          `{other}` on the same service: put them on two services"
+    )]
+    StopsTheOther {
+        /// The fault that acts on the pods.
+        stopping: FaultKind,
+        /// The other fault.
+        other: FaultKind,
+        /// The service both target.
+        target: Service,
+    },
+
+    /// Both faults are the same mechanism on the same pods.
+    #[error(
+        "`{0}` and `{1}` are the same Chaos Mesh mechanism and cannot both hit `{2}`: put them \
+         on two services"
+    )]
+    SameMechanism(FaultKind, FaultKind, Service),
+}
+
+/// The kinds that stop, replace or restart the pods of their target:
+/// combined with nothing else on the same service.
+///
+/// - `pod_kill` and `scale_to_zero` leave the service without a pod that
+///   serves: a second fault there has nothing to act on, and Blue could
+///   never see it.
+/// - `bad_config` rolls out new pods; Chaos Mesh picks its pods once, so a
+///   Chaos Mesh fault on the same service would end with the rollout.
+/// - `memory_stress` kills the container at its limit; a CPU stress in the
+///   same container dies with it.
+pub const POD_STOPPING_KINDS: [FaultKind; 4] = [
+    FaultKind::PodKill,
+    FaultKind::ScaleToZero,
+    FaultKind::BadConfig,
+    FaultKind::MemoryStress,
+];
+
+/// The kinds that patch a deployment instead of creating a Chaos Mesh
+/// object.
+pub const DEPLOYMENT_KINDS: [FaultKind; 2] = [FaultKind::BadConfig, FaultKind::ScaleToZero];
+
+/// Whether two faults may be combined in one attack: the pair rules, in the
+/// order of [`pair_rules`]. Each fault is checked on its own by
+/// [`Catalogue::validate_fault`].
+///
+/// # Errors
+///
+/// The first rule the pair breaks.
+pub fn check_pair(first: &Fault, second: &Fault) -> Result<(), PairError> {
+    if first.kind == second.kind {
+        return Err(PairError::SameKind(first.kind));
+    }
+    if DEPLOYMENT_KINDS.contains(&first.kind) && DEPLOYMENT_KINDS.contains(&second.kind) {
+        return Err(PairError::TwoDeploymentFaults(first.kind, second.kind));
+    }
+    if first.target != second.target {
+        return Ok(());
+    }
+    for (stopping, other) in [(first, second), (second, first)] {
+        if POD_STOPPING_KINDS.contains(&stopping.kind) {
+            return Err(PairError::StopsTheOther {
+                stopping: stopping.kind,
+                other: other.kind,
+                target: first.target,
+            });
+        }
+    }
+    let same_resource = super::chaos::resource_of(first.kind)
+        .zip(super::chaos::resource_of(second.kind))
+        .is_some_and(|(a, b)| a == b);
+    if same_resource {
+        return Err(PairError::SameMechanism(
+            first.kind,
+            second.kind,
+            first.target,
+        ));
+    }
+    Ok(())
+}
+
+/// The pair rules, one sentence each, as Red's briefing shows them: what
+/// [`check_pair`] refuses.
+#[must_use]
+pub fn pair_rules() -> Vec<String> {
+    [
+        "An attack is one fault, or a combination of two faults given in `second`; each fault \
+         follows the catalogue (available or combinable kind, allowed target, bounds).",
+        "The two faults are of two different kinds.",
+        "At most one of them is `bad_config` or `scale_to_zero`.",
+        "On the same service, `pod_kill`, `scale_to_zero`, `bad_config` and `memory_stress` \
+         combine with nothing: they stop, replace or restart the pods, which would hide or end \
+         the other fault. Put them on two services.",
+        "On the same service, `network_latency` and `packet_loss` cannot be combined: they are \
+         the same mechanism.",
+        "Blue has to name each fault in a declaration of its own; each correct declaration \
+         lifts its fault.",
+    ]
+    .map(str::to_owned)
+    .to_vec()
 }
 
 /// An attack that passed [`Catalogue::validate`].
@@ -665,6 +789,7 @@ mod tests {
             target,
             intensity,
             justification: "Because.".to_owned(),
+            second: None,
         }
     }
 
