@@ -267,6 +267,7 @@ async fn real_claude_model_solves_a_scripted_fault_against_the_fake_referee() {
         target: Service::Notifier,
         intensity: None,
         justification: "Scripted for the live test.".to_owned(),
+        second: None,
     });
     let opened = fake.round().unwrap().opened_at;
     fake.set_phase_deadline(Some(opened + Duration::from_secs(5 * 60)));

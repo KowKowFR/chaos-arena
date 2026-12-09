@@ -412,6 +412,7 @@ mod tests {
             target: Service::Notifier,
             intensity: Some(30),
             justification: "Scripted.".to_owned(),
+            second: None,
         }
     }
 

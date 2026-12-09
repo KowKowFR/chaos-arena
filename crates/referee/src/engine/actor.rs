@@ -1661,6 +1661,7 @@ impl Actor {
             catalogue,
             cluster_state,
             history,
+            pair_rules: Vec::new(),
         })
     }
 

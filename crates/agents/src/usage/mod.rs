@@ -35,6 +35,7 @@
 //! #     target: Service::Notifier,
 //! #     intensity: Some(30),
 //! #     justification: "Scripted.".to_owned(),
+//! #     second: None,
 //! # });
 //! # let model = FakeLlm::new("claude-opus-5-5");
 //! # model.script([ScriptedTurn::answer("The notifier drops packets.")]);

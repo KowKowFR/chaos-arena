@@ -28,6 +28,7 @@
 //!     target: Service::Notifier,
 //!     intensity: Some(600),
 //!     justification: "Blue missed two network faults out of six.".to_owned(),
+//!     second: None,
 //! };
 //!
 //! // Refuse what the catalogue does not allow, with a message for Red.

@@ -219,6 +219,7 @@ mod tests {
                     target: Service::Notifier,
                     intensity: Some(30),
                     justification: "Blue often blames the wrong service.".to_owned(),
+                    second: None,
                 }),
                 "red.attack",
                 json!({

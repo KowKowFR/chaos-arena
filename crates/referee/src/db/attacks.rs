@@ -116,5 +116,6 @@ fn from_row(row: &PgRow) -> Result<Attack, DbError> {
             .map(|intensity| from_stored("attacks.intensity", intensity))
             .transpose()?,
         justification: row.try_get("justification")?,
+        second: None,
     })
 }

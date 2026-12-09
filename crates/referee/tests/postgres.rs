@@ -99,6 +99,7 @@ fn attack(kind: FaultKind, target: Service) -> Attack {
         target,
         intensity: Some(600),
         justification: "Blue missed two network faults out of six.".to_owned(),
+        second: None,
     }
 }
 

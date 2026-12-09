@@ -135,6 +135,7 @@ impl AttackRules<'_> {
                     max: intensity.max,
                 }),
                 available: self.unavailable(spec.kind).is_none(),
+                combinable: false,
             })
             .collect()
     }
@@ -372,6 +373,7 @@ mod tests {
             target,
             intensity,
             justification: "Blue missed two network faults out of six.".to_owned(),
+            second: None,
         }
     }
 
@@ -448,6 +450,7 @@ mod tests {
                 target: Service::Tasks,
                 intensity: None,
                 justification: "Another kind.".to_owned(),
+                second: None,
             })
             .unwrap_err();
         assert_eq!(refusal.reason, AttackRefusalReason::KindUnavailable);

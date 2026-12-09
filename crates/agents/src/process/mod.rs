@@ -140,9 +140,11 @@ mod tests {
                 targets: vec![Service::Tasks],
                 intensity: None,
                 available: true,
+                combinable: false,
             }],
             cluster_state: "gateway 2/2 ready, tasks 2/2 ready, notifier 1/1 ready".to_owned(),
             history: Vec::new(),
+            pair_rules: Vec::new(),
         }
     }
 
@@ -152,6 +154,7 @@ mod tests {
             target: Service::Tasks,
             intensity: None,
             justification: "Blue has never seen a pod of tasks die.".to_owned(),
+            second: None,
         }
     }
 
@@ -174,6 +177,7 @@ mod tests {
             target: Service::Notifier,
             intensity: None,
             justification: "Scripted.".to_owned(),
+            second: None,
         }
     }
 

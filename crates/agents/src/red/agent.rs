@@ -1348,6 +1348,7 @@ mod tests {
                 max,
             }),
             available: true,
+            combinable: false,
         }
     }
 
@@ -1375,10 +1376,12 @@ mod tests {
                     target: Service::Tasks,
                     intensity: None,
                     justification: "No replica, no service.".to_owned(),
+                    second: None,
                 },
                 diagnosis: Some(DiagnosisOutcome::Correct),
                 winner: Some(Side::Blue),
             }],
+            pair_rules: Vec::new(),
         }
     }
 
@@ -1395,6 +1398,7 @@ mod tests {
             target,
             intensity,
             justification: why.to_owned(),
+            second: None,
         }
     }
 

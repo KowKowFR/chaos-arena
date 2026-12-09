@@ -61,8 +61,9 @@ attack: Attack | null,
 attack_effective: boolean | null, 
 /**
  * Detection time, in milliseconds: from the attack being applied to the
- * instant the scoring engine counts the fault as detected by Blue.
- * `null` when Blue has not detected it, or never did.
+ * instant the scoring engine counts the fault as detected by Blue; for
+ * a combined attack, the instant both faults are. `null` when Blue has
+ * not detected it, or never did.
  */
 detection_ms: number | null, 
 /**
@@ -72,7 +73,7 @@ detection_ms: number | null,
 recovery_ms: number | null, 
 /**
  * Blue's graded diagnoses, in the order they were declared. At most
- * three.
+ * three. A combined attack needs one `correct` per fault.
  */
 diagnoses: Array<GradedDiagnosis>, 
 /**

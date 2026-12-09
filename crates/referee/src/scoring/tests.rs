@@ -90,6 +90,7 @@ fn attack(kind: FaultKind, target: Service) -> Attack {
         target,
         intensity: None,
         justification: "test".to_owned(),
+        second: None,
     }
 }
 

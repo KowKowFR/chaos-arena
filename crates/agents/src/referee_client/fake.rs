@@ -19,6 +19,7 @@
 //!     target: Service::Notifier,
 //!     intensity: Some(30),
 //!     justification: "Scripted.".to_owned(),
+//!     second: None,
 //! };
 //! let round = fake.start_round_with_fault(fault);
 //! fake.set_tool_output(ToolName::Logs, "WARN timeout calling notifier (x14)");
@@ -375,6 +376,7 @@ fn empty_briefing() -> RedBriefing {
         catalogue: Vec::new(),
         cluster_state: String::new(),
         history: Vec::new(),
+        pair_rules: Vec::new(),
     }
 }
 
@@ -1512,6 +1514,7 @@ mod tests {
             target: Service::Notifier,
             intensity: Some(30),
             justification: "Scripted.".to_owned(),
+            second: None,
         }
     }
 
@@ -1527,22 +1530,26 @@ mod tests {
                         max: 2000,
                     }),
                     available: true,
+                    combinable: false,
                 },
                 CatalogueEntry {
                     kind: FaultKind::ScaleToZero,
                     targets: Service::ALL.to_vec(),
                     intensity: None,
                     available: true,
+                    combinable: false,
                 },
                 CatalogueEntry {
                     kind: FaultKind::PodKill,
                     targets: Service::ALL.to_vec(),
                     intensity: None,
                     available: false,
+                    combinable: false,
                 },
             ],
             cluster_state: "all pods ready".to_owned(),
             history: Vec::new(),
+            pair_rules: Vec::new(),
         }
     }
 
@@ -1552,6 +1559,7 @@ mod tests {
             target,
             intensity,
             justification: "Scripted.".to_owned(),
+            second: None,
         }
     }
 
@@ -2349,6 +2357,7 @@ mod tests {
             target: Service::Tasks,
             intensity,
             justification: "Scripted.".to_owned(),
+            second: None,
         };
         let unavailable = Attack {
             kind: FaultKind::PodKill,

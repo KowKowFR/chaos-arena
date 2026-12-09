@@ -320,6 +320,7 @@ async fn attack_is_posted_with_its_key_and_a_refusal_is_an_answer() {
         target: Service::Notifier,
         intensity: Some(5000),
         justification: "Blue missed two network faults out of six.".to_owned(),
+        second: None,
     };
     let referee = client(&server.uri());
 

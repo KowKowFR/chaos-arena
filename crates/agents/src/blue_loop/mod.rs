@@ -32,6 +32,7 @@
 //!     target: Service::Notifier,
 //!     intensity: None,
 //!     justification: "Scripted.".to_owned(),
+//!     second: None,
 //! });
 //! referee.set_tool_output(ToolName::Pods, "gateway 1/1 Running\ntasks 1/1 Running");
 //! let model = FakeLlm::new("claude-opus-5-5");

@@ -49,6 +49,7 @@ fn fault(kind: FaultKind, target: Service) -> Attack {
         target,
         intensity: None,
         justification: "Scripted.".to_owned(),
+        second: None,
     }
 }
 
@@ -1305,6 +1306,7 @@ async fn a_key_that_is_not_blues_stops_the_agent() {
         catalogue: Vec::new(),
         cluster_state: String::new(),
         history: Vec::new(),
+        pair_rules: Vec::new(),
     });
     let mut red = table.blue_with(
         table.model.clone(),
@@ -1345,9 +1347,11 @@ async fn waits_for_its_turn_and_plays_each_round_with_a_new_conversation() {
             targets: vec![Service::Notifier],
             intensity: None,
             available: true,
+            combinable: false,
         }],
         cluster_state: String::new(),
         history: Vec::new(),
+        pair_rules: Vec::new(),
     });
     tokio::time::sleep(Duration::from_secs(30)).await;
     assert!(table.model.requests().is_empty());

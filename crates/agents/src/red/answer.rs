@@ -351,6 +351,7 @@ pub fn read_attack(
                 target,
                 intensity,
                 justification: justification.to_owned(),
+                second: None,
             })
         }
         _ => Err(InvalidAnswer::Attack { problems }),
@@ -473,6 +474,7 @@ fn check_rules(
             target,
             intensity,
             justification: String::new(),
+            second: None,
         };
         if !allowed.allows(&attack) {
             problems.push(Problem::RefusedEarlier { kind, target });
@@ -664,6 +666,7 @@ mod tests {
                 max,
             }),
             available,
+            combinable: false,
         }
     }
 
@@ -683,6 +686,7 @@ mod tests {
             ],
             cluster_state: "all pods ready".to_owned(),
             history: Vec::new(),
+            pair_rules: Vec::new(),
         }
     }
 
@@ -725,6 +729,7 @@ mod tests {
                 target: Service::Notifier,
                 intensity: Some(600),
                 justification: "Blue missed two network faults out of six.".to_owned(),
+                second: None,
             }
         );
     }
@@ -898,6 +903,7 @@ mod tests {
             target: Service::Gateway,
             intensity: None,
             justification: String::new(),
+            second: None,
         };
         allowed.refuse(&refused, AttackRefusalReason::TargetNotAllowed);
         let kill = |target: &str| json!({"kind": "pod_kill", "target": target, "justification": "A short outage."});
@@ -1009,6 +1015,7 @@ mod tests {
             ],
             cluster_state: String::new(),
             history: Vec::new(),
+            pair_rules: Vec::new(),
         };
         let tool = submit_attack_tool(&briefing, &AllowedFaults::from_briefing(&briefing));
 

@@ -74,6 +74,7 @@ fn latency(target: Service) -> Attack {
         target,
         intensity: Some(600),
         justification: "Blue missed two network faults out of six.".to_owned(),
+        second: None,
     }
 }
 
@@ -2122,6 +2123,7 @@ async fn alternating_roles_swaps_the_models_every_round_with_one_kind_per_pair()
         target: Service::Tasks,
         intensity: Some(2),
         justification: "Another kind.".to_owned(),
+        second: None,
     };
     let refused = game
         .engine

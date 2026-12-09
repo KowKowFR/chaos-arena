@@ -624,6 +624,7 @@ mod tests {
             target,
             intensity,
             justification: "Because.".to_owned(),
+            second: None,
         }
     }
 

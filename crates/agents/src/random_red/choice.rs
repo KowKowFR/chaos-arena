@@ -155,6 +155,7 @@ impl AllowedFaults {
             target,
             intensity,
             justification: JUSTIFICATION.to_owned(),
+            second: None,
         })
     }
 
@@ -170,6 +171,7 @@ impl AllowedFaults {
     /// | `kind_unavailable` | The kind |
     /// | `target_not_allowed` | The target, for that kind; the kind with its last target |
     /// | `invalid_intensity`, `out_of_bounds` | The kind: its intensity rule is not the one of the briefing |
+    /// | `pair_not_allowed` | The kind: the baseline attacks with one fault, so the referee contradicts the briefing |
     ///
     /// Every refusal removes at least the refused attack, so a round cannot
     /// submit the same refused attack twice.
@@ -186,7 +188,8 @@ impl AllowedFaults {
             }
             AttackRefusalReason::KindUnavailable
             | AttackRefusalReason::InvalidIntensity
-            | AttackRefusalReason::OutOfBounds => {
+            | AttackRefusalReason::OutOfBounds
+            | AttackRefusalReason::PairNotAllowed => {
                 self.kinds.retain(|options| options.kind != kind);
             }
         }
@@ -228,6 +231,7 @@ pub(super) mod testing {
                 max,
             }),
             available: true,
+            combinable: false,
         }
     }
 
@@ -236,6 +240,7 @@ pub(super) mod testing {
             catalogue,
             cluster_state: "gateway 2/2 ready, tasks 2/2 ready, notifier 1/1 ready".to_owned(),
             history: Vec::new(),
+            pair_rules: Vec::new(),
         }
     }
 
@@ -334,6 +339,7 @@ mod tests {
                         target,
                         intensity,
                         justification: String::new(),
+                        second: None,
                     };
                     if referee_verdict(briefing, &attack).is_ok() {
                         combinations.insert(combination(&attack));
@@ -557,6 +563,7 @@ mod tests {
             target,
             intensity,
             justification: String::new(),
+            second: None,
         };
         let latency = FaultKind::NetworkLatency;
 
@@ -587,6 +594,7 @@ mod tests {
                         target,
                         intensity,
                         justification: String::new(),
+                        second: None,
                     };
                     assert_eq!(
                         allowed.allows(&attack),
@@ -821,6 +829,7 @@ mod tests {
             target,
             intensity: None,
             justification: JUSTIFICATION.to_owned(),
+            second: None,
         };
         let reason = AttackRefusalReason::TargetNotAllowed;
 
@@ -877,6 +886,7 @@ mod tests {
             target: Service::Gateway,
             intensity: Some(1),
             justification: String::new(),
+            second: None,
         };
 
         allowed.refuse(&stranger, AttackRefusalReason::KindUnavailable);
@@ -976,6 +986,7 @@ mod tests {
             target,
             intensity,
             justification: String::new(),
+            second: None,
         };
         let verdict = |attack: &Attack| match referee_verdict(&briefing, attack) {
             Ok(()) => AttackVerdict::Accepted,

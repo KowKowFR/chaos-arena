@@ -138,6 +138,7 @@ fn attack(target: Service, justification: &str) -> Attack {
         target,
         intensity: Some(30),
         justification: justification.to_owned(),
+        second: None,
     }
 }
 

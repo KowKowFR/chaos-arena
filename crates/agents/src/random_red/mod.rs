@@ -29,9 +29,11 @@
 //!         targets: vec![Service::Tasks, Service::Notifier],
 //!         intensity: Some(IntensityBounds { unit: "percent".to_owned(), min: 5, max: 50 }),
 //!         available: true,
+//!         combinable: true,
 //!     }],
 //!     cluster_state: String::new(),
 //!     history: Vec::new(),
+//!     pair_rules: Vec::new(),
 //! };
 //! let referee = FakeReferee::new();
 //! referee.start_round_awaiting_attack(briefing);

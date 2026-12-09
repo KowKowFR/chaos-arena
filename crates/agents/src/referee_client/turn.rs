@@ -79,6 +79,7 @@ mod tests {
             target: Service::Tasks,
             intensity: Some(30),
             justification: "Test fault.".to_owned(),
+            second: None,
         }
     }
 
@@ -168,6 +169,7 @@ mod tests {
             catalogue: Vec::new(),
             cluster_state: String::new(),
             history: Vec::new(),
+            pair_rules: Vec::new(),
         });
         waiting.await.unwrap();
 

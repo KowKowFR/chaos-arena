@@ -245,6 +245,7 @@ mod tests {
                 max,
             }),
             available,
+            combinable: false,
         }
     }
 
@@ -264,6 +265,7 @@ mod tests {
                 target,
                 intensity,
                 justification: justification.to_owned(),
+                second: None,
             },
             diagnosis,
             winner,
@@ -308,6 +310,7 @@ mod tests {
                     "No replica,\n no service.",
                 ),
             ],
+            pair_rules: Vec::new(),
         }
     }
 

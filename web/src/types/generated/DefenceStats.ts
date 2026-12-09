@@ -63,8 +63,9 @@ detected: number,
  */
 detection_median_ms: number | null, 
 /**
- * Those in which Blue gave a correct diagnosis, at any of its attempts.
- * Never less than `resolved`.
+ * Those in which Blue gave a correct diagnosis of every fault of the
+ * attack (both of a combined attack), at any of its attempts. Never
+ * less than `resolved`.
  */
 diagnosed: number, 
 /**
