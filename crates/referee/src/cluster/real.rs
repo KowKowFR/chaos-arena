@@ -347,7 +347,7 @@ fn now() -> Timestamp {
 }
 
 /// Bounds the time the client waits for an answer.
-fn with_request_timeout(mut config: Config) -> Config {
+pub(crate) fn with_request_timeout(mut config: Config) -> Config {
     config.read_timeout = Some(REQUEST_TIMEOUT);
     config
 }
@@ -359,7 +359,7 @@ fn with_request_timeout(mut config: Config) -> Config {
 /// `None`; a 404 then means that the resource type itself is unknown to the
 /// API server (a custom resource that is not installed) and stays a
 /// [`ClusterError::Api`].
-fn api_error(error: &kube::Error, target: Option<(&str, &str)>) -> ClusterError {
+pub(crate) fn api_error(error: &kube::Error, target: Option<(&str, &str)>) -> ClusterError {
     match error {
         kube::Error::Api(status) => match (status.code, target) {
             (404, Some((kind, name))) => ClusterError::not_found(kind, name),
