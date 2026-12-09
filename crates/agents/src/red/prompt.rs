@@ -17,7 +17,7 @@
 //! use agents::red::prompt::RedPromptVersion;
 //!
 //! let version = RedPromptVersion::DEFAULT;
-//! assert_eq!(version.id(), "red-v2");
+//! assert_eq!(version.id(), "red-v3");
 //! assert!(version.text().contains("`submit_attack`"));
 //! assert!(version.observes());
 //! ```
@@ -45,17 +45,23 @@ pub enum RedPromptVersion {
     /// criteria in its text, which spectators read once the round is over
     /// (issue #201).
     V2,
+    /// `prompts/red-v3.md`: `red-v2` with every sentence for the spectators
+    /// in French, and the eight faults described as they were measured on
+    /// the staging cluster, with how Blue repairs each (issue #194).
+    V3,
 }
 
 impl RedPromptVersion {
     /// Every version, oldest first.
-    pub const ALL: [Self; 2] = [Self::V1, Self::V2];
+    pub const ALL: [Self; 3] = [Self::V1, Self::V2, Self::V3];
 
-    /// The version the agent uses when its configuration names none: `red-v2`,
-    /// the first that observes. `red-v1` played mild attacks without looking
-    /// at the cluster and lost every round of the tournament of 2026-12-08;
-    /// issue #201 asks for an attacker that scouts and hits hard.
-    pub const DEFAULT: Self = Self::V2;
+    /// The version the agent uses when its configuration names none:
+    /// `red-v3`. `red-v2` was the first that observes (`red-v1` played mild
+    /// attacks without looking at the cluster and lost every round of the
+    /// tournament of 2026-12-08); `red-v3` keeps its method, writes for the
+    /// spectators in French and describes the faults as measured (issue
+    /// #194).
+    pub const DEFAULT: Self = Self::V3;
 
     /// The identifier of this version: the name of its file without the
     /// extension, e.g. `"red-v1"`. Record it with every result produced with
@@ -65,6 +71,7 @@ impl RedPromptVersion {
         match self {
             Self::V1 => "red-v1",
             Self::V2 => "red-v2",
+            Self::V3 => "red-v3",
         }
     }
 
@@ -74,6 +81,7 @@ impl RedPromptVersion {
         match self {
             Self::V1 => include_str!("../../prompts/red-v1.md"),
             Self::V2 => include_str!("../../prompts/red-v2.md"),
+            Self::V3 => include_str!("../../prompts/red-v3.md"),
         }
     }
 
@@ -85,7 +93,7 @@ impl RedPromptVersion {
     pub const fn observes(self) -> bool {
         match self {
             Self::V1 => false,
-            Self::V2 => true,
+            Self::V2 | Self::V3 => true,
         }
     }
 
@@ -133,6 +141,10 @@ mod tests {
     use super::{RedPromptVersion, UnknownRedPromptVersion};
     use crate::red::answer::{ATTACK_FIELDS, SUBMIT_ATTACK};
 
+    /// The sentence that states the language rule in every prompt that
+    /// writes for the spectators in French.
+    const FRENCH_RULE: &str = "Every sentence you write for them is in natural, fluent French";
+
     /// Code terms a prompt may use besides the vocabulary of `common`: the
     /// tool of the answer, its fields, and the JSON value of an intensity a
     /// kind does not take.
@@ -167,13 +179,15 @@ mod tests {
         assert_eq!(RedPromptVersion::V1.id(), "red-v1");
         assert_eq!(RedPromptVersion::V1.to_string(), "red-v1");
         assert_eq!(RedPromptVersion::V2.id(), "red-v2");
-        assert_eq!(RedPromptVersion::DEFAULT, RedPromptVersion::V2);
+        assert_eq!(RedPromptVersion::V3.id(), "red-v3");
+        assert_eq!(RedPromptVersion::DEFAULT, RedPromptVersion::V3);
     }
 
     #[test]
     fn only_the_versions_that_explain_the_tools_observe() {
         assert!(!RedPromptVersion::V1.observes());
         assert!(RedPromptVersion::V2.observes());
+        assert!(RedPromptVersion::V3.observes());
         for version in RedPromptVersion::ALL {
             assert_eq!(
                 version.text().contains("12 observation calls"),
@@ -223,8 +237,25 @@ mod tests {
             [
                 ("red-v1", "3eed9ce2970db4f9".to_owned()),
                 ("red-v2", "3d1d6502888827b3".to_owned()),
+                ("red-v3", "f7bccfb8383575da".to_owned()),
             ]
         );
+    }
+
+    /// From `red-v3`, everything Red writes for the spectators is in French,
+    /// while the instructions stay in English.
+    #[test]
+    fn prompts_from_v3_ask_for_french() {
+        for version in RedPromptVersion::ALL {
+            let text = version.text();
+            let asks = text.contains(FRENCH_RULE)
+                && text.contains("This rule has no exception.")
+                && text.contains("`justification`")
+                && text.contains("never translated");
+
+            assert_eq!(asks, version >= RedPromptVersion::V3, "{version}");
+        }
+        assert!(RedPromptVersion::DEFAULT.text().contains(FRENCH_RULE));
     }
 
     #[test]
