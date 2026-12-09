@@ -74,8 +74,16 @@ pub mod tournaments;
 /// Migrations of the referee, embedded at compile time from `migrations/`.
 pub static MIGRATOR: Migrator = sqlx::migrate!();
 
-/// How long [`connect`] waits for the first connection before it gives up.
+/// How long [`connect`] keeps trying the first connection before it gives up.
 pub const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// The wait before the first new attempt at a refused connection; it doubles
+/// after each attempt, up to [`MAX_RETRY_DELAY`]. A new pod's traffic can be
+/// refused for about half a second while the network policies are programmed.
+pub const FIRST_RETRY_DELAY: Duration = Duration::from_millis(100);
+
+/// The longest wait between two attempts at the first connection.
+pub const MAX_RETRY_DELAY: Duration = Duration::from_secs(1);
 
 /// How long a query waits for a free connection of the pool before it fails,
 /// so a database outage shows up as errors rather than hanging requests.
@@ -145,18 +153,23 @@ impl DbError {
 ///
 /// The server must be reachable now: the first connection is opened before
 /// the function returns, and a failure reports its real cause (connection
-/// refused, wrong password, unknown database).
+/// refused, wrong password, unknown database). A connection that fails for a
+/// passing reason (refused or reset, or a server still starting up) is tried
+/// again with a short backoff, for at most [`CONNECT_TIMEOUT`] in all.
 ///
 /// Every connection uses the UTC time zone (`sqlx` sets it), so SQL such as
 /// `date_trunc('month', now())` works on UTC months.
 pub async fn connect(url: &DatabaseUrl) -> Result<PgPool, DbError> {
+    connect_within(url, CONNECT_TIMEOUT).await
+}
+
+/// [`connect`], trying the first connection for at most `timeout`.
+async fn connect_within(url: &DatabaseUrl, timeout: Duration) -> Result<PgPool, DbError> {
     let options = connect_options(url)?;
 
     // The pool retries a refused connection until its own timeout, then only
     // says that it timed out. One plain connection first reports the cause.
-    let probe = tokio::time::timeout(CONNECT_TIMEOUT, options.connect())
-        .await
-        .map_err(|_| DbError::ConnectTimeout(CONNECT_TIMEOUT))??;
+    let probe = retry_passing_failures(timeout, || options.connect()).await?;
     probe.close().await?;
 
     let pool = PgPoolOptions::new()
@@ -165,6 +178,46 @@ pub async fn connect(url: &DatabaseUrl) -> Result<PgPool, DbError> {
         .connect_with(options)
         .await?;
     Ok(pool)
+}
+
+/// Runs `attempt` until it succeeds, fails for a reason that does not pass,
+/// or `timeout` is spent. Waits [`FIRST_RETRY_DELAY`] after the first
+/// passing failure, then twice as long each time, up to [`MAX_RETRY_DELAY`].
+///
+/// When the time is spent while an attempt is pending, the result is
+/// [`DbError::ConnectTimeout`]; when the next wait would end after it, the
+/// last failure is returned, so its real cause is reported.
+async fn retry_passing_failures<T, F, Fut>(timeout: Duration, mut attempt: F) -> Result<T, DbError>
+where
+    F: FnMut() -> Fut,
+    Fut: std::future::Future<Output = Result<T, sqlx::Error>>,
+{
+    let deadline = tokio::time::Instant::now() + timeout;
+    let mut delay = FIRST_RETRY_DELAY;
+    loop {
+        let error = match tokio::time::timeout_at(deadline, attempt()).await {
+            Err(_) => return Err(DbError::ConnectTimeout(timeout)),
+            Ok(Ok(value)) => return Ok(value),
+            Ok(Err(error)) => error,
+        };
+        if !is_passing(&error) || tokio::time::Instant::now() + delay >= deadline {
+            return Err(error.into());
+        }
+        tracing::warn!(%error, retry_in_ms = delay.as_millis(), "PostgreSQL refused the connection, trying again");
+        tokio::time::sleep(delay).await;
+        delay = (delay * 2).min(MAX_RETRY_DELAY);
+    }
+}
+
+/// Whether a failed connection may succeed when tried again soon: the server
+/// is not reachable yet (refused, reset) or is still starting up (`57P03`).
+/// A wrong password or an unknown database is not.
+fn is_passing(error: &sqlx::Error) -> bool {
+    match error {
+        sqlx::Error::Io(_) => true,
+        sqlx::Error::Database(error) => error.code().as_deref() == Some("57P03"),
+        _ => false,
+    }
 }
 
 /// Builds a pool that opens its first connection only when a query needs one.
@@ -403,7 +456,10 @@ mod tests {
             .parse()
             .unwrap();
 
-        let error = connect(&url).await.unwrap_err();
+        // Tried again for the given time, then the cause is reported.
+        let error = connect_within(&url, Duration::from_millis(500))
+            .await
+            .unwrap_err();
 
         assert!(
             matches!(error, DbError::Database(sqlx::Error::Io(_))),
@@ -412,6 +468,83 @@ mod tests {
         assert!(
             !format!("{error} {error:?}").contains("s3cret"),
             "{error:?}"
+        );
+    }
+
+    fn refused() -> sqlx::Error {
+        sqlx::Error::Io(std::io::ErrorKind::ConnectionRefused.into())
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_connection_refused_at_first_is_tried_again_until_it_succeeds() {
+        let started = tokio::time::Instant::now();
+        let mut attempts = 0;
+
+        let result = retry_passing_failures(CONNECT_TIMEOUT, || {
+            attempts += 1;
+            let outcome = if attempts <= 3 {
+                Err(refused())
+            } else {
+                Ok(attempts)
+            };
+            async move { outcome }
+        })
+        .await;
+
+        assert_eq!(result.unwrap(), 4);
+        // 100 ms, then 200 ms, then 400 ms: about the half second a new pod
+        // waits for its network policies, well within the bound.
+        assert_eq!(started.elapsed(), Duration::from_millis(700));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_connection_refused_for_good_fails_with_its_cause_within_the_bound() {
+        let started = tokio::time::Instant::now();
+        let mut attempts = 0;
+
+        let result: Result<(), DbError> = retry_passing_failures(CONNECT_TIMEOUT, || {
+            attempts += 1;
+            async { Err(refused()) }
+        })
+        .await;
+
+        let error = result.unwrap_err();
+        assert!(
+            matches!(error, DbError::Database(sqlx::Error::Io(_))),
+            "{error:?}"
+        );
+        assert!(
+            started.elapsed() < CONNECT_TIMEOUT,
+            "{:?}",
+            started.elapsed()
+        );
+        assert!(attempts > 5, "{attempts}");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_failure_that_does_not_pass_is_not_tried_again() {
+        let mut attempts = 0;
+
+        let result: Result<(), DbError> = retry_passing_failures(CONNECT_TIMEOUT, || {
+            attempts += 1;
+            async { Err(sqlx::Error::Configuration("wrong".into())) }
+        })
+        .await;
+
+        assert!(matches!(
+            result,
+            Err(DbError::Database(sqlx::Error::Configuration(_)))
+        ));
+        assert_eq!(attempts, 1);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_attempt_that_never_answers_times_out() {
+        let result: Result<(), DbError> =
+            retry_passing_failures(CONNECT_TIMEOUT, std::future::pending).await;
+
+        assert!(
+            matches!(result, Err(DbError::ConnectTimeout(timeout)) if timeout == CONNECT_TIMEOUT)
         );
     }
 }
