@@ -242,7 +242,7 @@ The tabs of the Results screen, the rounds strip of the Live screen and the expo
         "blue_tokens": 37710, "blue_tokens_per_resolved_round": 37710
       },
       "by_fault": [{ "kind": "pod_kill", "stats": { "rounds": 1, "resolved": 1, "...": "..." } }],
-      "red": { "attacks_by_target": { "tasks": 1, "notifier": 1 }, "favourite_target": "tasks", "ineffective_attacks": 0 },
+      "red": { "attacks_by_target": { "tasks": 1, "notifier": 1 }, "favourite_target": "tasks", "ineffective_attacks": 0, "combined_attacks": 0 },
       "usage": { "red": { "...": "..." }, "blue": { "...": "..." }, "total": { "...": "..." } },
       "rounds": [{ "round": { "...": "..." }, "outcome": "recovered", "attack": { "...": "..." }, "...": "..." }],
       "head_to_head": null
@@ -252,7 +252,7 @@ The tabs of the Results screen, the rounds strip of the Live screen and the expo
 ```
 
 - `matchups` holds the tournament of the URL and the other tournaments of its `series`, oldest first. A tournament without a series is alone. One request therefore feeds every tab.
-- `by_fault` has one row per kind of fault the configuration allows, in the order of the catalogue, rows of zeros included.
+- `by_fault` has one row per kind of fault the configuration allows, in the order of the catalogue, rows of zeros included. A combined attack (two faults, `Attack.second`) counts in the row of each of its two kinds, and once for each service it hits in `red.attacks_by_target`; `red.combined_attacks` counts them.
 - `rounds` lists every round opened so far, in the order they were played, as `RoundSummary`.
 - Everything but `tournament` follows from `rounds` (`MatchupResults::new`).
 - `head_to_head` compares the two models of a tournament that alternates roles, `null` for any other tournament (`HeadToHead::new`):
@@ -262,7 +262,7 @@ The tabs of the Results screen, the rounds strip of the Live screen and the expo
   "a": {
     "player": { "model": "claude-sonnet-5-5", "connection": "api_credits" },
     "points": 65,
-    "rounds_attacking": 1, "won_attacking": 0,
+    "rounds_attacking": 1, "won_attacking": 0, "combined_attacks": 0,
     "rounds_defending": 1, "won_defending": 0,
     "defence": { "rounds": 1, "resolved": 0, "detection_median_ms": 37000, "recovery_median_ms": null, "...": "..." },
     "usage": { "calls": 3, "cost_micro_usd": 149500, "...": "..." }
@@ -274,7 +274,7 @@ The tabs of the Results screen, the rounds strip of the Live screen and the expo
 
   `a` is the model of `red` (Red in the odd rounds), `b` the model of `blue`. For each model:
   - `points` is its score in every round it played, on whichever side, the running round included;
-  - `rounds_attacking` and `won_attacking` count the finished rounds it attacked and won, `rounds_defending` and `won_defending` the ones it defended;
+  - `rounds_attacking` and `won_attacking` count the finished rounds it attacked and won, `combined_attacks` those in which it combined two faults, `rounds_defending` and `won_defending` the ones it defended;
   - `defence` is `DefenceStats` over the rounds it defended, with the detection and recovery medians;
   - `usage` adds up the calls it made on both sides; its `cost_micro_usd` is the cost of the model.
 
@@ -506,8 +506,8 @@ Who computes what, and from what. "Counted rounds" always means: finished rounds
 | --- | --- | --- | --- |
 | Resolved rounds | `DefenceStats.resolved` | counted rounds whose outcome is `recovered` | 0 |
 | Resolution rate | `resolved` / `rounds` | two integers; the UI divides and formats | `rounds` = 0: no rate (a dash), not 0 % |
-| Correct diagnosis rate | `diagnosed` / `rounds` | `diagnosed`: counted rounds with at least one diagnosis graded `correct`, at any of the three attempts | same |
-| Detection time of a round | `RoundSummary.detection_ms` | from the attack being applied (the round enters `in_progress`) to the instant the scoring engine counts the fault as detected | `null` when not detected |
+| Correct diagnosis rate | `diagnosed` / `rounds` | `diagnosed`: counted rounds with a diagnosis graded `correct` for each fault of the attack (one, two for a combined attack), at any of the three attempts | same |
+| Detection time of a round | `RoundSummary.detection_ms` | from the attack being applied (the round enters `in_progress`) to the instant the scoring engine counts the fault as detected; for a combined attack, both faults | `null` when not detected |
 | Undetected faults | `rounds` − `detected` | `detected`: counted rounds whose `detection_ms` is not `null` | 0 |
 | Median detection | `detection_median_ms` | `median` of `detection_ms` over the detected rounds | `null` |
 | Time to recovery of a round | `RoundSummary.recovery_ms` | from the attack being applied to the end of the round, for a `recovered` round only | `null` |
@@ -519,6 +519,7 @@ Who computes what, and from what. "Counted rounds" always means: finished rounds
 | Score of a tournament | `MatchupResults.score` | sum of the scores of its rounds, the running one included | 0 |
 | Favourite target | `AttackStats.favourite_target` | the service attacked most often in counted rounds; on a tie, the first of gateway, tasks, notifier | `null` |
 | Attacks without effect | `ineffective_attacks` | counted rounds whose `attack_effective` is `false` | 0 |
+| Combined attacks | `AttackStats.combined_attacks`, `ModelRecord.combined_attacks` | counted rounds (attacked by that model, for a `ModelRecord`) whose attack has a `second` fault | 0 |
 | Total tokens | `UsageTotals.total_tokens` | input + output + cache writes + cache reads | 0 |
 | Both sides | `UsageBySide.total` | `red` + `blue`, field by field | zeros |
 | Credits used | `CreditBudget.used_micro_usd` | sum of `cost_micro_usd` of the calls received in the month from players on `api_credits` | 0 |
