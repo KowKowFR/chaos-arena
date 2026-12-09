@@ -333,7 +333,11 @@ pub fn declare_output(graded: &GradedDiagnosis) -> String {
 /// says anyway; which fault remains is not said.
 #[must_use]
 pub fn declare_output_with_fault_left(graded: &GradedDiagnosis) -> String {
-    format!("{}; another fault is still active", declare_output(graded))
+    format!(
+        "{}; {}",
+        declare_output(graded),
+        common::ANOTHER_FAULT_ACTIVE
+    )
 }
 
 /// The result a replay of an allowed call gets when the call never

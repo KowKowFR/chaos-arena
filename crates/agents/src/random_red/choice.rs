@@ -174,8 +174,14 @@ impl AllowedFaults {
     /// | `pair_not_allowed` | The kind: the baseline attacks with one fault, so the referee contradicts the briefing |
     ///
     /// Every refusal removes at least the refused attack, so a round cannot
-    /// submit the same refused attack twice.
+    /// submit the same refused attack twice. A refused combined attack (only
+    /// Red's model submits one) takes nothing out: the referee may have
+    /// refused either fault or the pair, and its message, which the model
+    /// reads, says which.
     pub fn refuse(&mut self, attack: &Attack, reason: AttackRefusalReason) {
+        if attack.is_combined() {
+            return;
+        }
         let kind = attack.kind;
         match reason {
             AttackRefusalReason::TargetNotAllowed => {

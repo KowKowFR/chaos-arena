@@ -402,7 +402,7 @@ async fn solves_a_scripted_fault_by_observing_acting_and_declaring() {
     assert_eq!((summary.round, summary.round_number), (round, 1));
     assert_eq!(
         (summary.model.as_str(), summary.prompt),
-        (MODEL, BluePromptVersion::V2)
+        (MODEL, BluePromptVersion::V3)
     );
     assert_eq!(
         summary.calls,
@@ -577,6 +577,49 @@ async fn a_wrong_declaration_is_followed_by_a_correct_one() {
         wrong,
         "wrong: 2 attempt(s) left\n\nBudget left: 29 of 30 calls, 4 of 4 actions, 2 of 3 \
          declarations, about 5 min."
+    );
+    table.assert_fair();
+    table.model.assert_script_finished();
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_correct_declaration_that_leaves_a_fault_active_does_not_end_the_round() {
+    let table = Table::new(Rules::default());
+    table.referee.start_round_with_fault(Attack {
+        second: Some(common::Fault {
+            kind: FaultKind::HttpError,
+            target: Service::Notifier,
+            intensity: None,
+        }),
+        ..fault(FaultKind::PacketLoss, Service::Tasks)
+    });
+    table.model.script([
+        declare("tasks", "packet_loss").reasoning("The loss on tasks first."),
+        declare("notifier", "http_error").reasoning("The SLOs are still red: notifier too."),
+        ScriptedTurn::answer("Two faults, both named."),
+    ]);
+    let mut blue = table.blue(config());
+
+    let summary = table.play(&mut blue).await;
+
+    assert_eq!(summary.end, RoundEnd::Solved);
+    let grades: Vec<(DiagnosisOutcome, u8)> = summary
+        .diagnoses
+        .iter()
+        .map(|graded| (graded.outcome, graded.attempt))
+        .collect();
+    assert_eq!(
+        grades,
+        [
+            (DiagnosisOutcome::Correct, 1),
+            (DiagnosisOutcome::Correct, 2)
+        ]
+    );
+    let (_, is_error, first) = &results(&table.model.requests()[1])[0];
+    assert!(!is_error);
+    assert!(
+        first.starts_with("correct: 2 attempt(s) left; another fault is still active"),
+        "{first}"
     );
     table.assert_fair();
     table.model.assert_script_finished();

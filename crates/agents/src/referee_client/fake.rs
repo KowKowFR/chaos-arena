@@ -80,9 +80,9 @@ use common::agent_api::{
     ToolArgs, ToolArgsError, ToolRequest, ToolResponse,
 };
 use common::{
-    Attack, Diagnosis, DiagnosisOutcome, GradedDiagnosis, LlmUsage, Phase, RefusalReason, Round,
-    RoundId, Score, Side, Timestamp, ToolCall, ToolCallId, ToolKind, ToolName, ToolResult,
-    ToolVerdict, TournamentId,
+    Attack, Diagnosis, DiagnosisOutcome, Fault, GradedDiagnosis, LlmUsage, Phase, RefusalReason,
+    Round, RoundId, Score, Side, Timestamp, ToolCall, ToolCallId, ToolKind, ToolName, ToolResult,
+    ToolVerdict, TournamentId, ANOTHER_FAULT_ACTIVE,
 };
 use tokio::sync::Notify;
 use tokio::time::Instant;
@@ -387,19 +387,42 @@ fn refused(reason: RefusalReason, message: impl Into<String>) -> ToolVerdict {
     }
 }
 
-/// Compares a diagnosis with the answer sheet. Without an answer sheet
-/// nothing can be right.
-fn grade(attack: Option<&Attack>, diagnosis: Diagnosis) -> DiagnosisOutcome {
+/// The faults of the answer sheet that no earlier `correct` diagnosis
+/// named, as the referee grades against them. Without an answer sheet there
+/// is none.
+fn active_faults(attack: Option<&Attack>, graded: &[GradedDiagnosis]) -> Vec<Fault> {
     let Some(attack) = attack else {
-        return DiagnosisOutcome::Wrong;
+        return Vec::new();
     };
-    match (
-        attack.target == diagnosis.service,
-        attack.kind == diagnosis.kind,
-    ) {
-        (true, true) => DiagnosisOutcome::Correct,
-        (false, false) => DiagnosisOutcome::Wrong,
-        _ => DiagnosisOutcome::Partial,
+    attack
+        .faults()
+        .into_iter()
+        .filter(|fault| {
+            !graded.iter().any(|graded| {
+                graded.outcome == DiagnosisOutcome::Correct
+                    && graded.diagnosis.service == fault.target
+                    && graded.diagnosis.kind == fault.kind
+            })
+        })
+        .collect()
+}
+
+/// Compares a diagnosis with the faults still active, as the referee does:
+/// `correct` when it names one, `partial` when its service or its kind is
+/// that of one, `wrong` otherwise. With no fault, nothing can be right.
+fn grade(active: &[Fault], diagnosis: Diagnosis) -> DiagnosisOutcome {
+    let halves = |fault: &Fault| {
+        (
+            fault.target == diagnosis.service,
+            fault.kind == diagnosis.kind,
+        )
+    };
+    if active.iter().any(|fault| halves(fault) == (true, true)) {
+        DiagnosisOutcome::Correct
+    } else if active.iter().any(|fault| halves(fault) != (false, false)) {
+        DiagnosisOutcome::Partial
+    } else {
+        DiagnosisOutcome::Wrong
     }
 }
 
@@ -718,7 +741,9 @@ impl State {
                 })
             }
             Some(Produced::Grade(diagnosis, scripted)) => {
-                let outcome = scripted.unwrap_or_else(|| grade(state.attack.as_ref(), diagnosis));
+                let active = active_faults(state.attack.as_ref(), &state.diagnoses);
+                let outcome = scripted.unwrap_or_else(|| grade(&active, diagnosis));
+                let fault_left = outcome == DiagnosisOutcome::Correct && active.len() > 1;
                 budget.diagnoses.used += 1;
                 let graded = GradedDiagnosis {
                     diagnosis,
@@ -727,12 +752,16 @@ impl State {
                     attempts_left: u8::try_from(budget.diagnoses.remaining()).unwrap_or(u8::MAX),
                 };
                 state.diagnoses.push(graded);
-                if outcome == DiagnosisOutcome::Correct {
+                if outcome == DiagnosisOutcome::Correct && !fault_left {
                     state.round.phase = Phase::Recovering;
+                }
+                let mut output = format!("{outcome}: {} attempt(s) left", graded.attempts_left);
+                if fault_left {
+                    output.push_str(&format!("; {ANOTHER_FAULT_ACTIVE}"));
                 }
                 Some(ToolResult {
                     call_id: id,
-                    output: format!("{outcome}: {} attempt(s) left", graded.attempts_left),
+                    output,
                     is_error: false,
                     diagnosis: Some(graded),
                 })

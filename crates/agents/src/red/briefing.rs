@@ -72,6 +72,11 @@ fn seconds(duration: Duration) -> String {
 /// model to look at the cluster first and says what it has left to do it
 /// with ([`Scouting::line`]). Without, it is the message of `red-v1`.
 ///
+/// With `combines`, for a version that may combine two faults, the
+/// catalogue is followed by the kinds that may be combined and the pair
+/// rules of the briefing, when it has some. Without, the message is the one
+/// of the versions before combined attacks.
+///
 /// The text depends on nothing else, so that the same briefing always opens
 /// the same conversation.
 #[must_use]
@@ -80,6 +85,7 @@ pub fn opening_message(
     briefing: &RedBriefing,
     allowed: &AllowedFaults,
     scouting: Option<&Scouting>,
+    combines: bool,
 ) -> String {
     let first = match scouting {
         None => format!(
@@ -122,6 +128,25 @@ pub fn opening_message(
             "Not available in this round: {}.",
             names.join(", ")
         ));
+    }
+    let combinable: Vec<String> = briefing
+        .catalogue
+        .iter()
+        .filter(|entry| entry.combinable)
+        .map(|entry| format!("`{}`", entry.kind))
+        .collect();
+    if combines && !combinable.is_empty() && !briefing.pair_rules.is_empty() {
+        lines.push(format!(
+            "May be the other fault of a combined attack, given in `second`: {}.",
+            combinable.join(", ")
+        ));
+        lines.push("Rules of a combined attack:".to_owned());
+        lines.extend(
+            briefing
+                .pair_rules
+                .iter()
+                .map(|rule| format!("- {}", rule.trim())),
+        );
     }
 
     lines.push(String::new());
@@ -180,13 +205,24 @@ fn past_attack(past: &PastAttack, briefing: &RedBriefing) -> String {
         "- Round {}: `{}` on `{}`",
         past.round_number, attack.kind, attack.target
     );
-    if let Some(intensity) = attack.intensity {
-        let unit = briefing
-            .entry(attack.kind)
-            .and_then(|entry| entry.intensity.as_ref())
-            .map(|bounds| format!(" {}", bounds.unit))
-            .unwrap_or_default();
-        line.push_str(&format!(", intensity {intensity}{unit}"));
+    let intensity_of = |kind: FaultKind, intensity: Option<u32>| {
+        intensity.map_or_else(String::new, |intensity| {
+            let unit = briefing
+                .entry(kind)
+                .and_then(|entry| entry.intensity.as_ref())
+                .map(|bounds| format!(" {}", bounds.unit))
+                .unwrap_or_default();
+            format!(", intensity {intensity}{unit}")
+        })
+    };
+    line.push_str(&intensity_of(attack.kind, attack.intensity));
+    if let Some(second) = attack.second {
+        line.push_str(&format!(
+            ", combined with `{}` on `{}`{}",
+            second.kind,
+            second.target,
+            intensity_of(second.kind, second.intensity)
+        ));
     }
     line.push_str(". ");
     line.push_str(&match past.diagnosis {
@@ -315,7 +351,13 @@ mod tests {
     }
 
     fn message(briefing: &RedBriefing) -> String {
-        opening_message(7, briefing, &AllowedFaults::from_briefing(briefing), None)
+        opening_message(
+            7,
+            briefing,
+            &AllowedFaults::from_briefing(briefing),
+            None,
+            false,
+        )
     }
 
     fn scouting() -> Scouting {
@@ -327,11 +369,51 @@ mod tests {
     }
 
     #[test]
+    fn a_version_that_combines_reads_the_combinable_kinds_and_the_pair_rules() {
+        let mut briefing = briefing();
+        for entry in &mut briefing.catalogue {
+            entry.combinable = entry.available;
+        }
+        briefing.pair_rules = vec![
+            "The two faults are of two different kinds.".to_owned(),
+            "At most one of them is `bad_config` or `scale_to_zero`.".to_owned(),
+        ];
+        briefing.history[0].attack.second = Some(common::Fault {
+            kind: FaultKind::PodKill,
+            target: Service::Tasks,
+            intensity: None,
+        });
+        let allowed = AllowedFaults::from_briefing(&briefing);
+
+        let text = opening_message(7, &briefing, &allowed, None, true);
+
+        assert!(
+            text.contains(
+                "May be the other fault of a combined attack, given in `second`: \
+                 `packet_loss`, `pod_kill`.\nRules of a combined attack:\n- The two faults are \
+                 of two different kinds.\n- At most one of them is `bad_config` or \
+                 `scale_to_zero`.\n"
+            ),
+            "{text}"
+        );
+        assert!(
+            text.contains(
+                "- Round 5: `packet_loss` on `notifier`, intensity 30 percent, combined with \
+                 `pod_kill` on `tasks`. "
+            ),
+            "{text}"
+        );
+        // A version that does not combine is not told.
+        let single = opening_message(7, &briefing, &allowed, None, false);
+        assert!(!single.contains("combined attack"), "{single}");
+    }
+
+    #[test]
     fn a_version_that_observes_is_invited_to_and_told_what_it_has_left() {
         let briefing = briefing();
         let allowed = AllowedFaults::from_briefing(&briefing);
 
-        let text = opening_message(7, &briefing, &allowed, Some(&scouting()));
+        let text = opening_message(7, &briefing, &allowed, Some(&scouting()), false);
 
         assert!(text.starts_with(
             "Round 7: it is your turn. Observe the cluster with your tools if it helps, then \

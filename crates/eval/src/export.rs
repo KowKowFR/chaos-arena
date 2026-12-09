@@ -65,7 +65,7 @@ pub const RUNNER_NAME: &str = "eval";
 pub const RUNNER_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// Columns of `rounds.csv`.
-pub const ROUND_COLUMNS: [&str; 37] = [
+pub const ROUND_COLUMNS: [&str; 40] = [
     "matchup",
     "tournament_id",
     "round_number",
@@ -78,6 +78,9 @@ pub const ROUND_COLUMNS: [&str; 37] = [
     "fault_kind",
     "fault_target",
     "fault_intensity",
+    "second_fault_kind",
+    "second_fault_target",
+    "second_fault_intensity",
     "attack_effective",
     "detection_ms",
     "recovery_ms",
@@ -455,6 +458,15 @@ fn round_row(label: &str, tournament: TournamentId, summary: &RoundSummary) -> V
         opt(attack.map(|attack| attack.kind)),
         opt(attack.map(|attack| attack.target)),
         opt(attack.and_then(|attack| attack.intensity)),
+        opt(attack
+            .and_then(|attack| attack.second)
+            .map(|second| second.kind)),
+        opt(attack
+            .and_then(|attack| attack.second)
+            .map(|second| second.target)),
+        opt(attack
+            .and_then(|attack| attack.second)
+            .and_then(|second| second.intensity)),
         opt(summary.attack_effective),
         opt(summary.detection_ms),
         opt(summary.recovery_ms),
@@ -787,9 +799,9 @@ mod tests {
         let cells: Vec<&str> = running.split(',').collect();
         assert_eq!(cells[4], "in_progress");
         assert_eq!(&cells[5..7], ["", ""]);
-        assert_eq!(&cells[9..15], ["", "", "", "", "", ""]);
-        assert_eq!(cells[19], "");
-        assert_eq!(cells[36], "");
+        assert_eq!(&cells[9..18], ["", "", "", "", "", "", "", "", ""]);
+        assert_eq!(cells[22], "");
+        assert_eq!(cells[39], "");
     }
 
     #[test]

@@ -148,7 +148,7 @@ async fn a_red_process_waits_for_its_turn_and_stops_cleanly_on_sigterm() {
     assert_eq!(started["side"], "red");
     assert_eq!(started["model"], "claude-sonnet-5-5");
     assert_eq!(started["connection"], "api_credits");
-    assert_eq!(started["prompt"], "red-v3");
+    assert_eq!(started["prompt"], "red-v4");
     assert_eq!(started["referee_url"], format!("{}/", referee.uri()));
     log.until("Red agent started; record the prompt and the fallback seed with the results")
         .await;
@@ -200,7 +200,7 @@ async fn a_key_the_referee_refuses_does_not_stop_the_process() {
     let started = log.until("agents started").await;
     assert_eq!(started["side"], "blue");
     assert_eq!(started["model"], "claude-opus-5-5");
-    assert_eq!(started["prompt"], "blue-v2");
+    assert_eq!(started["prompt"], "blue-v3");
     assert_eq!(started["round_time_limit_ms"], 300_000);
     assert_eq!(started["error_rate_threshold"], 0.01);
     assert_eq!(started["latency_p95_threshold_ms"], 150.0);

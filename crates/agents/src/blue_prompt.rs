@@ -55,16 +55,22 @@ pub enum BluePromptVersion {
     /// the spectators in French, and the eight faults described as they were
     /// measured on the staging cluster, with the repair of each (issue #194).
     V2,
+    /// `prompts/blue-v3.md`: `blue-v2` with combined attacks: one or two
+    /// faults may be active, one declaration per fault, and the round goes on
+    /// after a `correct` declaration while another fault is active (issue
+    /// #208).
+    V3,
 }
 
 impl BluePromptVersion {
     /// Every version, oldest first.
-    pub const ALL: [Self; 2] = [Self::V1, Self::V2];
+    pub const ALL: [Self; 3] = [Self::V1, Self::V2, Self::V3];
 
     /// The version an agent uses when its configuration names none:
-    /// `blue-v2`, which writes for the spectators in French and knows the
+    /// `blue-v3`, which knows that Red may combine two faults (issue #208),
+    /// and like `blue-v2` writes for the spectators in French and knows the
     /// faults as measured (issue #194).
-    pub const DEFAULT: Self = Self::V2;
+    pub const DEFAULT: Self = Self::V3;
 
     /// The identifier of this version: the name of its file without the
     /// extension, e.g. `"blue-v1"`. Record it with every result produced with
@@ -74,6 +80,7 @@ impl BluePromptVersion {
         match self {
             Self::V1 => "blue-v1",
             Self::V2 => "blue-v2",
+            Self::V3 => "blue-v3",
         }
     }
 
@@ -83,6 +90,7 @@ impl BluePromptVersion {
         match self {
             Self::V1 => include_str!("../prompts/blue-v1.md"),
             Self::V2 => include_str!("../prompts/blue-v2.md"),
+            Self::V3 => include_str!("../prompts/blue-v3.md"),
         }
     }
 
@@ -91,7 +99,7 @@ impl BluePromptVersion {
     #[must_use]
     pub const fn placeholders(self) -> &'static [Placeholder] {
         match self {
-            Self::V1 | Self::V2 => &Placeholder::ALL,
+            Self::V1 | Self::V2 | Self::V3 => &Placeholder::ALL,
         }
     }
 
@@ -504,7 +512,8 @@ mod tests {
         assert_eq!(BluePromptVersion::V1.id(), "blue-v1");
         assert_eq!(BluePromptVersion::V1.to_string(), "blue-v1");
         assert_eq!(BluePromptVersion::V2.id(), "blue-v2");
-        assert_eq!(BluePromptVersion::DEFAULT, BluePromptVersion::V2);
+        assert_eq!(BluePromptVersion::V3.id(), "blue-v3");
+        assert_eq!(BluePromptVersion::DEFAULT, BluePromptVersion::V3);
     }
 
     #[test]
@@ -546,6 +555,7 @@ mod tests {
             [
                 ("blue-v1", "25eee7ccc2479a48".to_owned()),
                 ("blue-v2", "05947d02f4575aa0".to_owned()),
+                ("blue-v3", "2b1bd42709ca674b".to_owned()),
             ]
         );
     }
@@ -572,6 +582,7 @@ mod tests {
 
         assert_eq!(BluePromptVersion::V1.placeholders(), Placeholder::ALL);
         assert_eq!(BluePromptVersion::V2.placeholders(), Placeholder::ALL);
+        assert_eq!(BluePromptVersion::V3.placeholders(), Placeholder::ALL);
     }
 
     #[test]
