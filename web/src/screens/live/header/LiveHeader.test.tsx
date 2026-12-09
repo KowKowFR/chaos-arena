@@ -75,7 +75,7 @@ describe("LiveHeader", () => {
     receive(...sameSecond(text(10, "blue", "is above 300 ms.")));
 
     expect(commits()).toBe(before);
-    expect(screen.getByText("Round 07")).toBeInTheDocument();
+    expect(screen.getByText("Manche 07")).toBeInTheDocument();
   });
 
   it("renders once per second for the clock, and for nothing else", () => {
@@ -122,7 +122,7 @@ describe("PhaseTimeline", () => {
     receive(toolResult(7, "call-5"), declare);
     expect(commits()).toBe(before + 1);
     expect(screen.getByRole("list")).toHaveAccessibleDescription(
-      "Current phase: Repair, 4 of 6.",
+      "Phase en cours : Réparation, 4 sur 6.",
     );
 
     receive(toolCall(9, "call-9"));
@@ -135,7 +135,7 @@ describe("RoundClock", () => {
     receive(opened(1));
     render(<RoundClock roundId={liveStore.getState().roundOrder[0]} />);
 
-    expect(screen.getByRole("timer")).toHaveTextContent("00:01elapsed");
+    expect(screen.getByRole("timer")).toHaveTextContent("00:01écoulé");
   });
 
   it("reads 'of 10:00' when it is given the limit", () => {
@@ -147,7 +147,7 @@ describe("RoundClock", () => {
       />,
     );
 
-    expect(screen.getByRole("timer")).toHaveTextContent("00:01of 10:00");
+    expect(screen.getByRole("timer")).toHaveTextContent("00:01sur 10:00");
   });
 
   it("stops its timer when it leaves the page", () => {

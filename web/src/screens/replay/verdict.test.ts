@@ -17,18 +17,18 @@ describe("stepVerdict", () => {
     expect(
       readSteps(LOST.steps).map((step) => stepVerdict(step, over)),
     ).toEqual([
-      { label: "Applied", tone: "good" },
-      { label: "Allowed", tone: "good" },
-      { label: "Useless action", tone: "bad" },
-      { label: "Partial diagnosis", tone: "bad" },
-      { label: "Wrong diagnosis", tone: "bad" },
-      { label: "Lost by Blue", tone: "bad" },
+      { label: "Appliquée", tone: "good" },
+      { label: "Autorisé", tone: "good" },
+      { label: "Action inutile", tone: "bad" },
+      { label: "Diagnostic partiel", tone: "bad" },
+      { label: "Diagnostic faux", tone: "bad" },
+      { label: "Perdue par Blue", tone: "bad" },
     ]);
   });
 
   it("calls an applied attack applied", () => {
     expect(stepVerdict(attackStep(4), over)).toEqual({
-      label: "Applied",
+      label: "Appliquée",
       tone: "good",
     });
   });
@@ -48,11 +48,11 @@ describe("stepVerdict", () => {
     };
 
     expect(stepVerdict(refused, over)).toEqual({
-      label: "Refused",
+      label: "Refusé",
       tone: "bad",
     });
     expect(stepVerdict(refused, playing)).toEqual({
-      label: "Refused",
+      label: "Refusé",
       tone: "bad",
     });
   });
@@ -61,11 +61,11 @@ describe("stepVerdict", () => {
     const pending = { ...callStep(10, "pods"), result: null };
 
     expect(stepVerdict(pending, playing)).toEqual({
-      label: "Waiting for the result",
+      label: "En attente du résultat",
       tone: "neutral",
     });
     expect(stepVerdict(pending, over)).toEqual({
-      label: "No result",
+      label: "Aucun résultat",
       tone: "neutral",
     });
   });
@@ -74,7 +74,7 @@ describe("stepVerdict", () => {
     const failed = callStep(10, "promql", { query: "up" });
     failed.result = { ...failed.result!, is_error: true, output: "timeout" };
 
-    expect(stepVerdict(failed, over)).toEqual({ label: "Failed", tone: "bad" });
+    expect(stepVerdict(failed, over)).toEqual({ label: "Échec", tone: "bad" });
   });
 
   it("calls a useless action useless", () => {
@@ -83,13 +83,13 @@ describe("stepVerdict", () => {
         callStep(10, "restart", { service: "tasks" }, { useless: true }),
         over,
       ),
-    ).toEqual({ label: "Useless action", tone: "bad" });
+    ).toEqual({ label: "Action inutile", tone: "bad" });
   });
 
   it.each([
-    ["correct", { label: "Correct diagnosis", tone: "good" }],
-    ["partial", { label: "Partial diagnosis", tone: "bad" }],
-    ["wrong", { label: "Wrong diagnosis", tone: "bad" }],
+    ["correct", { label: "Diagnostic correct", tone: "good" }],
+    ["partial", { label: "Diagnostic partiel", tone: "bad" }],
+    ["wrong", { label: "Diagnostic faux", tone: "bad" }],
   ] as const)("grades a %s diagnosis", (outcome, verdict) => {
     expect(stepVerdict(declareStep(20, { outcome }), over)).toEqual(verdict);
   });
@@ -102,7 +102,7 @@ describe("stepVerdict", () => {
     };
 
     expect(stepVerdict(step, over)).toEqual({
-      label: "Diagnosis: almost",
+      label: "Diagnostic : almost",
       tone: "neutral",
     });
   });
@@ -111,15 +111,15 @@ describe("stepVerdict", () => {
     expect(
       stepVerdict(callStep(10, "logs", { service: "tasks" }), over),
     ).toEqual({
-      label: "Allowed",
+      label: "Autorisé",
       tone: "good",
     });
   });
 
   it.each([
-    ["blue", { label: "Won by Blue", tone: "good" }],
-    ["red", { label: "Lost by Blue", tone: "bad" }],
-    [null, { label: "No winner", tone: "neutral" }],
+    ["blue", { label: "Gagnée par Blue", tone: "good" }],
+    ["red", { label: "Perdue par Blue", tone: "bad" }],
+    [null, { label: "Sans vainqueur", tone: "neutral" }],
   ] as const)("ends a round won by %s", (winner, verdict) => {
     expect(
       stepVerdict(finishedStep(300, "recovered"), { over: true, winner }),

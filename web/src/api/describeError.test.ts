@@ -24,61 +24,61 @@ describe("describeApiError, for a read", () => {
     [
       "the referee is not running",
       { kind: "unreachable", status: 502 },
-      "The referee is not reachable",
+      "L'arbitre est injoignable",
       true,
     ],
     [
       "it takes too long",
       { kind: "timeout" },
-      "The referee did not answer in time",
+      "L'arbitre n'a pas répondu à temps",
       true,
     ],
     [
       "it fails",
       { kind: "server", status: 500, code: "internal" },
-      "The referee failed",
+      "L'arbitre a échoué",
       true,
     ],
     [
       "it is starting or stopping",
       { kind: "server", status: 503, code: "unavailable" },
-      "The referee is unavailable",
+      "L'arbitre est indisponible",
       true,
     ],
     [
       "the route does not exist",
       { kind: "not_found", status: 404, code: "not_found" },
-      "Not found",
+      "Introuvable",
       false,
     ],
     [
       "the tournament does not exist",
       { kind: "not_found", status: 404, code: "tournament_not_found" },
-      "This tournament does not exist",
+      "Ce tournoi n'existe pas",
       false,
     ],
     [
       "the round does not exist",
       { kind: "not_found", status: 404, code: "round_not_found" },
-      "This round does not exist",
+      "Cette manche n'existe pas",
       false,
     ],
     [
       "the request is refused",
       { kind: "rejected", status: 400, code: "invalid_request" },
-      "The referee refused the request",
+      "L'arbitre a refusé la requête",
       false,
     ],
     [
       "the code is unknown to this build",
       { kind: "rejected", status: 409, code: "tournament_paused" },
-      "The referee refused the request",
+      "L'arbitre a refusé la requête",
       false,
     ],
     [
       "another server answered",
       { kind: "invalid_response", status: 200 },
-      "Unexpected answer",
+      "Réponse inattendue",
       true,
     ],
   ])("says so when %s", (_, init, title, canRetry) => {
@@ -109,9 +109,9 @@ describe("describeApiError, for a read", () => {
     );
 
     expect(description).toEqual({
-      title: "The configuration was refused",
-      text: "It breaks a rule of the referee, named below.",
-      quote: "The referee says: rounds must be between 1 and 20, got 40",
+      title: "La configuration a été refusée",
+      text: "Elle enfreint une règle de l'arbitre, indiquée ci-dessous.",
+      quote: "L'arbitre indique : rounds must be between 1 and 20, got 40",
       details: ["POST /api/tournaments · HTTP 422 · invalid_config"],
       canRetry: false,
     });
@@ -143,8 +143,8 @@ describe("describeApiError, for a write", () => {
     (kind) => {
       const description = describeApiError(error({ kind }), "write");
 
-      expect(description.title).toBe("No answer from the referee");
-      expect(description.text).toMatch(/may have gone through/);
+      expect(description.title).toBe("Pas de réponse de l'arbitre");
+      expect(description.text).toMatch(/est peut-être passée/);
       expect(description.canRetry).toBe(false);
     },
   );
@@ -155,7 +155,7 @@ describe("describeApiError, for a write", () => {
       "write",
     );
 
-    expect(description.title).toBe("A tournament is already running");
+    expect(description.title).toBe("Un tournoi est déjà en cours");
     expect(description.canRetry).toBe(false);
   });
 
@@ -170,12 +170,12 @@ describe("describeApiError, for a write", () => {
       "write",
     );
 
-    expect(description.title).toBe("This tournament is not running");
+    expect(description.title).toBe("Ce tournoi n'est pas en cours");
     expect(description.text).toBe(
-      "It has played its last round: there is nothing left to stop.",
+      "Il a joué sa dernière manche : il n'y a plus rien à arrêter.",
     );
     expect(description.quote).toBe(
-      "The referee says: the tournament is finished",
+      "L'arbitre indique : the tournament is finished",
     );
     expect(description.canRetry).toBe(false);
   });

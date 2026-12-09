@@ -23,24 +23,24 @@ function open(models: AnswerSpec) {
 
 async function openWith(catalogue: ModelCatalogue) {
   open(answer.json(catalogue));
-  await screen.findByRole("region", { name: "Red · attack" });
+  await screen.findByRole("region", { name: "Red · attaque" });
 }
 
-const form = () => screen.queryByRole("region", { name: "Red · attack" });
+const form = () => screen.queryByRole("region", { name: "Red · attaque" });
 const region = (name: string) => within(screen.getByRole("region", { name }));
-const red = () => region("Red · attack");
-const blue = () => region("Blue · defence");
-const connection = () => region("Claude connection");
+const red = () => region("Red · attaque");
+const blue = () => region("Blue · défense");
+const connection = () => region("Connexion Claude");
 
 describe("New match, before the catalogue is there", () => {
   it("says it is loading, under the title, and shows no form yet", async () => {
     open(answer.pending());
 
     expect(
-      await screen.findByRole("heading", { level: 1, name: "New match" }),
+      await screen.findByRole("heading", { level: 1, name: "Nouveau match" }),
     ).toBeInTheDocument();
     expect(await screen.findByRole("status")).toHaveTextContent(
-      "Loading the models and connections…",
+      "Chargement des modèles et des connexions…",
     );
     expect(form()).not.toBeInTheDocument();
   });
@@ -55,18 +55,18 @@ describe("New match, before the catalogue is there", () => {
     ]);
 
     const alert = await screen.findByRole("alert");
-    expect(alert).toHaveTextContent("The referee is not reachable");
+    expect(alert).toHaveTextContent("L'arbitre est injoignable");
     expect(form()).not.toBeInTheDocument();
     expect(
-      screen.queryByRole("button", { name: "Start the match" }),
+      screen.queryByRole("button", { name: "Lancer le match" }),
     ).not.toBeInTheDocument();
     // The policy of the API layer: two retries before the error shows.
     expect(api.requestsTo("models")).toHaveLength(3);
 
-    await userEvent.click(screen.getByRole("button", { name: "Try again" }));
+    await userEvent.click(screen.getByRole("button", { name: "Réessayer" }));
 
     expect(
-      await screen.findByRole("region", { name: "Red · attack" }),
+      await screen.findByRole("region", { name: "Red · attaque" }),
     ).toBeInTheDocument();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     expect(api.requestsTo("models")).toHaveLength(4);
@@ -78,15 +78,15 @@ describe("New match, before the catalogue is there", () => {
     );
 
     const alert = await screen.findByRole("alert");
-    expect(alert).toHaveTextContent("Not found");
+    expect(alert).toHaveTextContent("Introuvable");
     expect(alert).toHaveTextContent(
-      "The referee says: no route GET /api/models",
+      "L'arbitre indique : no route GET /api/models",
     );
     expect(
       screen.getByText("GET /api/models · HTTP 404 · not_found"),
     ).toBeInTheDocument();
     expect(
-      screen.queryByRole("button", { name: "Try again" }),
+      screen.queryByRole("button", { name: "Réessayer" }),
     ).not.toBeInTheDocument();
     expect(form()).not.toBeInTheDocument();
     expect(api.requestsTo("models")).toHaveLength(1);
@@ -129,23 +129,23 @@ describe("New match, with the catalogue", () => {
 
     expect(
       blue().getByRole("radio", { name: "Claude Nova 6" }),
-    ).toHaveAccessibleDescription("Speed 3 of 3");
+    ).toHaveAccessibleDescription("Vitesse 3 sur 3");
   });
 
   it("keeps a connection the referee cannot use, disabled, with the reason", async () => {
     await openWith(sampleCatalogue());
 
-    const ollama = connection().getByRole("radio", { name: "Local Ollama" });
+    const ollama = connection().getByRole("radio", { name: "Ollama en local" });
     expect(ollama).toBeDisabled();
     expect(ollama).toHaveAccessibleDescription(
-      "No account needed. Handy for developing without spending anything. Not available on the referee",
+      "Aucun compte requis. Pratique pour développer sans rien dépenser. Indisponible sur l'arbitre",
     );
     expect(
-      connection().getByRole("radio", { name: "Plan API credits" }),
+      connection().getByRole("radio", { name: "Crédits API du forfait" }),
     ).toBeEnabled();
     expect(
       connection().getByRole("radio", {
-        name: "Claude Code session (claude -p)",
+        name: "Session Claude Code (claude -p)",
       }),
     ).toBeEnabled();
   });
@@ -156,7 +156,7 @@ describe("New match, with the catalogue", () => {
     );
 
     const session = connection().getByRole("radio", {
-      name: "Claude Code session (claude -p)",
+      name: "Session Claude Code (claude -p)",
     });
     expect(connection().getAllByRole("radio")).toHaveLength(3);
     expect(session).toBeDisabled();
@@ -164,7 +164,7 @@ describe("New match, with the catalogue", () => {
     await userEvent.click(session);
 
     expect(
-      connection().getByRole("radio", { name: "Plan API credits" }),
+      connection().getByRole("radio", { name: "Crédits API du forfait" }),
     ).toBeChecked();
   });
 
@@ -175,7 +175,7 @@ describe("New match, with the catalogue", () => {
       const local = side.getByRole("radio", { name: "Local model (Ollama)" });
       expect(local).toBeDisabled();
       expect(local).toHaveAccessibleDescription(
-        /Not offered on Plan API credits/,
+        /Non proposé sur Crédits API du forfait/,
       );
       expect(
         side.getByRole("radio", { name: "Claude Opus 5.5" }),
@@ -186,7 +186,7 @@ describe("New match, with the catalogue", () => {
   it("plays the local model on Ollama and gives each side its model back after", async () => {
     await openWith(catalogueWith({ available: { local_ollama: true } }));
 
-    await userEvent.click(connection().getByText("Local Ollama"));
+    await userEvent.click(connection().getByText("Ollama en local"));
 
     for (const side of [red(), blue()]) {
       expect(
@@ -194,13 +194,13 @@ describe("New match, with the catalogue", () => {
       ).toBeChecked();
       expect(
         side.getByRole("radio", { name: "Claude Opus 5.5" }),
-      ).toHaveAccessibleDescription(/Not offered on Local Ollama/);
+      ).toHaveAccessibleDescription(/Non proposé sur Ollama en local/);
       expect(
         side.getByRole("radio", { name: "Claude Opus 5.5" }),
       ).toBeDisabled();
     }
 
-    await userEvent.click(connection().getByText("Plan API credits"));
+    await userEvent.click(connection().getByText("Crédits API du forfait"));
 
     expect(
       red().getByRole("radio", { name: "Claude Sonnet 5.5" }),
@@ -213,16 +213,14 @@ describe("New match, with the catalogue", () => {
   it("says the account is not connected when the referee cannot use the default connection", async () => {
     await openWith(catalogueWith({ available: { api_credits: false } }));
 
-    expect(connection().getByText("Not connected")).toBeInTheDocument();
-    expect(
-      connection().queryByText("Account connected"),
-    ).not.toBeInTheDocument();
+    expect(connection().getByText("Non connecté")).toBeInTheDocument();
+    expect(connection().queryByText("Compte connecté")).not.toBeInTheDocument();
 
     await userEvent.click(
-      connection().getByText("Claude Code session (claude -p)"),
+      connection().getByText("Session Claude Code (claude -p)"),
     );
 
-    expect(connection().getByText("Account connected")).toBeInTheDocument();
+    expect(connection().getByText("Compte connecté")).toBeInTheDocument();
   });
 
   it("starts from another default configuration of the referee", async () => {
@@ -239,7 +237,7 @@ describe("New match, with the catalogue", () => {
       }),
     );
 
-    expect(red().getByRole("button", { name: "Baseline" })).toHaveAttribute(
+    expect(red().getByRole("button", { name: "Référence" })).toHaveAttribute(
       "aria-pressed",
       "true",
     );
@@ -248,11 +246,11 @@ describe("New match, with the catalogue", () => {
     ).toBeChecked();
     expect(
       connection().getByRole("radio", {
-        name: "Claude Code session (claude -p)",
+        name: "Session Claude Code (claude -p)",
       }),
     ).toBeChecked();
 
-    await userEvent.click(red().getByRole("button", { name: "AI" }));
+    await userEvent.click(red().getByRole("button", { name: "IA" }));
 
     expect(red().getByRole("radio", { name: "Claude Opus 5.5" })).toBeChecked();
   });

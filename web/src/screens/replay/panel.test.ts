@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { formatCommand } from "../../format/command.ts";
+import { messages } from "../../i18n/index.ts";
 import {
   LOST,
   attackStep,
@@ -96,7 +97,7 @@ describe("stepPanel", () => {
       command: "scale tasks --replicas 40",
       result: {
         status: "refused",
-        text: "out of bounds: replicas must be between 1 and 5",
+        text: "hors limites : replicas must be between 1 and 5",
       },
     });
   });
@@ -146,8 +147,9 @@ describe("stepPanel", () => {
       result: {
         status: "graded",
         tone,
-        grade: outcome,
-        detail: "Packet loss on tasks · attempt 2 · 1 attempt left",
+        grade: messages.replay.panel.grades[outcome],
+        detail:
+          "Perte de paquets sur tasks · tentative 2 · 1 tentative restante",
         output: "graded by the referee",
       },
     });
@@ -169,7 +171,8 @@ describe("stepPanel", () => {
         status: "graded",
         tone: "unknown",
         grade: "almost",
-        detail: "Packet loss on tasks · attempt 3 · no attempt left",
+        detail:
+          "Perte de paquets sur tasks · tentative 3 · plus aucune tentative",
       },
     });
   });

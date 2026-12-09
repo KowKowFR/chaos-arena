@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { apiWrapper } from "../test/renderApp.tsx";
 import { samples } from "../types/generated/samples.ts";
 import type { ModelCatalogue } from "../types/index.ts";
+import { messages } from "../i18n/index.ts";
 import { ApiProvider } from "./ApiProvider.tsx";
 import { createApiQueryClient } from "./client.ts";
 import { answer, fakeApi, type FakeApi } from "./fakeApi.ts";
@@ -60,7 +61,7 @@ describe("QueryView", () => {
     await vi.advanceTimersByTimeAsync(0);
 
     expect(screen.getByRole("status")).toHaveTextContent(
-      "The referee is not answering. Trying again…",
+      "L'arbitre ne répond pas. Nouvelle tentative…",
     );
   });
 
@@ -103,22 +104,22 @@ describe("QueryView, when the request fails", () => {
     renderModels(fakeApi({ models: answer.unreachable() }));
 
     const alert = await screen.findByRole("alert");
-    expect(alert).toHaveTextContent("The referee is not reachable");
-    expect(alert).toHaveTextContent("Check that the referee is running");
+    expect(alert).toHaveTextContent("L'arbitre est injoignable");
+    expect(alert).toHaveTextContent("Vérifiez que l'arbitre tourne");
     expect(
       screen.getByText(
         "GET /api/models · HTTP 502 · no error body from the referee",
       ),
     ).toBeInTheDocument();
     expect(
-      screen.getByRole("button", { name: "Try again" }),
+      screen.getByRole("button", { name: "Réessayer" }),
     ).toBeInTheDocument();
   });
 
   it("offers no retry for what does not exist", async () => {
     renderModels(fakeApi({ models: answer.refereeError("not_found") }));
 
-    expect(await screen.findByRole("alert")).toHaveTextContent("Not found");
+    expect(await screen.findByRole("alert")).toHaveTextContent("Introuvable");
     expect(screen.queryByRole("button")).not.toBeInTheDocument();
   });
 
@@ -132,9 +133,9 @@ describe("QueryView, when the request fails", () => {
     );
 
     const alert = await screen.findByRole("alert");
-    expect(alert).toHaveTextContent("The referee refused the request");
+    expect(alert).toHaveTextContent("L'arbitre a refusé la requête");
     expect(alert).toHaveTextContent(
-      "The referee says: the query string cannot be read",
+      "L'arbitre indique : the query string cannot be read",
     );
   });
 
@@ -149,15 +150,15 @@ describe("QueryView, when the request fails", () => {
       ],
     });
     renderModels(api);
-    const button = await screen.findByRole("button", { name: "Try again" });
+    const button = await screen.findByRole("button", { name: "Réessayer" });
 
     await userEvent.click(button);
 
     expect(button).toHaveFocus();
-    expect(button).toHaveAccessibleName("Trying again…");
+    expect(button).toHaveAccessibleName("Nouvelle tentative…");
     expect(button).toHaveAttribute("aria-disabled", "true");
     expect(screen.getByRole("alert")).toHaveTextContent(
-      "The referee is not reachable",
+      "L'arbitre est injoignable",
     );
     expect(api.requests).toHaveLength(4);
 
@@ -181,14 +182,14 @@ describe("QueryView, when the request fails", () => {
     renderModels(api);
 
     await userEvent.click(
-      await screen.findByRole("button", { name: "Try again" }),
+      await screen.findByRole("button", { name: "Réessayer" }),
     );
 
     await waitFor(() =>
-      expect(screen.getByRole("alert")).toHaveTextContent("The referee failed"),
+      expect(screen.getByRole("alert")).toHaveTextContent("L'arbitre a échoué"),
     );
     expect(
-      screen.getByRole("button", { name: "Try again" }),
+      screen.getByRole("button", { name: "Réessayer" }),
     ).not.toHaveAttribute("aria-disabled");
   });
 });
@@ -213,13 +214,16 @@ describe("QueryView, when a refresh fails", () => {
 
     const notice = await screen.findByRole("status");
     expect(notice).toHaveTextContent(
-      `The referee is not reachable. Showing what was loaded at ${clockTime(loadedAt)}.`,
+      messages.api.staleSince(
+        messages.api.errors.unreachable.title,
+        clockTime(loadedAt),
+      ),
     );
     expect(data).toBeInTheDocument();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
 
     await userEvent.click(
-      within(notice.parentElement!).getByRole("button", { name: "Try again" }),
+      within(notice.parentElement!).getByRole("button", { name: "Réessayer" }),
     );
 
     await waitFor(() =>

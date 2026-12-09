@@ -160,7 +160,10 @@ function ModelId({ roundId, side, tournament }: ModelIdProps) {
 
   return (
     <p className={styles.model}>
-      <VisuallyHidden>{t.model.label}: </VisuallyHidden>
+      <VisuallyHidden>
+        {t.model.label}
+        {messages.punctuation.colon}
+      </VisuallyHidden>
       {model === null ? (
         <>
           <span aria-hidden="true">{t.empty}</span>

@@ -2,7 +2,7 @@
  * The words of the traffic map: its numbers as text, the note under it, its
  * text alternative and what a screen reader is told when a state changes.
  */
-import { messages } from "../../../i18n/index.ts";
+import { locale, messages } from "../../../i18n/index.ts";
 import type { Attack } from "../../../types/index.ts";
 import {
   SERVICES,
@@ -16,7 +16,7 @@ const t = messages.live.traffic;
 /** Without a new sample for this long, the map shows a past state. */
 export const STALE_AFTER_MS = 10_000;
 
-const percent = new Intl.NumberFormat("en-US", {
+const percent = new Intl.NumberFormat(locale, {
   style: "percent",
   maximumFractionDigits: 1,
 });

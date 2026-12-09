@@ -8,7 +8,7 @@ import {
 
 describe("formatCount", () => {
   it("groups the thousands", () => {
-    expect(formatCount(3420)).toBe("3,420");
+    expect(formatCount(3420)).toBe("3\u202f420");
     expect(formatCount(7)).toBe("7");
   });
 
@@ -20,8 +20,8 @@ describe("formatCount", () => {
 
 describe("formatPercent", () => {
   it("writes a whole percent", () => {
-    expect(formatPercent(82)).toBe("82%");
-    expect(formatPercent(0)).toBe("0%");
+    expect(formatPercent(82)).toBe("82\u00a0%");
+    expect(formatPercent(0)).toBe("0\u00a0%");
   });
 });
 

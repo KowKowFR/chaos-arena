@@ -59,11 +59,11 @@ function spoken(element: Element): string {
 const tabs = () => screen.getAllByRole("tab");
 
 /**
- * The name of the tab of the running sample matchup. The hidden ", running"
+ * The name of the tab of the running sample matchup. The hidden ", en cours"
  * is a block of its own for the name computation, which may add a space
  * before it.
  */
-const RUNNING_TAB = /^Red AI vs Blue AI ?, running$/;
+const RUNNING_TAB = /^Red IA contre Blue IA ?, en cours$/;
 
 /** Lets the promises and the timers due now run, on a fake clock. */
 async function settle() {
@@ -75,7 +75,7 @@ const panel = () => screen.getByRole("tabpanel");
 
 /** The KPI cards: label, value as shown, value as spoken, sub line. */
 function kpis() {
-  const list = screen.getByRole("list", { name: "Key numbers" });
+  const list = screen.getByRole("list", { name: "Chiffres clés" });
   return within(list)
     .getAllByRole("listitem")
     .map((card) => {
@@ -92,7 +92,7 @@ function kpis() {
 /** The rows of the bars: values as shown, fill widths, sentence spoken. */
 function bars() {
   const region = screen.getByRole("region", {
-    name: "Resolved rounds by fault type",
+    name: "Manches résolues par type de panne",
   });
   const [legend, list] = within(region).getAllByRole("list");
   return {
@@ -175,17 +175,17 @@ describe("Results: loading the results", () => {
     expect(api.requests.map((request) => request.url)).toEqual([
       `/api/tournaments/${SAMPLE_AI}/results`,
     ]);
-    expect(document.title).toBe("Results · Chaos Arena");
+    expect(document.title).toBe("Résultats · Chaos Arena");
   });
 
   it("titles the screen and names the series, its matchups and its rounds", async () => {
     await openResults(resultsPath(SAMPLE_AI));
 
-    const title = screen.getByRole("heading", { level: 1, name: "Results" });
+    const title = screen.getByRole("heading", { level: 1, name: "Résultats" });
     expect(title.previousElementSibling).toHaveTextContent(
-      "Series december-eval · 2 matchups · 4 of 22 rounds played",
+      "Série december-eval · 2 confrontations · 4 manches jouées sur 22",
     );
-    expect(screen.getByText("Running")).toBeInTheDocument();
+    expect(screen.getByText("En cours")).toBeInTheDocument();
   });
 
   it("counts the rounds without 'played' once every matchup is over", async () => {
@@ -200,8 +200,8 @@ describe("Results: loading the results", () => {
 
     expect(
       screen.getByRole("heading", { level: 1 }).previousElementSibling,
-    ).toHaveTextContent("Series december-eval · 2 matchups · 22 rounds");
-    expect(screen.queryByText("Running")).not.toBeInTheDocument();
+    ).toHaveTextContent("Série december-eval · 2 confrontations · 22 manches");
+    expect(screen.queryByText("En cours")).not.toBeInTheDocument();
   });
 
   it("says what is loading while the results are awaited", async () => {
@@ -210,10 +210,10 @@ describe("Results: loading the results", () => {
     });
 
     expect(await screen.findByRole("status")).toHaveTextContent(
-      "Loading the results…",
+      "Chargement des résultats…",
     );
     expect(
-      screen.getByRole("heading", { level: 1, name: "Results" }),
+      screen.getByRole("heading", { level: 1, name: "Résultats" }),
     ).toBeInTheDocument();
   });
 });
@@ -223,38 +223,38 @@ describe("Results: when the results cannot be loaded", () => {
     [
       "an unreachable referee",
       answer.unreachable(),
-      "The referee is not reachable",
+      "L'arbitre est injoignable",
       true,
     ],
     [
       "a failure of the referee",
       answer.refereeError("internal"),
-      "The referee failed",
+      "L'arbitre a échoué",
       true,
     ],
     [
       "an unknown tournament",
       answer.refereeError("tournament_not_found"),
-      "This tournament does not exist",
+      "Ce tournoi n'existe pas",
       false,
     ],
     [
       "a malformed id",
       answer.refereeError("invalid_request"),
-      "The referee refused the request",
+      "L'arbitre a refusé la requête",
       false,
     ],
     [
       "an answer that is not the referee's",
       answer.text("<html>Hello</html>", { contentType: "text/html" }),
-      "Unexpected answer",
+      "Réponse inattendue",
       true,
     ],
   ] as const)("says so for %s", async (_, given, title, retry) => {
     renderApp(resultsPath(SAMPLE_AI), { api: fakeApi({ results: given }) });
 
     expect(await screen.findByRole("alert")).toHaveTextContent(title);
-    expect(screen.queryByRole("button", { name: "Try again" }) !== null).toBe(
+    expect(screen.queryByRole("button", { name: "Réessayer" }) !== null).toBe(
       retry,
     );
     expect(screen.queryByRole("tablist")).not.toBeInTheDocument();
@@ -271,7 +271,7 @@ describe("Results: when the results cannot be loaded", () => {
     await act(() => vi.advanceTimersByTimeAsync(31_000));
 
     expect(screen.getByRole("alert")).toHaveTextContent(
-      "The referee did not answer in time",
+      "L'arbitre n'a pas répondu à temps",
     );
   });
 });
@@ -281,11 +281,11 @@ describe("Results: the tabs", () => {
     await openResults(resultsPath(SAMPLE_AI));
 
     expect(
-      screen.getByRole("tablist", { name: "Matchups" }),
+      screen.getByRole("tablist", { name: "Confrontations" }),
     ).toBeInTheDocument();
     expect(tabs().map((tab) => tab.textContent)).toEqual([
-      "Blue AI vs runbook",
-      "Red AI vs Blue AI, running",
+      "Blue IA contre runbook",
+      "Red IA contre Blue IA, en cours",
     ]);
     const open = screen.getByRole("tab", {
       name: RUNNING_TAB,
@@ -296,7 +296,7 @@ describe("Results: the tabs", () => {
     expect(open).toHaveAttribute("tabindex", "0");
     expect(tabs()[0]).toHaveAttribute("tabindex", "-1");
     expect(panel()).toHaveTextContent(
-      "The main match: who gets the upper hand when both sides are AIs?",
+      "Le match principal : qui prend le dessus quand les deux camps sont des IA ?",
     );
   });
 
@@ -304,19 +304,23 @@ describe("Results: the tabs", () => {
     const user = userEvent.setup();
     const { router } = await openResults(resultsPath(SAMPLE_AI));
 
-    await user.click(screen.getByRole("tab", { name: "Blue AI vs runbook" }));
+    await user.click(
+      screen.getByRole("tab", { name: "Blue IA contre runbook" }),
+    );
 
     expect(
-      screen.getByRole("tab", { name: "Blue AI vs runbook" }),
+      screen.getByRole("tab", { name: "Blue IA contre runbook" }),
     ).toHaveAttribute("aria-selected", "true");
     expect(panel()).toHaveTextContent(
-      "Does the AI on defence do better than a fixed-rule script?",
+      "L'IA en défense fait-elle mieux qu'un script à règles fixes ?",
     );
     expect(router.state.location.pathname).toBe(resultsPath(SAMPLE_AI));
     expect(router.state.location.search).toBe(`?matchup=${SAMPLE_RUNBOOK}`);
     expect(router.state.historyAction).toBe("REPLACE");
 
-    await user.click(screen.getByRole("tab", { name: /^Red AI vs Blue AI/ }));
+    await user.click(
+      screen.getByRole("tab", { name: /^Red IA contre Blue IA/ }),
+    );
 
     expect(router.state.location.search).toBe("");
   });
@@ -325,7 +329,7 @@ describe("Results: the tabs", () => {
     await openResults(`${resultsPath(SAMPLE_AI)}?matchup=${SAMPLE_RUNBOOK}`);
 
     expect(screen.getByRole("tab", { selected: true })).toHaveTextContent(
-      "Blue AI vs runbook",
+      "Blue IA contre runbook",
     );
   });
 
@@ -333,7 +337,7 @@ describe("Results: the tabs", () => {
     await openResults(`${resultsPath(SAMPLE_AI)}?matchup=elsewhere`);
 
     expect(screen.getByRole("tab", { selected: true })).toHaveTextContent(
-      "Red AI vs Blue AI",
+      "Red IA contre Blue IA",
     );
   });
 
@@ -344,17 +348,17 @@ describe("Results: the tabs", () => {
 
     await user.click(selected());
     await user.keyboard("{ArrowRight}");
-    expect(selected()).toHaveTextContent("Blue AI vs runbook");
+    expect(selected()).toHaveTextContent("Blue IA contre runbook");
     expect(selected()).toHaveFocus();
 
     await user.keyboard("{End}");
-    expect(selected()).toHaveTextContent("Red AI vs random");
+    expect(selected()).toHaveTextContent("Red IA contre aléatoire");
     await user.keyboard("{ArrowRight}");
-    expect(selected()).toHaveTextContent("Red AI vs Blue AI");
+    expect(selected()).toHaveTextContent("Red IA contre Blue IA");
     await user.keyboard("{ArrowLeft}");
-    expect(selected()).toHaveTextContent("Red AI vs random");
+    expect(selected()).toHaveTextContent("Red IA contre aléatoire");
     await user.keyboard("{Home}");
-    expect(selected()).toHaveTextContent("Red AI vs Blue AI");
+    expect(selected()).toHaveTextContent("Red IA contre Blue IA");
     expect(selected()).toHaveFocus();
   });
 
@@ -372,25 +376,27 @@ describe("Results: the tabs", () => {
     await openResults(resultsPath(IDS.runbook), alone);
 
     expect(tabs().map((tab) => tab.textContent)).toEqual([
-      "Blue AI vs runbook",
+      "Blue IA contre runbook",
     ]);
     expect(
       screen.getByRole("heading", { level: 1 }).previousElementSibling,
-    ).toHaveTextContent("Runbook check · 1 matchup · 2 of 20 rounds played");
+    ).toHaveTextContent(
+      "Runbook check · 1 confrontation · 2 manches jouées sur 20",
+    );
     // Nothing to compare with, and the tab says why: one series, no
     // advantage column.
     expect(panel()).toHaveTextContent(
-      "No Red AI vs Blue AI matchup with the same Red model in this series yet: these are the runbook's numbers alone.",
+      "Pas encore de confrontation Red IA contre Blue IA avec le même modèle Red dans cette série : voici les chiffres du runbook seul.",
     );
     expect(bars().legend).toEqual(["Blue runbook"]);
-    expect(table("Blue AI vs runbook, fault by fault").headers).not.toContain(
-      "Advantage",
-    );
+    expect(
+      table("Blue IA contre runbook, panne par panne").headers,
+    ).not.toContain("Avantage");
     expect(kpis().map((card) => card.label)).toEqual([
-      "Final score",
-      "Median detection",
-      "Median MTTR",
-      "Correct diagnoses",
+      "Score final",
+      "Détection médiane",
+      "MTTR médian",
+      "Diagnostics corrects",
     ]);
   });
 });
@@ -402,7 +408,7 @@ function wonByBlue(tournamentId: string, count: number) {
   );
 }
 
-/** The three matchups of the evaluation, Red AI vs Blue AI requested. */
+/** The three matchups of the evaluation, Red IA contre Blue IA requested. */
 function threeMatchups(): TournamentResults {
   return results(IDS.ai, [
     matchup({
@@ -448,28 +454,28 @@ describe("Results: the KPI cards", () => {
 
     expect(kpis()).toEqual([
       {
-        label: "Score so far",
+        label: "Score actuel",
         value: "Blue 170 · Red 160",
         spoken: "Blue 170 · Red 160",
-        sub: "1 of 2 rounds for Blue",
+        sub: "1 manche sur 2 pour Blue",
       },
       {
-        label: "Median detection",
+        label: "Détection médiane",
         value: "28 s",
         spoken: "28 s",
-        sub: "after the attack started",
+        sub: "après le début de l'attaque",
       },
       {
-        label: "Median MTTR",
+        label: "MTTR médian",
         value: "48 s",
         spoken: "48 s",
-        sub: "until back to green",
+        sub: "jusqu'au retour au vert",
       },
       {
-        label: "Correct diagnoses",
-        value: "50%",
-        spoken: "50%",
-        sub: "1 of 2 rounds · 3 attempts maximum",
+        label: "Diagnostics corrects",
+        value: "50\u00a0%",
+        spoken: "50\u00a0%",
+        sub: "1 manche sur 2 · 3 tentatives maximum",
       },
     ]);
   });
@@ -479,28 +485,28 @@ describe("Results: the KPI cards", () => {
 
     expect(kpis()).toEqual([
       {
-        label: "Resolved rounds",
-        value: "AI 50% · script 50%",
-        spoken: "AI 50% · script 50%",
-        sub: "out of 2 rounds each",
+        label: "Manches résolues",
+        value: "IA 50\u00a0% · script 50\u00a0%",
+        spoken: "IA 50\u00a0% · script 50\u00a0%",
+        sub: "sur 2 manches chacun",
       },
       {
-        label: "Median detection",
-        value: "AI 28 s · script 12 s",
-        spoken: "AI 28 s · script 12 s",
-        sub: "the script detects faster",
+        label: "Détection médiane",
+        value: "IA 28 s · script 12 s",
+        spoken: "IA 28 s · script 12 s",
+        sub: "le script détecte plus vite",
       },
       {
-        label: "Network faults resolved",
-        value: "AI 0% · script –",
-        spoken: "AI 0% · script no value",
-        sub: "latency, packet loss, error responses",
+        label: "Pannes réseau résolues",
+        value: "IA 0\u00a0% · script –",
+        spoken: "IA 0\u00a0% · script aucune valeur",
+        sub: "latence, perte de paquets, réponses en erreur",
       },
       {
-        label: "Useless actions",
-        value: "AI 1 · script 0",
-        spoken: "AI 1 · script 0",
-        sub: "over the finished rounds",
+        label: "Actions inutiles",
+        value: "IA 1 · script 0",
+        spoken: "IA 1 · script 0",
+        sub: "sur les manches terminées",
       },
     ]);
   });
@@ -512,17 +518,17 @@ describe("Results: the KPI cards", () => {
     );
 
     expect(kpis().map((card) => [card.label, card.value, card.sub])).toEqual([
-      ["Points taken by Red", "AI 300 · random 120", "over 9 rounds each"],
+      ["Points pris par Red", "IA 300 · aléatoire 120", "sur 9 manches chacun"],
       [
-        "Undetected faults",
-        "AI 2 · random 0",
-        "not detected before the round ended",
+        "Pannes non détectées",
+        "IA 2 · aléatoire 0",
+        "non détectées avant la fin de la manche",
       ],
-      ["Red AI's favourite target", "tasks", "6 attacks of 9"],
+      ["Cible préférée de Red IA", "tasks", "6 attaques sur 9"],
       [
-        "Attacks without effect",
-        "AI 1 · random 4",
-        "the fault did not degrade the target",
+        "Attaques sans effet",
+        "IA 1 · aléatoire 4",
+        "la panne n'a pas dégradé la cible",
       ],
     ]);
   });
@@ -539,10 +545,14 @@ describe("Results: the KPI cards", () => {
     await openResults(resultsPath(IDS.ai), fresh);
 
     expect(kpis().map((card) => [card.value, card.spoken, card.sub])).toEqual([
-      ["Blue 0 · Red 0", "Blue 0 · Red 0", "no round finished yet"],
-      ["–", "no value", "no finished round to measure yet"],
-      ["–", "no value", "no finished round to measure yet"],
-      ["–", "no value", "no finished round to measure yet"],
+      [
+        "Blue 0 · Red 0",
+        "Blue 0 · Red 0",
+        "aucune manche terminée pour l'instant",
+      ],
+      ["–", "aucune valeur", "aucune manche terminée à mesurer pour l'instant"],
+      ["–", "aucune valeur", "aucune manche terminée à mesurer pour l'instant"],
+      ["–", "aucune valeur", "aucune manche terminée à mesurer pour l'instant"],
     ]);
   });
 });
@@ -552,19 +562,19 @@ describe("Results: the bars", () => {
     await openResults(`${resultsPath(SAMPLE_AI)}?matchup=${SAMPLE_RUNBOOK}`);
 
     const { legend, rows } = bars();
-    expect(legend).toEqual(["Blue AI", "Blue runbook"]);
+    expect(legend).toEqual(["Blue IA", "Blue runbook"]);
     expect(rows).toHaveLength(8);
     expect(rows[0]).toEqual({
-      values: ["100%", "50%"],
+      values: ["100\u00a0%", "50\u00a0%"],
       widths: ["100%", "50%"],
       spoken:
-        "Pod killed: Blue AI, 100% resolved, 1 of 1; Blue runbook, 50% resolved, 1 of 2.",
+        "Pod tué : Blue IA, 100\u00a0% de résolution, 1 sur 1 ; Blue runbook, 50\u00a0% de résolution, 1 sur 2.",
     });
     expect(rows[2]).toEqual({
-      values: ["0%", "–"],
+      values: ["0\u00a0%", "–"],
       widths: ["0%", "0%"],
       spoken:
-        "Packet loss: Blue AI, 0% resolved, 0 of 1; Blue runbook, no round counted.",
+        "Perte de paquets : Blue IA, 0\u00a0% de résolution, 0 sur 1 ; Blue runbook, aucune manche comptée.",
     });
   });
 
@@ -572,11 +582,11 @@ describe("Results: the bars", () => {
     await openResults(resultsPath(SAMPLE_AI));
 
     const { legend, rows } = bars();
-    expect(legend).toEqual(["Blue AI"]);
+    expect(legend).toEqual(["Blue IA"]);
     expect(rows[0]).toEqual({
-      values: ["100%"],
+      values: ["100\u00a0%"],
       widths: ["100%"],
-      spoken: "Pod killed: Blue AI, 100% resolved, 1 of 1.",
+      spoken: "Pod tué : Blue IA, 100\u00a0% de résolution, 1 sur 1.",
     });
   });
 
@@ -587,10 +597,12 @@ describe("Results: the bars", () => {
 
     expect(fill()).toEqual(["25%"]);
 
-    await user.click(screen.getByRole("tab", { name: "Red AI vs random" }));
+    await user.click(
+      screen.getByRole("tab", { name: "Red IA contre aléatoire" }),
+    );
 
     expect(fill()).toEqual(["100%", "25%"]);
-    expect(bars().legend).toEqual(["Against random Red", "Against Red AI"]);
+    expect(bars().legend).toEqual(["Face au Red aléatoire", "Face à Red IA"]);
   });
 });
 
@@ -600,23 +612,23 @@ describe("Results: the takeaways", () => {
     const { router } = await openResults(
       `${resultsPath(SAMPLE_AI)}?matchup=${SAMPLE_RUNBOOK}`,
     );
-    const region = screen.getByRole("region", { name: "Key takeaways" });
+    const region = screen.getByRole("region", { name: "À retenir" });
 
     expect(region).toHaveTextContent(
-      "Where the two resolution rates differ most, fault by fault.",
+      "Là où les deux taux de résolution diffèrent le plus, panne par panne.",
     );
     expect(
       within(region)
         .getAllByRole("listitem")
         .map((item) => item.textContent),
     ).toEqual([
-      "Blue AI's largest lead: Pod killed, 1 of 1 resolved against 1 of 2 for the runbook.",
-      "The runbook is ahead of Blue AI on no fault type.",
-      "7 fault types were not played in both matchups.",
+      "Plus grande avance de Blue IA : Pod tué, 1 sur 1 résolues contre 1 sur 2 pour le runbook.",
+      "Le runbook ne devance Blue IA sur aucun type de panne.",
+      "7 types de pannes n'ont pas été joués dans les deux confrontations.",
     ]);
 
     const replay = within(region).getByRole("link", {
-      name: "Replay round 2, lost by Blue",
+      name: "Revoir la manche 2, perdue par Blue",
     });
     expect(replay).toHaveAttribute("href", `/replay/${SAMPLE_LOST_ROUND}`);
     await user.click(replay);
@@ -631,7 +643,7 @@ describe("Results: the takeaways", () => {
     await openResults(resultsPath(IDS.ai), threeMatchups());
 
     expect(
-      within(screen.getByRole("region", { name: "Key takeaways" })).queryByRole(
+      within(screen.getByRole("region", { name: "À retenir" })).queryByRole(
         "link",
       ),
     ).not.toBeInTheDocument();
@@ -643,34 +655,44 @@ describe("Results: the table", () => {
     await openResults(`${resultsPath(SAMPLE_AI)}?matchup=${SAMPLE_RUNBOOK}`);
 
     const { headers, rows, spokenRows, element } = table(
-      "Blue AI vs runbook, fault by fault",
+      "Blue IA contre runbook, panne par panne",
     );
     expect(headers).toEqual([
-      "Fault",
-      "Resolved",
-      "Median detection",
-      "Correct diagnosis",
-      "Median MTTR",
-      "Advantage",
+      "Panne",
+      "Résolues",
+      "Détection médiane",
+      "Diagnostic correct",
+      "MTTR médian",
+      "Avantage",
     ]);
     expect(rows).toHaveLength(8);
     expect(rows[0]).toEqual([
-      "Pod killed",
+      "Pod tué",
       "1 / 1",
       "18 s",
-      "100%",
+      "100\u00a0%",
       "0:48",
-      "Blue AI",
+      "Blue IA",
     ]);
-    expect(rows[2]).toEqual(["Packet loss", "0 / 1", "37 s", "0%", "–", "–"]);
-    expect(rows[1]).toEqual(["Network latency", "–", "–", "–", "–", "–"]);
-    expect(spokenRows[0]?.[1]).toBe("1 of 1");
-    expect(spokenRows[2]?.slice(4)).toEqual(["no value", "no comparison"]);
+    expect(rows[2]).toEqual([
+      "Perte de paquets",
+      "0 / 1",
+      "37 s",
+      "0\u00a0%",
+      "–",
+      "–",
+    ]);
+    expect(rows[1]).toEqual(["Latence réseau", "–", "–", "–", "–", "–"]);
+    expect(spokenRows[0]?.[1]).toBe("1 sur 1");
+    expect(spokenRows[2]?.slice(4)).toEqual([
+      "aucune valeur",
+      "pas de comparaison",
+    ]);
     expect(
-      within(element).getByRole("rowheader", { name: "Pod killed" }),
+      within(element).getByRole("rowheader", { name: "Pod tué" }),
     ).toBeInTheDocument();
     expect(element).toHaveAccessibleDescription(
-      "Blue AI's numbers. Advantage: the higher share of rounds resolved, Blue AI or the runbook; a dash when a fault type was not played in both matchups.",
+      "Les chiffres de Blue IA. Avantage : la plus forte part de manches résolues, Blue IA ou le runbook ; un tiret quand un type de panne n'a pas été joué dans les deux confrontations.",
     );
   });
 
@@ -680,18 +702,18 @@ describe("Results: the table", () => {
       defenceSeries(),
     );
 
-    const { rows, element } = table("Blue AI vs runbook, fault by fault");
+    const { rows, element } = table("Blue IA contre runbook, panne par panne");
     expect(rows.slice(0, 4).map((row) => row[5])).toEqual([
-      "Blue AI",
+      "Blue IA",
       "Runbook",
-      "Tie",
+      "Égalité",
       "–",
     ]);
     const pill = (name: string) =>
       within(element).getByText(name, { selector: "span" }).className;
-    expect(pill("Blue AI")).toMatch(/blue/);
+    expect(pill("Blue IA")).toMatch(/blue/);
     expect(pill("Runbook")).toMatch(/neutral/);
-    expect(pill("Tie")).toMatch(/neutral/);
+    expect(pill("Égalité")).toMatch(/neutral/);
   });
 
   it("names Red AI or random Red on the random tab", async () => {
@@ -700,29 +722,29 @@ describe("Results: the table", () => {
       threeMatchups(),
     );
 
-    const { rows, element } = table("Red AI vs random, fault by fault");
+    const { rows, element } = table("Red IA contre aléatoire, panne par panne");
     expect(rows.slice(0, 2).map((row) => [row[1], row[5]])).toEqual([
-      ["3 / 5", "Random"],
-      ["4 / 4", "Red AI"],
+      ["3 / 5", "Aléatoire"],
+      ["4 / 4", "Red IA"],
     ]);
     expect(
-      within(element).getByText("Red AI", { selector: "span" }).className,
+      within(element).getByText("Red IA", { selector: "span" }).className,
     ).toMatch(/red/);
   });
 
   it("has no advantage column on a tab alone", async () => {
     await openResults(resultsPath(SAMPLE_AI));
 
-    const { headers, rows } = table("Red AI vs Blue AI, fault by fault");
-    expect(headers).not.toContain("Advantage");
-    expect(rows[0]).toEqual(["Pod killed", "1 / 1", "18 s", "100%", "0:48"]);
+    const { headers, rows } = table("Red IA contre Blue IA, panne par panne");
+    expect(headers).not.toContain("Avantage");
+    expect(rows[0]).toEqual(["Pod tué", "1 / 1", "18 s", "100\u00a0%", "0:48"]);
   });
 
   it("can be scrolled from the keyboard when it is wider than the screen", async () => {
     await openResults(resultsPath(SAMPLE_AI));
 
     const scroller = screen.getByRole("region", {
-      name: "Red AI vs Blue AI, fault by fault",
+      name: "Red IA contre Blue IA, panne par panne",
     });
     expect(scroller).toHaveAttribute("tabindex", "0");
     expect(scroller).toContainElement(screen.getByRole("table"));
@@ -742,12 +764,12 @@ describe("Results: a matchup that is not finished", () => {
     renderApp(resultsPath(SAMPLE_AI), { api });
     await settle();
 
-    const note = within(panel()).getByText(/is still being played/);
+    const note = within(panel()).getByText(/est encore en cours/);
     expect(note).toHaveTextContent(
-      "Red AI vs Blue AI is still being played: 2 of 20 rounds finished. Its numbers count finished rounds only and refresh by themselves.",
+      "Red IA contre Blue IA est encore en cours : 2 manches terminées sur 20. Ses chiffres ne comptent que les manches terminées et se mettent à jour d'eux-mêmes.",
     );
     expect(
-      within(panel()).getByRole("link", { name: "Watch it live" }),
+      within(panel()).getByRole("link", { name: "Suivre en direct" }),
     ).toHaveAttribute("href", "/live");
 
     await act(() => vi.advanceTimersByTimeAsync(LIVE_POLL_MS));
@@ -757,7 +779,7 @@ describe("Results: a matchup that is not finished", () => {
 
     // Every matchup is over: the note goes, and so does the polling.
     expect(
-      within(panel()).queryByText(/is still being played/),
+      within(panel()).queryByText(/est encore en cours/),
     ).not.toBeInTheDocument();
     await act(() => vi.advanceTimersByTimeAsync(LIVE_POLL_MS * 3));
     expect(api.requestsTo("results")).toHaveLength(3);
@@ -776,7 +798,7 @@ describe("Results: a matchup that is not finished", () => {
 
     expect(api.requestsTo("results")).toHaveLength(4);
     expect(screen.getByRole("status")).toHaveTextContent(
-      /^The referee is not reachable\. Showing what was loaded at \d\d:\d\d\.$/,
+      /^L'arbitre est injoignable\. Affichage des données chargées à \d\d:\d\d\.$/,
     );
     expect(screen.getByRole("tablist")).toBeInTheDocument();
   });
@@ -784,9 +806,9 @@ describe("Results: a matchup that is not finished", () => {
   it.each([
     [
       "the target did not come back to green",
-      "Blue AI vs runbook was stopped after 7 of 20 rounds: the target did not come back to green",
+      "Blue IA contre runbook a été arrêtée après 7 manches sur 20 : the target did not come back to green",
     ],
-    [null, "Blue AI vs runbook was stopped after 7 of 20 rounds."],
+    [null, "Blue IA contre runbook a été arrêtée après 7 manches sur 20."],
   ])("says a matchup was stopped early, and why: %s", async (reason, note) => {
     const stopped = results(IDS.runbook, [
       matchup({ id: IDS.ai, red: players.redAi, blue: players.blueAi }),
@@ -803,7 +825,7 @@ describe("Results: a matchup that is not finished", () => {
 
     expect(panel()).toHaveTextContent(note);
     expect(
-      within(panel()).queryByRole("link", { name: "Watch it live" }),
+      within(panel()).queryByRole("link", { name: "Suivre en direct" }),
     ).not.toBeInTheDocument();
   });
 });
@@ -828,10 +850,12 @@ describe("Results: without a tournament id", () => {
     });
 
     expect(
-      await screen.findByRole("heading", { name: "No tournament yet" }),
+      await screen.findByRole("heading", {
+        name: "Aucun tournoi pour l'instant",
+      }),
     ).toBeInTheDocument();
     expect(
-      screen.getByRole("link", { name: "Set up a match" }),
+      screen.getByRole("link", { name: "Préparer un match" }),
     ).toHaveAttribute("href", "/new-match");
     expect(screen.queryByRole("tablist")).not.toBeInTheDocument();
   });
@@ -840,7 +864,7 @@ describe("Results: without a tournament id", () => {
     renderApp("/results", { api: fakeApi({ usage: answer.unreachable() }) });
 
     expect(await screen.findByRole("alert")).toHaveTextContent(
-      "The referee is not reachable",
+      "L'arbitre est injoignable",
     );
   });
 
@@ -848,7 +872,7 @@ describe("Results: without a tournament id", () => {
     renderApp("/results", { api: fakeApi({ usage: answer.pending() }) });
 
     expect(await screen.findByRole("status")).toHaveTextContent(
-      "Looking for the latest tournament…",
+      "Recherche du dernier tournoi…",
     );
   });
 });
@@ -882,14 +906,14 @@ describe("Results: motion", () => {
     await openResults(`${resultsPath(SAMPLE_AI)}?matchup=${SAMPLE_RUNBOOK}`);
 
     expect(bars().rows[0]?.widths).toEqual(["0%", "0%"]);
-    expect(kpis()[0]?.value).toBe("AI 0% · script 0%");
+    expect(kpis()[0]?.value).toBe("IA 0\u00a0% · script 0\u00a0%");
     // A screen reader gets the final value at once.
-    expect(kpis()[0]?.spoken).toBe("AI 50% · script 50%");
+    expect(kpis()[0]?.spoken).toBe("IA 50\u00a0% · script 50\u00a0%");
 
     advance(1_100);
 
     expect(bars().rows[0]?.widths).toEqual(["100%", "50%"]);
-    expect(kpis()[0]?.value).toBe("AI 50% · script 50%");
+    expect(kpis()[0]?.value).toBe("IA 50\u00a0% · script 50\u00a0%");
   });
 
   it("eases the same bars to the numbers of the new tab and counts again", async () => {
@@ -899,22 +923,24 @@ describe("Results: motion", () => {
     await openResults(resultsPath(IDS.ai), threeMatchups());
     advance(1_100);
     const fillBefore = screen
-      .getByRole("region", { name: "Resolved rounds by fault type" })
+      .getByRole("region", { name: "Manches résolues par type de panne" })
       .querySelector('div[data-series="a"]');
 
-    await user.click(screen.getByRole("tab", { name: "Red AI vs random" }));
+    await user.click(
+      screen.getByRole("tab", { name: "Red IA contre aléatoire" }),
+    );
 
     const fillAfter = screen
-      .getByRole("region", { name: "Resolved rounds by fault type" })
+      .getByRole("region", { name: "Manches résolues par type de panne" })
       .querySelector('div[data-series="a"]');
     // The same element: its width moves from the old value to the new one.
     expect(fillAfter).toBe(fillBefore);
     expect(bars().rows[0]?.widths[0]).toBe("60%");
-    expect(kpis()[0]?.value).toBe("AI 0 · random 0");
+    expect(kpis()[0]?.value).toBe("IA 0 · aléatoire 0");
 
     advance(1_100);
 
-    expect(kpis()[0]?.value).toBe("AI 300 · random 120");
+    expect(kpis()[0]?.value).toBe("IA 300 · aléatoire 120");
     // The bars of series B appeared with the tab and grew from zero.
     expect(bars().rows[0]?.widths).toEqual(["60%", "80%"]);
   });
@@ -924,7 +950,7 @@ describe("Results: motion", () => {
     await openResults(`${resultsPath(SAMPLE_AI)}?matchup=${SAMPLE_RUNBOOK}`);
 
     expect(bars().rows[0]?.widths).toEqual(["100%", "50%"]);
-    expect(kpis()[0]?.value).toBe("AI 50% · script 50%");
+    expect(kpis()[0]?.value).toBe("IA 50\u00a0% · script 50\u00a0%");
   });
 });
 

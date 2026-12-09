@@ -99,7 +99,7 @@ function Result({ outcome, onExpand }: ResultProps) {
         <>
           <span className={styles.grade}>
             <span className={styles.label}>{gradeLabel(grade)}</span>
-            {": "}
+            {messages.punctuation.colon}
             {t.diagnosis(
               faultLabel(diagnosis?.kind),
               inline(diagnosis?.service, 60),

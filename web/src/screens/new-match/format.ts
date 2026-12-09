@@ -1,4 +1,4 @@
-import { messages } from "../../i18n/index.ts";
+import { locale, messages } from "../../i18n/index.ts";
 
 // Numbers of the New match screen, as text.
 
@@ -7,14 +7,15 @@ const units = messages.newMatch.units;
 const MINUTE_MS = 60_000;
 const HOUR_MS = 60 * MINUTE_MS;
 
-/** At most one decimal: "1.5", "6". */
-const ONE_DECIMAL = new Intl.NumberFormat("en-US", {
+/** At most one decimal: "1,5", "6". */
+const ONE_DECIMAL = new Intl.NumberFormat(locale, {
   maximumFractionDigits: 1,
 });
 
-const CENTS = new Intl.NumberFormat("en-US", {
+const CENTS = new Intl.NumberFormat(locale, {
   style: "currency",
   currency: "USD",
+  currencyDisplay: "narrowSymbol",
   minimumFractionDigits: 2,
   maximumFractionDigits: 2,
 });

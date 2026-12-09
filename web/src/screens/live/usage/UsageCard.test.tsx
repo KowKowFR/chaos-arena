@@ -29,7 +29,8 @@ function receive(...events: LiveEvent[]): void {
   act(() => ingest(liveStore, events));
 }
 
-const card = () => within(screen.getByRole("region", { name: "Claude usage" }));
+const card = () =>
+  within(screen.getByRole("region", { name: "Consommation Claude" }));
 /** The figure next to `label` in a row of the card. */
 const figure = (label: string) =>
   card().getByText(label).nextElementSibling as HTMLElement;
@@ -54,12 +55,12 @@ describe("UsageCard, before there is anything to count", () => {
   it("shows dashes and says there is no round", () => {
     render(<UsageCard />);
 
-    expect(figure("Tokens this round")).toHaveTextContent("–");
-    expect(card().getByText("No round in progress.")).toBeInTheDocument();
-    expect(stat("This round")).toHaveTextContent("–");
-    expect(stat("Tournament")).toHaveTextContent("–");
-    expect(stat("LLM calls")).toHaveTextContent("–");
-    expect(card().queryByText("Sample data")).not.toBeInTheDocument();
+    expect(figure("Tokens de cette manche")).toHaveTextContent("–");
+    expect(card().getByText("Aucune manche en cours.")).toBeInTheDocument();
+    expect(stat("Cette manche")).toHaveTextContent("–");
+    expect(stat("Tournoi")).toHaveTextContent("–");
+    expect(stat("Appels LLM")).toHaveTextContent("–");
+    expect(card().queryByText("Données d'exemple")).not.toBeInTheDocument();
   });
 
   it("counts zero before the first model call of a round", () => {
@@ -67,10 +68,14 @@ describe("UsageCard, before there is anything to count", () => {
 
     receive(opened(1));
 
-    expect(figure("Tokens this round")).toHaveTextContent(/^0$/);
-    expect(card().getByText("No model call yet in this round.")).toBeVisible();
-    expect(stat("This round")).toHaveTextContent("$0.00");
-    expect(stat("LLM calls")).toHaveTextContent(/^0$/);
+    expect(figure("Tokens de cette manche")).toHaveTextContent(/^0$/);
+    expect(
+      card().getByText(
+        "Aucun appel de modèle pour l'instant dans cette manche.",
+      ),
+    ).toBeVisible();
+    expect(stat("Cette manche")).toHaveTextContent("0,00 $");
+    expect(stat("Appels LLM")).toHaveTextContent(/^0$/);
     expect(bar(styles.red)?.style.width).toBe("0%");
     expect(bar(styles.blue)?.style.width).toBe("0%");
   });
@@ -84,15 +89,15 @@ describe("UsageCard, the tokens of the round", () => {
     // cache and 500 read from it: 1,610 tokens.
     receive(opened(1), usage(2, "red"), usage(3, "blue"), usage(4, "blue"));
 
-    expect(figure("Tokens this round")).toHaveTextContent("4,830");
-    expect(figure("Tokens this round")).toHaveClass("tabular-nums");
-    expect(card().getByText("Red 33%")).toBeInTheDocument();
-    expect(card().getByText("Blue 67%")).toBeInTheDocument();
+    expect(figure("Tokens de cette manche")).toHaveTextContent("4 830");
+    expect(figure("Tokens de cette manche")).toHaveClass("tabular-nums");
+    expect(card().getByText("Red 33 %")).toBeInTheDocument();
+    expect(card().getByText("Blue 67 %")).toBeInTheDocument();
     expect(bar(styles.red)?.style.width).toBe("33.3%");
     expect(bar(styles.blue)?.style.width).toBe("66.7%");
     expect(
       card().getByText(
-        "Costs are the agents' own estimates, not an invoice. Tokens count input, output, cache writes and cache reads.",
+        "Les coûts sont les estimations des agents eux-mêmes, pas une facture. Les tokens comptent l'entrée, la sortie, les écritures et les lectures de cache.",
       ),
     ).toBeInTheDocument();
   });
@@ -102,8 +107,8 @@ describe("UsageCard, the tokens of the round", () => {
 
     receive(opened(1), usage(2, "blue"));
 
-    expect(card().getByText("Red: no model call")).toBeInTheDocument();
-    expect(card().getByText("Blue 100%")).toBeInTheDocument();
+    expect(card().getByText("Red : aucun appel de modèle")).toBeInTheDocument();
+    expect(card().getByText("Blue 100 %")).toBeInTheDocument();
     expect(bar(styles.red)?.style.width).toBe("0%");
     expect(bar(styles.blue)?.style.width).toBe("100%");
   });
@@ -132,9 +137,9 @@ describe("UsageCard, the tokens of the round", () => {
       ),
     );
 
-    expect(figure("Tokens this round")).toHaveTextContent(/^0$/);
-    expect(stat("This round")).toHaveTextContent("$0.00");
-    expect(stat("2 rounds seen")).toHaveTextContent("$0.01");
+    expect(figure("Tokens de cette manche")).toHaveTextContent(/^0$/);
+    expect(stat("Cette manche")).toHaveTextContent("0,00 $");
+    expect(stat("2 manches vues")).toHaveTextContent("0,01 $");
   });
 });
 
@@ -145,12 +150,12 @@ describe("UsageCard, the mini stats", () => {
     // $0.005 per call of the fixtures.
     receive(opened(1), usage(2, "red"), usage(3, "blue"), usage(4, "blue"));
 
-    expect(stat("This round")).toHaveTextContent("$0.02");
-    expect(stat("LLM calls")).toHaveTextContent(/^3$/);
+    expect(stat("Cette manche")).toHaveTextContent("0,02 $");
+    expect(stat("Appels LLM")).toHaveTextContent(/^3$/);
     for (const value of card().getAllByRole("definition")) {
       expect(value).toHaveClass("tabular-nums");
     }
-    expect(card().getByText("Estimate")).toBeInTheDocument();
+    expect(card().getByText("Estimation")).toBeInTheDocument();
   });
 
   it("does not pass the rounds it has seen for the tournament", () => {
@@ -159,11 +164,11 @@ describe("UsageCard, the mini stats", () => {
     // The stream was joined at round 7: rounds 1 to 6 were not received.
     receive(opened(1), usage(2, "red"));
 
-    expect(card().queryByText("Tournament")).not.toBeInTheDocument();
-    expect(stat("1 round seen")).toHaveTextContent("$0.01");
+    expect(card().queryByText("Tournoi")).not.toBeInTheDocument();
+    expect(stat("1 manche vue")).toHaveTextContent("0,01 $");
     expect(
       card().getByText(
-        "No tournament total here: only the round this page received is counted.",
+        "Pas de total du tournoi ici : seule la manche reçue par cette page est comptée.",
       ),
     ).toBeInTheDocument();
   });
@@ -173,7 +178,7 @@ describe("UsageCard, the mini stats", () => {
 
     receive(opened(1, ROUND_7, 1), usage(2, "red"));
 
-    expect(stat("Tournament")).toHaveTextContent("$0.01");
+    expect(stat("Tournoi")).toHaveTextContent("0,01 $");
     expect(card().queryByText(/No tournament total/)).not.toBeInTheDocument();
   });
 
@@ -185,7 +190,7 @@ describe("UsageCard, the mini stats", () => {
 
     expect(
       card().getByText(
-        "Part of this round was not received: its numbers may be short.",
+        "Une partie de cette manche n'a pas été reçue : ses chiffres peuvent être incomplets.",
       ),
     ).toBeInTheDocument();
   });
@@ -199,10 +204,10 @@ describe("UsageCard, the mini stats", () => {
 
     expect(
       card().getByText(
-        "No connection to the referee: these are the last totals received.",
+        "Pas de connexion à l'arbitre : voici les derniers totaux reçus.",
       ),
     ).toBeInTheDocument();
-    expect(figure("Tokens this round")).toHaveTextContent("1,610");
+    expect(figure("Tokens de cette manche")).toHaveTextContent("1 610");
   });
 
   it("renders for usage, and not for the events it does not show", () => {
@@ -229,16 +234,16 @@ describe("UsageCard, the monthly credits", () => {
     render(<UsageCard />);
     receive(opened(1), usage(2, "red"));
 
-    expect(figure("API credits this month")).toHaveTextContent("not available");
+    expect(figure("Crédits API ce mois-ci")).toHaveTextContent("indisponible");
     expect(
       card().getByText(
-        "Monthly credits are reported by the usage API, not by the live stream.",
+        "Les crédits mensuels sont fournis par l'API de consommation, pas par le flux en direct.",
       ),
     ).toBeInTheDocument();
     expect(bar(styles.credits)).toBeNull();
     expect(
-      screen.getByRole("region", { name: "Claude usage" }),
-    ).not.toHaveTextContent("$100");
+      screen.getByRole("region", { name: "Consommation Claude" }),
+    ).not.toHaveTextContent("100 $");
   });
 
   it("show the amount used against the monthly allowance when they are given", () => {
@@ -251,7 +256,9 @@ describe("UsageCard, the monthly credits", () => {
       />,
     );
 
-    expect(figure("API credits this month")).toHaveTextContent("$23.40 / $100");
+    expect(figure("Crédits API ce mois-ci")).toHaveTextContent(
+      "23,40 $ / 100 $",
+    );
     expect(bar(styles.credits)?.style.width).toBe("23.4%");
   });
 
@@ -261,7 +268,9 @@ describe("UsageCard, the monthly credits", () => {
 
     render(<UsageCard credits={budget} />);
 
-    expect(figure("API credits this month")).toHaveTextContent("$0.31 / $100");
+    expect(figure("Crédits API ce mois-ci")).toHaveTextContent(
+      "0,31 $ / 100 $",
+    );
     expect(bar(styles.credits)?.style.width).toBe("0.3%");
   });
 
@@ -272,9 +281,11 @@ describe("UsageCard, the monthly credits", () => {
       />,
     );
 
-    expect(figure("API credits this month")).toHaveTextContent("$5.00 used");
+    expect(figure("Crédits API ce mois-ci")).toHaveTextContent(
+      "5,00 $ utilisés",
+    );
     expect(
-      card().getByText("The monthly allowance is not known to the referee."),
+      card().getByText("L'arbitre ne connaît pas l'enveloppe mensuelle."),
     ).toBeInTheDocument();
     expect(bar(styles.credits)).toBeNull();
   });
@@ -290,16 +301,16 @@ describe("UsageCard, the sample round", () => {
       vi.advanceTimersByTime(60_000);
     });
 
-    const badge = card().getByText("Sample data");
+    const badge = card().getByText("Données d'exemple");
     expect(badge.className).toMatch(/amber/);
-    expect(figure("API credits this month")).toHaveTextContent(
-      /^\$23\.\d\d \/ \$100$/,
+    expect(figure("Crédits API ce mois-ci")).toHaveTextContent(
+      /^23,\d\d \$ \/ 100 \$$/,
     );
-    expect(stat("LLM calls")).not.toHaveTextContent(/^0$/);
+    expect(stat("Appels LLM")).not.toHaveTextContent(/^0$/);
 
     act(() => stop());
-    expect(card().queryByText("Sample data")).not.toBeInTheDocument();
-    expect(figure("API credits this month")).toHaveTextContent("not available");
+    expect(card().queryByText("Données d'exemple")).not.toBeInTheDocument();
+    expect(figure("Crédits API ce mois-ci")).toHaveTextContent("indisponible");
   });
 });
 
@@ -309,18 +320,18 @@ describe("UsageCard and LatencyChart, on the Live screen", () => {
     vi.stubGlobal("fetch", fetch);
     vi.useRealTimers();
     renderApp("/live");
-    await screen.findByRole("heading", { level: 1, name: "Live" });
+    await screen.findByRole("heading", { level: 1, name: "En direct" });
     await act(async () => {});
 
     receive(opened(1), usage(2, "red"), slo(3, 660));
 
-    expect(figure("Tokens this round")).toHaveTextContent("1,610");
+    expect(figure("Tokens de cette manche")).toHaveTextContent("1 610");
     expect(
       screen.getByRole("img", {
-        name: "p95 latency of the gateway over the round",
+        name: "Latence p95 de la gateway au fil de la manche",
       }),
     ).toHaveAccessibleDescription(
-      expect.stringContaining("Latest p95: 660 ms."),
+      expect.stringContaining("Dernier p95 : 660 ms."),
     );
     expect(fetch).not.toHaveBeenCalled();
     expect(FakeEventSource.instances.map((source) => source.url)).toEqual([

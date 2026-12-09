@@ -51,7 +51,7 @@ describe("toTournamentConfig", () => {
 
   // The three matchups a tournament compares (ROADMAP.md M6-02).
   it.each<{ matchup: string; form: MatchForm; red: object; blue: object }>([
-    { matchup: "Red AI vs Blue AI", form, red: SONNET, blue: OPUS },
+    { matchup: "Red IA contre Blue IA", form, red: SONNET, blue: OPUS },
     {
       matchup: "Red AI vs Blue runbook",
       form: withSideKind(form, "blue", "baseline"),

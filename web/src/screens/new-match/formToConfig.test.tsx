@@ -33,9 +33,9 @@ function renderForm(catalogue: ModelCatalogue = sampleCatalogue()) {
 
 const config = (): TournamentConfig =>
   JSON.parse(screen.getByRole("status").textContent ?? "");
-const red = () => within(screen.getByRole("region", { name: "Red · attack" }));
+const red = () => within(screen.getByRole("region", { name: "Red · attaque" }));
 const blue = () =>
-  within(screen.getByRole("region", { name: "Blue · defence" }));
+  within(screen.getByRole("region", { name: "Blue · défense" }));
 
 describe("choices made on the screen, as the tournament configuration", () => {
   it("starts from the default configuration of the catalogue", () => {
@@ -54,7 +54,7 @@ describe("choices made on the screen, as the tournament configuration", () => {
       blue().getByRole("radio", { name: "Claude Haiku 5.5" }),
     );
     await userEvent.click(
-      screen.getByRole("radio", { name: "Claude Code session (claude -p)" }),
+      screen.getByRole("radio", { name: "Session Claude Code (claude -p)" }),
     );
 
     expect(config()).toMatchObject({
@@ -74,7 +74,9 @@ describe("choices made on the screen, as the tournament configuration", () => {
   it("plays the local model on Ollama, then gives each side its pick back", async () => {
     renderForm(catalogueWith({ available: { local_ollama: true } }));
 
-    await userEvent.click(screen.getByRole("radio", { name: "Local Ollama" }));
+    await userEvent.click(
+      screen.getByRole("radio", { name: "Ollama en local" }),
+    );
 
     expect(config()).toMatchObject({
       red: { kind: "ai", model: "llama3.3", connection: "local_ollama" },
@@ -82,7 +84,7 @@ describe("choices made on the screen, as the tournament configuration", () => {
     });
 
     await userEvent.click(
-      screen.getByRole("radio", { name: "Plan API credits" }),
+      screen.getByRole("radio", { name: "Crédits API du forfait" }),
     );
 
     expect(config()).toMatchObject({
@@ -96,7 +98,7 @@ describe("choices made on the screen, as the tournament configuration", () => {
   it("builds Red AI vs Blue runbook", async () => {
     renderForm();
 
-    await userEvent.click(blue().getByRole("button", { name: "Baseline" }));
+    await userEvent.click(blue().getByRole("button", { name: "Référence" }));
 
     expect(config()).toMatchObject({
       red: {
@@ -111,7 +113,7 @@ describe("choices made on the screen, as the tournament configuration", () => {
   it("builds random Red vs Blue AI", async () => {
     renderForm();
 
-    await userEvent.click(red().getByRole("button", { name: "Baseline" }));
+    await userEvent.click(red().getByRole("button", { name: "Référence" }));
 
     expect(config()).toMatchObject({
       red: { kind: "random", seed: null },
@@ -124,10 +126,10 @@ describe("choices made on the screen, as the tournament configuration", () => {
     await userEvent.click(
       red().getByRole("radio", { name: "Claude Haiku 5.5" }),
     );
-    await userEvent.click(red().getByRole("button", { name: "Baseline" }));
+    await userEvent.click(red().getByRole("button", { name: "Référence" }));
     expect(config().red).toEqual({ kind: "random", seed: null });
 
-    await userEvent.click(red().getByRole("button", { name: "AI" }));
+    await userEvent.click(red().getByRole("button", { name: "IA" }));
 
     expect(config()).toMatchObject({
       red: { kind: "ai", model: "claude-haiku-5-5" },
@@ -139,9 +141,9 @@ describe("choices made on the screen, as the tournament configuration", () => {
     renderForm();
 
     await userEvent.click(screen.getByRole("button", { name: "10" }));
-    await userEvent.click(screen.getByRole("button", { name: "Pod killed" }));
+    await userEvent.click(screen.getByRole("button", { name: "Pod tué" }));
     await userEvent.click(
-      screen.getByRole("button", { name: "Service stopped" }),
+      screen.getByRole("button", { name: "Service arrêté" }),
     );
 
     expect(config()).toMatchObject({
