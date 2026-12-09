@@ -4,6 +4,7 @@ use std::time::Duration;
 
 use crate::blue_prompt::{BluePromptInput, BluePromptVersion};
 use crate::referee_client::DEFAULT_POLL;
+use crate::runbook::RunbookConfig;
 
 /// Default of [`BlueConfig::max_turns`].
 pub const DEFAULT_MAX_TURNS: u32 = 40;
@@ -73,6 +74,9 @@ pub struct BlueConfig {
     /// How long one request that waits for Blue's turn may be held by the
     /// referee.
     pub poll: Duration,
+    /// How the runbook plays the rounds whose player is the runbook
+    /// (`RoundStatus::player`): see [`crate::runbook`].
+    pub runbook: RunbookConfig,
 }
 
 impl BlueConfig {
@@ -90,6 +94,7 @@ impl BlueConfig {
             resend_limit: DEFAULT_RESEND_LIMIT,
             closing_words: true,
             poll: DEFAULT_POLL,
+            runbook: RunbookConfig::default(),
         }
     }
 

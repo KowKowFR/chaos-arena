@@ -116,7 +116,8 @@
 //! | A model call fails otherwise | `ModelFailed` | Stops |
 //! | The referee does not answer a call | | Sends it again with the same key, at most [`BlueConfig::resend_limit`] times, then `RefereeFailed` |
 //! | The model made [`BlueConfig::max_turns`] calls | `TurnLimit` | Stops |
-//! | The model the round names cannot be used here (a connection the agents do not serve, an unknown model, no key), or a baseline plays Blue | `NoModel` | Asks no model and sends nothing: the round times out, and the next round is tried afresh |
+//! | The round's player is the runbook | what the runbook came to: `Solved`, `RunbookUnsolved`, `RoundFinished` or `RefereeFailed` | Plays the round with the [runbook](crate::runbook::play_round) instead of a model: no model call, no usage |
+//! | The model the round names cannot be used here (a connection the agents do not serve, an unknown model, no key) | `NoModel` | Asks no model and sends nothing: the round times out, and the next round is tried afresh |
 //! | The referee rejects the key, or the model is unusable (client misconfigured, key, permission or model rejected, credits spent) | | [`BlueAgent::play_next_round`] returns a [`BlueError`]: every round would fail the same way |
 //!
 //! After any end the agent sends nothing more for the round but usage
@@ -171,8 +172,9 @@ pub use tools::blue_tools;
 use self::live::Live;
 use self::round::{Failure, Play};
 use crate::blue_prompt::BluePromptError;
-use crate::llm::{Llm, LlmError, Models, RoundModel, ToolDefinition};
+use crate::llm::{Baseline, Llm, LlmError, Models, RoundModel, ToolDefinition};
 use crate::referee_client::{wait_for_turn, Referee, RefereeError};
+use crate::runbook;
 use crate::usage::UsageReporter;
 
 /// The pause before the referee is asked again whose turn it is, after it
@@ -340,6 +342,9 @@ impl<L: Llm, R: Referee> BlueAgent<L, R> {
                         );
                         self.play(&llm, status, current.now).await
                     }
+                    RoundModel::Baseline(Baseline::Runbook) => {
+                        self.play_runbook(&status, current.now).await
+                    }
                     other => Ok(self.without_model(&status, &other)),
                 };
             }
@@ -391,6 +396,30 @@ impl<L: Llm, R: Referee> BlueAgent<L, R> {
             self.config.prompt,
             RoundEnd::NoModel { reason },
         )
+    }
+
+    /// Plays one round with the runbook baseline instead of a model: the
+    /// round's player is the runbook. No model call, no usage record.
+    async fn play_runbook(
+        &self,
+        status: &RoundStatus,
+        now: Timestamp,
+    ) -> Result<RoundSummary, BlueError> {
+        info!(
+            round = %status.round.id,
+            number = status.round.number,
+            "Blue plays the round with the runbook"
+        );
+        let started = Instant::now();
+        let turn = runbook::play_round(&self.referee, &self.config.runbook, status, now)
+            .await
+            .map_err(BlueError::Referee)?;
+        Ok(RoundSummary::of_runbook(
+            status,
+            self.config.prompt,
+            &turn,
+            started.elapsed(),
+        ))
     }
 
     /// Plays one round with `llm`, its text going out beside it.
