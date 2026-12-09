@@ -492,7 +492,13 @@ async fn a_second_engine_on_the_same_database_waits_until_the_first_stops() {
     let cluster = cluster();
     let first_lock = EngineLock::acquire(&pool, RETRY_DELAY).await.unwrap();
     let first = engine(&pool, &bus, &cluster).await;
-    first.create_tournament(config(1)).await.unwrap();
+    // Phases of minutes: the round is still waiting for Red's attack however
+    // long the steps below take, so no deadline decides the outcome.
+    let lasting = TournamentConfig {
+        max_round_duration_ms: 600_000,
+        ..config(1)
+    };
+    first.create_tournament(lasting).await.unwrap();
     let round = wait_for(&first, Phase::Attack).await;
 
     // A second referee starts on the same database, as `main` does: the
