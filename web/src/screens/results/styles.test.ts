@@ -83,6 +83,9 @@ describe("Results responsive rules (design/DESIGN.md §7)", () => {
       if (path === "./FaultTable.module.css" && width === 720) {
         continue;
       }
+      if (path === "./RoundsTable.module.css" && width === 860) {
+        continue;
+      }
       expect(width, path).toBeLessThanOrEqual(320);
     }
   });

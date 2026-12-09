@@ -1365,6 +1365,37 @@ export const en = {
 
     // Key takeaways (src/screens/results/takeaways.ts): facts read from the
     // numbers of the tab by a fixed rule, not analysis.
+    // The rounds table (src/screens/results/RoundsTable.tsx): one line per
+    // round of the matchup on screen, linking to its replay.
+    rounds: {
+      title: "Rounds",
+      caption:
+        "Every round of this matchup. Open one to replay it step by step, with its timeline.",
+      columns: {
+        round: "Round",
+        fault: "Fault",
+        red: "Red",
+        blue: "Blue",
+        winner: "Winner",
+        detection: "Detection",
+        recovery: "Back to green",
+        attempts: "Diagnoses",
+        useless: "Useless actions",
+        cost: "Cost",
+      },
+      number: (round: number) => `Round ${round}`,
+      replay: (round: number) => `Replay round ${round}`,
+      fault: (fault: string, target: string) => `${fault} · ${target}`,
+      winners: { red: "Red", blue: "Blue" },
+      noWinner: "No winner",
+      running: "Playing",
+      baselines: {
+        random: "random",
+        runbook: "runbook",
+        other: "baseline",
+      },
+    },
+
     takeaways: {
       title: "Key takeaways",
       gaps: "Where the two resolution rates differ most, fault by fault.",

@@ -750,7 +750,11 @@ describe("Results: the table", () => {
       name: "Red IA contre Blue IA, panne par panne",
     });
     expect(scroller).toHaveAttribute("tabindex", "0");
-    expect(scroller).toContainElement(screen.getByRole("table"));
+    expect(scroller).toContainElement(
+      screen.getByRole("table", {
+        name: "Red IA contre Blue IA, panne par panne",
+      }),
+    );
   });
 });
 
@@ -1015,5 +1019,17 @@ describe("Results, a match that swaps roles", () => {
     expect(
       screen.queryByRole("region", { name: H2H.title }),
     ).not.toBeInTheDocument();
+  });
+});
+
+describe("Results: the rounds", () => {
+  it("lists every round of the matchup on screen, each linking to its replay", async () => {
+    await openResults(resultsPath(SAMPLE_AI));
+
+    const table = screen.getByRole("table", { name: "Manches" });
+    const links = within(table).getAllByRole("link");
+    expect(links.length).toBeGreaterThan(0);
+    expect(links[0]).toHaveAccessibleName(/^Revoir la manche \d+$/);
+    expect(links[0]?.getAttribute("href")).toMatch(/^\/replay\//);
   });
 });

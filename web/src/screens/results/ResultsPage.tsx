@@ -29,6 +29,7 @@ import { Badge } from "../../ui/Badge.tsx";
 import { EmptyState } from "../../ui/EmptyState.tsx";
 import { FaultBars } from "./FaultBars.tsx";
 import { FaultTable } from "./FaultTable.tsx";
+import { RoundsTable } from "./RoundsTable.tsx";
 import { HeadToHeadCard } from "./HeadToHead.tsx";
 import { KpiCards } from "./KpiCards.tsx";
 import { kpisOf } from "./kpis.ts";
@@ -167,6 +168,10 @@ function ResultsBoard({ results }: { results: TournamentResults }) {
         <FaultTable
           tab={tab}
           rows={rows}
+          className={`ca-up ${styles.delay3} ${styles.table}`}
+        />
+        <RoundsTable
+          rounds={tab.a.matchup.rounds}
           className={`ca-up ${styles.delay3} ${styles.table}`}
         />
       </div>
