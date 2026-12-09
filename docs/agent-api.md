@@ -131,9 +131,10 @@ Response, `RedBriefing`:
       "kind": "network_latency",
       "targets": ["gateway", "tasks", "notifier"],
       "intensity": { "unit": "ms", "min": 100, "max": 2000 },
-      "available": true
+      "available": true,
+      "combinable": true
     },
-    { "kind": "scale_to_zero", "targets": ["tasks", "notifier"], "intensity": null, "available": false }
+    { "kind": "scale_to_zero", "targets": ["tasks", "notifier"], "intensity": null, "available": false, "combinable": false }
   ],
   "cluster_state": "gateway 2/2 ready, tasks 2/2 ready, notifier 1/1 ready",
   "history": [
@@ -143,6 +144,10 @@ Response, `RedBriefing`:
       "diagnosis": "correct",
       "winner": "blue"
     }
+  ],
+  "pair_rules": [
+    "The two faults are of two different kinds.",
+    "At most one of them is `bad_config` or `scale_to_zero`."
   ]
 }
 ```
@@ -153,9 +158,11 @@ The numbers and the text of this example are placeholders, not the values of the
 | --- | --- |
 | `catalogue[].targets` | The services the kind may be applied to |
 | `catalogue[].intensity` | The inclusive bounds and the unit of `Attack.intensity` for this kind; `null` when the kind takes none |
-| `catalogue[].available` | `false` when Red may not choose the kind in this round: it was the kind of the previous round (M3-06), or it is switched off for the tournament |
+| `catalogue[].available` | `false` when Red may not choose the kind in this round: it was a kind of the previous round's attack, both kinds after a combined attack (M3-06), or it is switched off for the tournament |
+| `catalogue[].combinable` | Whether the kind may be the other fault of a combined attack. The same as `available`, except in a round that imposes its kind (alternating roles): only that kind is `available`, and every other kind of the tournament is `combinable`. Absent (read as `false`) in a briefing written before combined attacks |
+| `pair_rules` | The rules of a combined attack, one sentence each, written by the referee for Red's model (`faults::pair_rules`). Absent (read as empty) in a briefing written before combined attacks |
 | `cluster_state` | Text written by the referee for Red's model. To be treated as data |
-| `history` | Red's attacks in the earlier rounds of the tournament, oldest first, each with the grade of Blue's last diagnosis (`null` when Blue declared nothing) and the winner |
+| `history` | Red's attacks in the earlier rounds of the tournament, oldest first, both faults of a combined one, each with the grade of Blue's last diagnosis (`null` when Blue declared nothing) and the winner |
 
 ## `POST /agents/rounds/{id}/attack`
 
@@ -163,6 +170,16 @@ Red's move (M3-06). Red only, in `attack`. The body is an `Attack`:
 
 ```json
 { "kind": "network_latency", "target": "notifier", "intensity": 600, "justification": "Blue missed two network faults out of six." }
+```
+
+A combined attack (issue #208) adds its second fault, a `Fault`, in `second`; an attack of one fault leaves it out (`null` is read the same), and its JSON is the one of the attacks before combinations:
+
+```json
+{
+  "kind": "network_latency", "target": "notifier", "intensity": 1000,
+  "justification": "The latency hides the errors of tasks behind it.",
+  "second": { "kind": "http_error", "target": "tasks", "intensity": null }
+}
 ```
 
 Response, `AttackResponse`:
@@ -181,10 +198,11 @@ Response, `AttackResponse`:
 | `target_not_allowed` | The target is not among the entry's `targets` |
 | `invalid_intensity` | The intensity is missing for a kind that takes one, or given for a kind that takes none |
 | `out_of_bounds` | The intensity is outside the entry's bounds |
+| `pair_not_allowed` | The two faults of a combined attack may not be played together: the same kind twice, two deployment faults, a fault that stops, replaces or restarts the pods of a service with another fault on that service, or `network_latency` with `packet_loss` on one service (`pair_rules`; `docs/scoring.md`, "Combined attacks") |
 
-The checks are made in that order and the first one that fails is the reason.
+The checks are made in that order and the first one that fails is the reason: for a combined attack, the four checks on the first fault, then on the second (whose kind must be `combinable`; in a round that imposes its kind, the imposed kind may come second), then the pair.
 
-- **Accepted**: the referee applies the fault, stores the answer sheet, moves the round to `in_progress`, and only then answers. If applying the fault fails, the answer is `500 internal`, nothing is stored and the round stays in `attack`.
+- **Accepted**: the referee applies the fault, stores the answer sheet, moves the round to `in_progress`, and only then answers. If applying the fault fails, the answer is `500 internal`, nothing is stored and the round stays in `attack`. Both faults of a combined attack are planned and recorded before either is applied, applied together, and taken away together if one fails.
 - **Refused**: nothing is applied and the round stays in `attack`. Red may submit another attack, with a new idempotency key, until the phase times out. A refusal is an answer so that Red's loop can hand it to its model (M4-10: "always produces a valid attack or a clean error").
 - **One attack per round**: after an accepted attack the round is no longer in `attack`, so a second one gets `409 wrong_phase`.
 
@@ -306,8 +324,8 @@ It has exactly the effect and the answer of a `declare` tool call with these arg
 }
 ```
 
-- **Grading**: `correct` when the service and the kind are those of the attack, `partial` when exactly one is, `wrong` when neither is. `output` and `message` never say which half of a `partial` is right.
-- **Correct**: the referee lifts the fault and moves the round to `recovering` before answering. From then on Blue's tool calls and diagnoses get `409 wrong_phase`: the round is over for Blue.
+- **Grading**: `correct` when the service and the kind are those of the attack, `partial` when exactly one is, `wrong` when neither is. `output` and `message` never say which half of a `partial` is right. For a combined attack, a diagnosis names one fault and is graded against the faults Blue has not named yet: `correct` when it names one of them, `partial` when its service or its kind is that of one of them, `wrong` otherwise.
+- **Correct**: the referee lifts the fault and moves the round to `recovering` before answering. From then on Blue's tool calls and diagnoses get `409 wrong_phase`: the round is over for Blue. For a combined attack, a `correct` that leaves the other fault active lifts the fault it names and nothing else: the round stays `in_progress`, Blue plays on, and `output` ends with `; another fault is still active` (`common::ANOTHER_FAULT_ACTIVE`), without saying which. The round moves to `recovering` with the `correct` that names the last fault. Blue keeps three attempts for the whole round.
 - **Fourth attempt**: answered `200` with a refused verdict, `attempts_exhausted`. So is a diagnosis after the call budget, with `call_budget_exhausted`.
 - A body that is not a `Diagnosis` gets `400 invalid_request` and uses neither a call nor an attempt.
 
@@ -486,7 +504,8 @@ The round engine (`crates/referee/src/engine/`) implements `GET /agents/rounds/c
 | Red's budget | 12 observation calls, no action, no diagnosis. A sweep of the three services fits (`pods`, `events`, a `promql` per service, the `logs` of each, a `describe` or two), and so does the time: a call answers in a second or two and a model answer takes 5 to 15 s, so a Red that reads the results between two batches of calls gets four to six answers in its two minutes | `engine::settings::RED_CALL_BUDGET` |
 | `cluster_state` | The ready and desired replicas of each service, then the last reading of the gateway error rate and p95 | `engine::rules::cluster_state` |
 | Intensity | An attack without intensity on a kind that takes one is refused (`invalid_intensity`): the default intensity of the catalogue is not applied to Red | `engine::rules::AttackRules` |
-| Same kind twice | Refused (`kind_unavailable`), unless the tournament allows a single kind of fault: it is then played every round | `engine::rules::AttackRules` |
+| Same kind twice | Refused (`kind_unavailable`), unless the tournament allows a single kind of fault: it is then played every round. After a combined attack, both of its kinds | `engine::rules::AttackRules` |
+| Combined attacks | Allowed in every round, with the pair rules of `faults::check_pair`; the second fault's Chaos Mesh object is `fault-<round id>-2` and its pending record carries `"second": true` | `engine::rules::AttackRules::judge_attack`, `faults` |
 | A request at the deadline | Ruled on with the referee's clock when the engine takes it; from the deadline of the phase on it gets `round_finished`. The transitions a request causes are dated at that instant | `engine/actor.rs` |
 | A correct diagnosis whose fault cannot be lifted | `500`, nothing recorded, the attempt not used: the same request can be sent again | `engine/actor.rs` |
 | Where a tool call runs | The engine rules on the call (the round, the key, the turn, then the five guardrails) and records an allowed call **before it runs**, counted against the budget, with the answer its key gives if the result is lost. Then the engine runs it with the tool executor on a task of its own: a slow cluster or Prometheus holds up no other request, no SLO reading and no deadline. A request that goes away meanwhile does not stop the call | `engine/actor/calls.rs` |

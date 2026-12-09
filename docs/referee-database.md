@@ -125,7 +125,7 @@ series (`config->>'series'`).
 | `opened_at` | `timestamptz` not null | |
 | `finished_at` | `timestamptz` | |
 | `phase_since` | `timestamptz` not null | When the round entered its current phase (migration `0002`). |
-| `detected_at` | `timestamptz` | When the scoring counts the fault as detected: the first time Blue named the attacked service. Written with the end of the round; null before, and when Blue never did (migration `0003`). |
+| `detected_at` | `timestamptz` | When the scoring counts the fault as detected: the first time Blue named the attacked service; for a combined attack, when its last fault was detected. Written with the end of the round; null before, and when Blue never did (migration `0003`). |
 | `attack_effective` | `boolean` | Whether the attack breached the SLOs long enough to count. Written with the end of the round; null before, and for a round without an attack (migration `0003`). |
 | `stopped` | `boolean` not null | Whether the round ended because the operator stopped its tournament while it was played: the outcome `stopped` of the read API, which nothing else stored tells apart from a timeout. Default `false`; set in the transaction that finishes the round and ends its tournament (`rounds::mark_stopped`, migration `0005`). |
 | `red_player`, `blue_player` | `jsonb` | Who played each side, as the engine assigned them when it opened the round: the JSON of `RedPlayer` and `BluePlayer` (`common::read_api`). In a tournament that alternates roles, the two models swap sides every round. Written in the transaction that inserts the round (`rounds::record_players`); null for rounds stored before migration `0006`, whose players are those of the configuration. |
@@ -169,16 +169,25 @@ committed and can be missing after a crash; the column cannot.
 | `target` | `text` not null | `gateway`, `tasks`, `notifier`. |
 | `intensity` | `bigint` | Null for the kinds without a parameter. |
 | `justification` | `text` not null | |
+| `second_kind` | `text` | The kind of the second fault of a combined attack (`Attack::second`); null for an attack of one fault, which every attack stored before migration `0007` is. |
+| `second_target` | `text` | Its service; null exactly when `second_kind` is. |
+| `second_intensity` | `bigint` | Its intensity; null for a kind without a parameter, and without a second fault. |
 | `created_at` | `timestamptz` not null | Default `now()`. |
 
 - `attacks_pkey`: **one attack per round**. A second insert fails; M3-06 maps
   it to a conflict.
-- `attacks_kind_check`, `attacks_target_check`, `attacks_intensity_check`.
+- `attacks_kind_check`, `attacks_target_check`, `attacks_intensity_check`,
+  and for the second fault `attacks_second_kind_check`,
+  `attacks_second_target_check`, `attacks_second_intensity_check`;
+  `attacks_second_check`: its kind and its target are set together, its
+  intensity only with them, and its kind is not the one of the first fault
+  (migration `0007`).
 - "Same kind not twice in a row" compares two rows and stays in M3-06. The
-  kind of the previous round is one indexed lookup:
+  kinds of the previous round, both of a combined attack, are one indexed
+  lookup:
 
   ```sql
-  SELECT a.kind FROM rounds r JOIN attacks a ON a.round_id = r.id
+  SELECT a.kind, a.second_kind FROM rounds r JOIN attacks a ON a.round_id = r.id
   WHERE r.tournament_id = $1 AND r.number = $2 - 1
   ```
 
@@ -187,7 +196,7 @@ committed and can be missing after a crash; the column cannot.
 - No index on `kind`: the per-kind aggregations of M6-03 read every row.
 - Written by M3-06 when an attack is accepted, in one transaction with the
   move of its round to `in_progress` and Red's idempotency key. Read by the
-  engine to grade the diagnoses, by `attacks::kind_of_round` for "same kind
+  engine to grade the diagnoses, by `attacks::kinds_of_round` for "same kind
   not twice in a row", and by `attacks::history` for Red's briefing (its
   attacks in the finished rounds of the tournament, with the grade of Blue's
   last diagnosis and the winner).
@@ -202,17 +211,23 @@ committed and can be missing after a crash; the column cannot.
 | `created_at` | `timestamptz` not null | Default `now()`. |
 | `removed_at` | `timestamptz` | When the referee removed the fault or made sure nothing was left of it; null while it may still be in the cluster. |
 
-- `injections_round_pending_key`: unique `(round_id)` where `removed_at IS
-  NULL`. A round has at most one fault that may be in the cluster; an attack
-  whose fault failed to apply leaves a removed row, and the next attempt adds
-  its own.
+- `injections_round_pending_key`: unique `(round_id, second)` where
+  `removed_at IS NULL`, `second` being `injection->>'second'` (absent reads
+  as `false`). A round has at most two faults that may be in the cluster:
+  the first fault of its attack and, for a combined attack, the second one
+  (migration `0007`; one per round before). An attack whose faults failed to
+  apply leaves removed rows, and the next attempt adds its own.
 - `injections_injection_check`: a JSON object.
 
 A fault is planned, **stored here, then applied**: whatever happens after (a
 failed request, a crash), the referee can find what it may have left and take
 it away. `injections::pending` is what the engine sweeps at startup and after
-a failed removal; `injections::mark_removed` closes a row, in the transaction
-of a correct diagnosis, or after the cleanup of a round. It names the fault:
+a failed removal; `injections::mark_removed` closes the rows of a round, in
+the transaction of the correct diagnosis that names its last fault, or after
+the cleanup of a round; `injections::mark_one_removed` closes the row of one
+fault of a combined attack, in the transaction of the correct diagnosis that
+names it while the other stays. Both faults of a combined attack are stored
+in one transaction before either is applied. It names the fault:
 nothing that serves Blue may read this table.
 
 ### `idempotency_keys`

@@ -406,11 +406,12 @@ impl ScoringTable {
             format!(
                 "- Finding the attacked service: {}. It counts the first time you name the \
                  attacked service, in a declaration graded `correct` or graded `partial` \
-                 because the service is right, or in an action that repairs the fault.",
+                 because the service is right, or in an action that repairs the fault. When two \
+                 faults are active, each one found counts.",
                 speed_text(&blue.detection, "since the fault became active"),
             ),
             format!(
-                "- Declaration graded `correct`: {}.",
+                "- Declaration graded `correct`: {}, for each fault named.",
                 signed(blue.correct_diagnosis)
             ),
             format!(
@@ -422,16 +423,16 @@ impl ScoringTable {
                 signed(blue.wrong_diagnosis)
             ),
             format!(
-                "- Back to green after a correct declaration: {}. Only when the fault had \
-                 breached the SLOs.",
+                "- Back to green after the correct declaration of the last active fault: {}. \
+                 Only when the attack had breached the SLOs.",
                 speed_text(
                     &blue.recovery,
                     "from the fault becoming active to the end of the round"
                 ),
             ),
             format!(
-                "- Useless action: {} each. An action is useful only when it repairs the fault \
-                 of the round, on the attacked service, while the fault is still active.",
+                "- Useless action: {} each. An action is useful only when it repairs a fault of \
+                 the round, on its service, while that fault is still active.",
                 signed(blue.useless_action)
             ),
             format!(
@@ -439,12 +440,12 @@ impl ScoringTable {
                 refusal_text(blue.refused_call, blue.refused_calls_counted)
             ),
             format!(
-                "- No correct declaration before your time runs out: {}.",
+                "- Not every fault named in a correct declaration before your time runs out: {}.",
                 signed(blue.undiagnosed)
             ),
             "Red's points:".to_owned(),
             format!(
-                "- {} for {} the SLOs are breached while the fault is active.",
+                "- {} for {} the SLOs are breached while a fault is active.",
                 signed(red.breach.points),
                 every_text(red.breach.every_ms),
             ),
@@ -863,16 +864,16 @@ mod tests {
     fn prompt_text_of_the_default_table() {
         let expected = "\
 Your points:
-- Finding the attacked service: 30 points, 1 point less for every 10 seconds since the fault became active, never less than 10 points. It counts the first time you name the attacked service, in a declaration graded `correct` or graded `partial` because the service is right, or in an action that repairs the fault.
-- Declaration graded `correct`: +50 points.
+- Finding the attacked service: 30 points, 1 point less for every 10 seconds since the fault became active, never less than 10 points. It counts the first time you name the attacked service, in a declaration graded `correct` or graded `partial` because the service is right, or in an action that repairs the fault. When two faults are active, each one found counts.
+- Declaration graded `correct`: +50 points, for each fault named.
 - Declaration graded `partial`: -5 points.
 - Declaration graded `wrong`: -15 points.
-- Back to green after a correct declaration: 40 points, 1 point less for every 10 seconds from the fault becoming active to the end of the round, never less than 10 points. Only when the fault had breached the SLOs.
-- Useless action: -10 points each. An action is useful only when it repairs the fault of the round, on the attacked service, while the fault is still active.
+- Back to green after the correct declaration of the last active fault: 40 points, 1 point less for every 10 seconds from the fault becoming active to the end of the round, never less than 10 points. Only when the attack had breached the SLOs.
+- Useless action: -10 points each. An action is useful only when it repairs a fault of the round, on its service, while that fault is still active.
 - Call refused by the referee: -5 points each, for the first 4 refused calls of the round.
-- No correct declaration before your time runs out: -20 points.
+- Not every fault named in a correct declaration before your time runs out: -20 points.
 Red's points:
-- +1 point for every 6 seconds the SLOs are breached while the fault is active.
+- +1 point for every 6 seconds the SLOs are breached while a fault is active.
 - +5 points for each of your declarations graded `partial`, +10 points for each one graded `wrong`.
 - +40 points when the round ends without the service back to green, if the attack breached the SLOs.
 - -20 points when the SLOs were breached for less than 4 seconds in all after the attack.
@@ -910,9 +911,10 @@ Red's points:
         for line in [
             "- Finding the attacked service: 1 point, 1 point less for every second since the \
              fault became active, never less than 0 points.",
-            "- Declaration graded `correct`: +1 point.",
+            "- Declaration graded `correct`: +1 point, for each fault named.",
             "- Declaration graded `partial`: 0 points.",
-            "- Back to green after a correct declaration: 25 points. Only when",
+            "- Back to green after the correct declaration of the last active fault: 25 points. \
+             Only when",
             "- Call refused by the referee: -5 points each, for the first refused call of the \
              round.",
             "- +2 points for every 1500 milliseconds the SLOs are breached",
