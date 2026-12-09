@@ -160,6 +160,8 @@ pub struct RedTurn {
     /// Different attacks submitted to the referee, the fallback's included.
     /// A request sent again after a lost answer counts once.
     pub submissions: u32,
+    /// The observation calls sent to the referee, refused ones included.
+    pub observations: u32,
     /// The tokens of the calls whose counts the provider reported.
     pub tokens: TokenUsage,
     /// Calls the provider reported no token counts for.
@@ -230,6 +232,7 @@ mod tests {
             round_number: 1,
             model: "claude-sonnet-5-5".to_owned(),
             prompt: RedPromptVersion::V1,
+            observations: 0,
             outcome,
             model_calls: 1,
             invalid_answers: 0,

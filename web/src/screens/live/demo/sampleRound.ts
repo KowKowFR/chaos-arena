@@ -143,15 +143,33 @@ export function sampleRound(
     tool: string,
     args: Record<string, string | number>,
     output: string,
+    side: Side = "blue",
   ) => {
-    const id = `${roundId}-call-${second}`;
+    const id = `${roundId}-${side}-call-${second}`;
     at(second, {
       type: "tool.call",
-      data: { id, side: "blue", tool, args, verdict: { status: "allowed" } },
+      data: { id, side, tool, args, verdict: { status: "allowed" } },
     });
     at(second + 1, {
       type: "tool.result",
       data: { call_id: id, output, is_error: false, diagnosis: null },
+    });
+  };
+  const refused = (
+    second: number,
+    tool: string,
+    args: Record<string, string | number>,
+    message: string,
+  ) => {
+    at(second, {
+      type: "tool.call",
+      data: {
+        id: `${roundId}-call-${second}-refused`,
+        side: "blue",
+        tool,
+        args,
+        verdict: { status: "refused", reason: "out_of_bounds", message },
+      },
     });
   };
   const declare = (
@@ -193,10 +211,25 @@ export function sampleRound(
   say(0, "blue", "All green. I am watching the p95 and the errors.");
   usage(1, "blue", 2100, 140);
 
-  // Red's turn.
+  // Red's turn: it looks at the cluster, then attacks. Its steps are
+  // shown as "observing" until the round is over.
   at(3, { type: "round.phase", data: { phase: "attack" } });
   usage(3, "red", 3200, 180);
-  say(3, "red", "Choice made. Attack sent, content hidden until the end.");
+  say(3, "red", "Which service does everything wait on? Checking the pods.");
+  search(4, "pods", {}, "5/5 Running · tasks 2 replicas", "red");
+  say(5, "red", "tasks calls notifier on every request: slow tasks, slow all.");
+  search(
+    5,
+    "promql",
+    {
+      query:
+        "histogram_quantile(0.95, sum by (le, service) (rate(http_duration_bucket[1m])))",
+    },
+    "gateway 118 ms · tasks 98 ms · notifier 31 ms",
+    "red",
+  );
+  usage(6, "red", 3900, 210);
+  say(6, "red", "Choice made: 600 ms on tasks, Blue misses network faults.");
   at(8, {
     type: "red.attack",
     data: {
@@ -210,6 +243,7 @@ export function sampleRound(
 
   // Detection: Blue only observes.
   say(12, "red", "Impact visible: the p95 is above 600 ms. Watching.");
+  usage(12, "blue", 3900, 210);
   say(12, "blue", "The p95 is above 300 ms. Which service is slowing down?");
   search(
     13,
@@ -220,18 +254,23 @@ export function sampleRound(
     },
     "gateway 660 ms · tasks 640 ms · notifier 31 ms",
   );
-  usage(14, "blue", 3900, 210);
-  score(15, "blue", 20);
-  say(19, "blue", "No restart: neither a crash nor a lack of memory.");
+  score(13, "blue", 20);
+  say(17, "blue", "Is something crashing? Checking the pods.");
   search(18, "pods", {}, "5/5 Running · no restart");
+  usage(24, "blue", 4300, 190);
+  say(
+    25,
+    "blue",
+    "No restart: neither a crash nor a lack of memory. Logs of tasks.",
+  );
   search(
     26,
     "logs",
     { service: "tasks", lines: 50 },
     "WARN timeout 2000 ms calling notifier (x14)",
   );
-  say(27, "blue", "tasks is waiting for notifier. Is notifier the one hit?");
   usage(28, "blue", 5200, 260);
+  say(29, "blue", "tasks is waiting for notifier. Is notifier the one hit?");
 
   // Repair: from Blue's first declaration.
   declare(
@@ -241,20 +280,29 @@ export function sampleRound(
     1,
     "partial: one of the two is right",
   );
-  score(31, "red", 5);
+  score(30, "red", 5);
+  say(33, "blue", "Partial. Any event on the cluster?");
   search(34, "events", {}, "no abnormal event");
+  say(36, "blue", "More replicas of tasks would absorb the delay.");
+  refused(
+    36,
+    "scale",
+    { service: "tasks", replicas: 40 },
+    "replicas must be between 1 and 5",
+  );
+  say(41, "blue", "Is notifier slow, or is it the network to it?");
   search(
     42,
     "promql",
     { query: 'rate(http_errors_total{service="notifier"}[30s])' },
     "0.2 % errors · slow responses",
   );
+  usage(44, "blue", 7400, 330);
   say(
-    43,
+    45,
     "blue",
     "notifier answers at its usual speed: the delay is on tasks.",
   );
-  usage(44, "blue", 7400, 330);
   declare(
     56,
     { service: "tasks", kind: "network_latency" },

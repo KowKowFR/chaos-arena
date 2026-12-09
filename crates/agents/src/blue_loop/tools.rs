@@ -20,7 +20,7 @@
 //! first in what a provider caches (M4-15).
 
 use common::agent_api::ObjectKind;
-use common::{FaultKind, Service, ToolName};
+use common::{FaultKind, Service, ToolKind, ToolName};
 use serde_json::{json, Map, Value};
 
 use crate::llm::ToolDefinition;
@@ -217,6 +217,20 @@ pub fn blue_tools() -> Vec<ToolDefinition> {
     ]
 }
 
+/// The definitions of the six observation tools, as [`blue_tools`] writes
+/// them and in its order: what Red's model is given to look at the cluster
+/// before it attacks. Red has the same tools on the same application, so
+/// the same words describe them.
+#[must_use]
+pub fn observation_tools() -> Vec<ToolDefinition> {
+    blue_tools()
+        .into_iter()
+        .filter(|definition| {
+            ToolName::from(definition.name.as_str()).kind() == Some(ToolKind::Observation)
+        })
+        .collect()
+}
+
 /// A definition: the tool's wire name, its description and the object
 /// schema of its parameters.
 fn tool(name: ToolName, description: &str, params: &[Param]) -> ToolDefinition {
@@ -365,6 +379,29 @@ mod tests {
         names.extend(DiagnosisOutcome::ALL.map(|outcome| outcome.as_str().to_owned()));
         names.extend(OTHER_CODE_TERMS.map(str::to_owned));
         names
+    }
+
+    #[test]
+    fn the_observation_tools_are_the_six_that_change_nothing() {
+        let names: Vec<ToolName> = observation_tools()
+            .iter()
+            .map(|definition| ToolName::from(definition.name.as_str()))
+            .collect();
+
+        assert_eq!(
+            names,
+            [
+                ToolName::Promql,
+                ToolName::Pods,
+                ToolName::Logs,
+                ToolName::Events,
+                ToolName::Describe,
+                ToolName::RolloutHistory,
+            ]
+        );
+        for definition in observation_tools() {
+            assert!(blue_tools().contains(&definition), "{}", definition.name);
+        }
     }
 
     #[test]

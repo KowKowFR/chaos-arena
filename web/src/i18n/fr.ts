@@ -382,6 +382,11 @@ export const fr: Messages = {
       faults: "Pannes autorisées pour Red",
       faultCount: (allowed: number, total: number) => `${allowed} / ${total}`,
       lastFault: "Au moins une panne reste autorisée.",
+      alternateRoles: {
+        label: "Alterner les rôles à chaque manche",
+        description:
+          "Le modèle de Red attaque dans les manches impaires et celui de Blue dans les manches paires. Chaque paire de manches utilise la même panne : les deux modèles sont comparés à armes égales.",
+      },
       kinds: {
         pod_kill: { label: FAULTS.pod_kill, technique: "PodChaos" },
         network_latency: {
@@ -442,6 +447,10 @@ export const fr: Messages = {
       roundDuration: "La durée max d'une manche doit être supérieure à zéro.",
       toolCalls: "Le budget de Blue doit permettre au moins un appel.",
       noFault: "Autorisez au moins une panne.",
+      alternateRolesNeedModels:
+        "Pour alterner les rôles, il faut une IA de chaque côté.",
+      alternateRolesOddRounds: (rounds: number) =>
+        `Pour alterner les rôles, il faut un nombre pair de manches, pas ${rounds}.`,
       unknownModel: (side: string, model: string) =>
         `${side} joue ${model}, un modèle que l'arbitre ne propose pas.`,
       noModel: (connection: string) =>
@@ -587,6 +596,7 @@ export const fr: Messages = {
       model: {
         label: "Modèle",
         unknown: "pas encore connu",
+        swapped: "rôles inversés",
       },
 
       state: {
@@ -660,6 +670,90 @@ export const fr: Messages = {
         label: "Coût de cette manche",
         estimate: "Estimation",
         spoken: (side: string) => `${side}, coût estimé de cette manche`,
+      },
+    },
+
+    activity: {
+      title: "Activité",
+      log: {
+        red: "Étapes de Red, les plus récentes en bas",
+        blue: "Étapes de Blue, les plus récentes en bas",
+      },
+      steps: (steps: number) =>
+        `${count(steps)} ${plural(steps, "étape", "étapes")}`,
+      verdicts: {
+        running: "en cours",
+        allowed: "autorisé",
+        refused: "refusé",
+        failed: "échoué",
+        missing: "sans résultat",
+      },
+      reasonLabel: "Pourquoi",
+      commandLabel: "Commande",
+      resultLabel: "Résultat",
+      points: (side: string, points: string) => `${side} ${points}`,
+      pointsLabel: "Points",
+      costLabel: "Coût du modèle depuis l'étape précédente, estimé",
+      declaration: {
+        title: "Diagnostic déclaré",
+        claim: (fault: string, service: string) => `${fault} sur ${service}`,
+        evidence: "Indices",
+        noReason: "Aucune raison écrite avant la déclaration.",
+        basedOn: "D'après",
+        noObservation: "Aucune observation depuis la déclaration précédente.",
+        more: (more: number) =>
+          more === 1
+            ? "et 1 observation antérieure"
+            : `et ${count(more)} observations antérieures`,
+        grade: "Note",
+        awaiting: "en attente de l'arbitre",
+      },
+      thought: {
+        label: "Réflexion",
+        latest: "Derniers mots",
+      },
+      sealed: {
+        observe: "Observe le cluster",
+        act: "Agit sur le cluster",
+        status: {
+          running: "en cours",
+          done: "terminé",
+          refused: "refusé",
+        },
+        thinking: "Réflexion",
+        hidden:
+          "Commandes, raisons et résultats sont révélés à la fin de la manche.",
+        masked: "████████ ██████ ███ ███████",
+        maskedLabel: "masqué jusqu'à la fin de la manche",
+      },
+      attack: {
+        title: "Attaque lancée",
+        pending: "Choisit son attaque",
+        masked: "type=███████ target=██████",
+        maskedLabel: "panne et cible masquées jusqu'à la fin de la manche",
+        why: "Pourquoi",
+      },
+      empty: {
+        noRound: "En attente d'une manche.",
+        notYet: (side: string) => `${side} n'a encore rien fait.`,
+        none: (side: string) =>
+          `${side} n'a fait aucune étape pendant cette manche.`,
+      },
+      trimmed: (trimmed: number) =>
+        trimmed === 1
+          ? "1 étape précédente n'est pas affichée."
+          : `${count(trimmed)} étapes précédentes ne sont pas affichées.`,
+      incomplete:
+        "Une partie de cette manche n'a pas été reçue : des étapes peuvent manquer ici.",
+      disconnected:
+        "Flux déconnecté : rien de nouveau ne s'affiche tant qu'il n'est pas rétabli.",
+      roundOver: "Manche terminée.",
+      jump: "Aller au plus récent",
+      jumpWithNew: (fresh: number) =>
+        `Aller au plus récent · ${fresh} ${plural(fresh, "nouveau", "nouveaux")}`,
+      announce: {
+        redObserves: "Red observe le cluster.",
+        redAttacked: "Red a lancé son attaque.",
       },
     },
 
@@ -1019,6 +1113,25 @@ export const fr: Messages = {
       random_vs_ai:
         "Pas encore de confrontation Red IA contre Blue IA avec le même modèle Blue dans cette série : voici les chiffres de Blue face au Red aléatoire seul.",
     },
+    headToHead: {
+      title: "Face-à-face",
+      caption:
+        "Les deux modèles ont changé de côté à chaque manche, avec la même panne pour chaque paire de manches. Points, victoires et coût comptent toutes les manches jouées par un modèle ; les médianes portent sur les manches où il défendait.",
+      metric: "Mesure",
+      winner: (model: string) => `Vainqueur : ${model}`,
+      winnerSpoken: ", vainqueur",
+      draw: "Égalité : aucun modèle ne devance l'autre",
+      rows: {
+        points: "Points",
+        wonAttacking: "Manches gagnées en attaque",
+        wonDefending: "Manches gagnées en défense",
+        detection: "Médiane de détection",
+        recovery: "Médiane de rétablissement",
+        cost: "Coût",
+      },
+      count: (won: number, of: number) => `${won} / ${of}`,
+      countSpoken: (won: number, of: number) => `${won} sur ${of}`,
+    },
     players: {
       red: { ai: "Red IA", random: "Red aléatoire" },
       blue: { ai: "Blue IA", runbook: "Blue runbook" },
@@ -1355,6 +1468,8 @@ export const fr: Messages = {
       title: "Points à cette étape",
       red: "Red",
       blue: "Blue",
+      playedBy: ", joué par ",
+      baseline: { red: "référence aléatoire", blue: "runbook" },
     },
 
     analysis: {

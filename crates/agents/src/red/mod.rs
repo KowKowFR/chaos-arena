@@ -20,16 +20,28 @@
 //!
 //! 1. Wait for Red's turn, then read the briefing.
 //! 2. Open a conversation: the system prompt, the [`SUBMIT_ATTACK`] tool
-//!    bounded by the briefing, and the briefing as the first message.
-//! 3. Ask the model. Every call is recorded with the
+//!    bounded by the briefing, and the briefing as the first message. A
+//!    prompt version that [observes](prompt::RedPromptVersion::observes)
+//!    (`red-v2`) also gets the six observation tools, and the first message
+//!    says what Red has left to observe with ([`Scouting`]).
+//! 3. While the model asks for observation calls and no attack, run them
+//!    through the referee one after the other and hand the results back,
+//!    each with what is left. A call of a tool Red does not have is answered
+//!    without being sent (the referee would refuse it, and a refused call
+//!    costs Red points), and so is every call once observing is over: Red's
+//!    calls are spent, less than [`RedConfig::observation_reserve`] is left
+//!    of the phase, or the model observed in
+//!    [`RedConfig::max_observing_answers`] answers. Answers that observed
+//!    do not count against [`RedConfig::max_model_calls`].
+//! 4. Ask the model. Every call is recorded with the
 //!    [`UsageReporter`](crate::usage::UsageReporter), and what the model
 //!    wrote is sent to the referee as Red's text, which spectators read once
 //!    the round is over.
-//! 4. Check the answer: a call of [`SUBMIT_ATTACK`] whose input is an attack
+//! 5. Check the answer: a call of [`SUBMIT_ATTACK`] whose input is an attack
 //!    the briefing allows, with a one-sentence justification
 //!    ([`read_attack`]). If it is not, tell the model what is wrong and ask
 //!    again.
-//! 5. Submit the attack with an idempotency key of its own. If the referee
+//! 6. Submit the attack with an idempotency key of its own. If the referee
 //!    refuses it, hand the reason to the model and ask again.
 //!
 //! The model decides itself whether to call the tool: most models of the
@@ -83,7 +95,7 @@
 //!
 //! # Time
 //!
-//! The attack phase is short (one minute by default). The referee gives its
+//! The attack phase is short (two minutes by default). The referee gives its
 //! deadline on its own clock; the agent takes what is left and measures
 //! what passes on its own. It does not start a model call with less than
 //! [`RedConfig::model_time_margin`] left, so that the fallback still has
@@ -107,11 +119,12 @@ mod summary;
 
 pub use agent::{
     Fallback, RedAgent, RedConfig, RedError, DEFAULT_FALLBACK_SEED, DEFAULT_MAX_MODEL_CALLS,
-    DEFAULT_MODEL_TIME_MARGIN, FALLBACK_JUSTIFICATION,
+    DEFAULT_MAX_OBSERVING_ANSWERS, DEFAULT_MODEL_TIME_MARGIN, DEFAULT_OBSERVATION_RESERVE,
+    FALLBACK_JUSTIFICATION,
 };
 pub use answer::{
-    justification_problems, read_attack, submit_attack_tool, InvalidAnswer, Problem, ATTACK_FIELDS,
-    MAX_JUSTIFICATION_CHARS, SUBMIT_ATTACK,
+    justification_problems, read_attack, submit_attack_tool, InvalidAnswer, ObservationClosed,
+    Problem, ATTACK_FIELDS, MAX_JUSTIFICATION_CHARS, SUBMIT_ATTACK,
 };
-pub use briefing::opening_message;
+pub use briefing::{opening_message, Scouting};
 pub use summary::{RedFailure, RedOutcome, RedTurn};

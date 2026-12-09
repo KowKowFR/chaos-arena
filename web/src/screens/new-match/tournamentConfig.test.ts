@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { TournamentConfig } from "../../types/index.ts";
 import {
   matchFormFrom,
+  withAlternateRoles,
   withConnection,
   withSideKind,
   withSideModel,
@@ -39,7 +40,13 @@ describe("toTournamentConfig", () => {
       "max_round_duration_ms",
       "blue_budget",
       "faults",
+      "alternate_roles",
     ]);
+  });
+
+  it("sends the swap of roles as chosen", () => {
+    expect(config(form).alternate_roles).toBe(false);
+    expect(config(withAlternateRoles(form, true)).alternate_roles).toBe(true);
   });
 
   // The three matchups a tournament compares (ROADMAP.md M6-02).

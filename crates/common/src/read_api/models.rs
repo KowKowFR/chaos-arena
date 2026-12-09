@@ -319,7 +319,8 @@ mod tests {
                         "memory_stress",
                         "bad_config",
                         "scale_to_zero"
-                    ]
+                    ],
+                    "alternate_roles": false
                 },
                 "round_duration_estimate_ms": null
             }),

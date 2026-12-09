@@ -5,7 +5,11 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-use super::{tokens_per_resolved_round, RoundSummary, Tournament, UsageBySide};
+use super::{
+    tokens_per_resolved_round, AiPlayer, RoundPlayers, RoundSummary, Tournament, TournamentConfig,
+    UsageBySide, UsageTotals,
+};
+use crate::wire::wire_names;
 use crate::{FaultKind, Score, Service, Side, TournamentId};
 
 /// The median of `values`: the middle one once sorted, or, when their number
@@ -310,6 +314,10 @@ pub struct MatchupResults {
     /// Every round opened so far, in the order they were played. The attack
     /// of a round that is not finished is `null`.
     pub rounds: Vec<RoundSummary>,
+    /// The two models compared head to head, when the tournament
+    /// [alternates roles](super::TournamentConfig::alternate_roles); `null`
+    /// otherwise.
+    pub head_to_head: Option<HeadToHead>,
 }
 
 impl MatchupResults {
@@ -362,6 +370,7 @@ impl MatchupResults {
             by_fault,
             red: AttackStats::from_rounds(&rounds),
             usage,
+            head_to_head: HeadToHead::new(&tournament.config, &rounds),
             rounds,
             tournament,
         }
@@ -374,6 +383,219 @@ impl MatchupResults {
             .iter()
             .find(|fault| fault.kind == kind)
             .map(|fault| &fault.stats)
+    }
+}
+
+/// One of the two models of a tournament that alternates roles: `a`, the
+/// model of [`red`](super::TournamentConfig::red), which attacks in the odd
+/// rounds, or `b`, the model of [`blue`](super::TournamentConfig::blue),
+/// which attacks in the even rounds.
+///
+/// In JSON: `"a"` or `"b"`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum Contender {
+    /// The model of `red`: Red in the odd rounds, Blue in the even ones.
+    A,
+    /// The model of `blue`: Blue in the odd rounds, Red in the even ones.
+    B,
+}
+
+wire_names!(Contender as "contender" {
+    A => "a",
+    B => "b",
+});
+
+impl Contender {
+    /// The side `self` plays in round `number` of a tournament that
+    /// alternates roles.
+    #[must_use]
+    pub const fn side_in_round(self, number: u32) -> Side {
+        let swapped = number.is_multiple_of(2);
+        match (self, swapped) {
+            (Self::A, false) | (Self::B, true) => Side::Red,
+            (Self::A, true) | (Self::B, false) => Side::Blue,
+        }
+    }
+}
+
+/// What one model did over a tournament that alternates roles, attacking
+/// and defending.
+///
+/// The rounds counted are the finished ones; the defence is
+/// [`DefenceStats`] over the rounds the model defended. The cost is the
+/// estimate of every call the model made, on both sides, the running round
+/// included.
+///
+/// ```json
+/// {
+///   "player": { "model": "claude-sonnet-5-5", "connection": "api_credits" },
+///   "points": 412,
+///   "rounds_attacking": 10,
+///   "won_attacking": 4,
+///   "rounds_defending": 10,
+///   "won_defending": 7,
+///   "defence": { "rounds": 10, "resolved": 7, "detection_median_ms": 41000, "...": "..." },
+///   "usage": { "calls": 160, "cost_micro_usd": 4120000, "...": "..." }
+/// }
+/// ```
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct ModelRecord {
+    /// The model and its connection.
+    pub player: AiPlayer,
+    /// Its points: its score as Red in the rounds it attacked plus its score
+    /// as Blue in the rounds it defended, the running round included.
+    pub points: i64,
+    /// Finished rounds in which it attacked.
+    pub rounds_attacking: u32,
+    /// Those it won.
+    pub won_attacking: u32,
+    /// Finished rounds in which it defended.
+    pub rounds_defending: u32,
+    /// Those it won.
+    pub won_defending: u32,
+    /// How it defended: detection and recovery medians among the rest.
+    pub defence: DefenceStats,
+    /// The model calls it made, on both sides; `cost_micro_usd` is its cost.
+    pub usage: UsageTotals,
+}
+
+impl ModelRecord {
+    /// The finished rounds it won, attacking and defending.
+    #[must_use]
+    pub const fn rounds_won(&self) -> u32 {
+        self.won_attacking.saturating_add(self.won_defending)
+    }
+}
+
+/// The two models of a tournament that alternates roles, compared head to
+/// head: the comparison of the Results screen.
+///
+/// The winner has more points; with as many points, it won more rounds;
+/// with as many rounds too, there is none (`null`, a draw).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+pub struct HeadToHead {
+    /// The model of `red`, which attacks in the odd rounds.
+    pub a: ModelRecord,
+    /// The model of `blue`, which attacks in the even rounds.
+    pub b: ModelRecord,
+    /// The better of the two, `null` for a draw.
+    pub winner: Option<Contender>,
+}
+
+impl HeadToHead {
+    /// The comparison of the two models from the rounds of a tournament
+    /// played with `config`; `None` unless it alternates roles with two
+    /// models.
+    ///
+    /// The side each model played in a round is the one the referee
+    /// recorded ([`RoundSummary::players`]), or the one of the
+    /// configuration for a round recorded without it.
+    #[must_use]
+    pub fn new(config: &TournamentConfig, rounds: &[RoundSummary]) -> Option<Self> {
+        if !config.alternate_roles {
+            return None;
+        }
+        let a = config.red.ai()?.clone();
+        let b = config.blue.ai()?.clone();
+        let mut records = [a, b].map(|player| ModelRecord {
+            player,
+            points: 0,
+            rounds_attacking: 0,
+            won_attacking: 0,
+            rounds_defending: 0,
+            won_defending: 0,
+            defence: DefenceStats::default(),
+            usage: UsageTotals::default(),
+        });
+        let mut defended: [Vec<&RoundSummary>; 2] = [Vec::new(), Vec::new()];
+
+        for round in rounds {
+            for (index, contender) in [Contender::A, Contender::B].into_iter().enumerate() {
+                let side = side_of(config, round, contender);
+                let record = &mut records[index];
+                record.points = record
+                    .points
+                    .saturating_add(i64::from(round.round.score.points(side)));
+                record.usage.merge(match side {
+                    Side::Red => &round.usage.red,
+                    Side::Blue => &round.usage.blue,
+                });
+                if side == Side::Blue {
+                    defended[index].push(round);
+                }
+                if !round.is_finished() {
+                    continue;
+                }
+                let won = round.round.winner == Some(side);
+                match side {
+                    Side::Red => {
+                        record.rounds_attacking += 1;
+                        record.won_attacking += u32::from(won);
+                    }
+                    Side::Blue => {
+                        record.rounds_defending += 1;
+                        record.won_defending += u32::from(won);
+                    }
+                }
+            }
+        }
+        for (record, rounds) in records.iter_mut().zip(defended) {
+            record.defence = DefenceStats::from_rounds(rounds);
+        }
+
+        let [a, b] = records;
+        let winner = match a
+            .points
+            .cmp(&b.points)
+            .then(a.rounds_won().cmp(&b.rounds_won()))
+        {
+            Ordering::Greater => Some(Contender::A),
+            Ordering::Less => Some(Contender::B),
+            Ordering::Equal => None,
+        };
+        Some(Self { a, b, winner })
+    }
+
+    /// The record of one of the two models.
+    #[must_use]
+    pub const fn of(&self, contender: Contender) -> &ModelRecord {
+        match contender {
+            Contender::A => &self.a,
+            Contender::B => &self.b,
+        }
+    }
+}
+
+/// The side `contender` played in `round`: from the players the referee
+/// recorded when they say it, from the configuration otherwise.
+fn side_of(config: &TournamentConfig, round: &RoundSummary, contender: Contender) -> Side {
+    let number = round.round.number;
+    let fallback = contender.side_in_round(number);
+    let Some(RoundPlayers { red, .. }) = &round.players else {
+        return fallback;
+    };
+    let (Some(a), Some(b), Some(attacker)) = (config.red.ai(), config.blue.ai(), red.ai()) else {
+        return fallback;
+    };
+    if a == b {
+        // The same model on both sides: only the order of the rounds tells.
+        return fallback;
+    }
+    let mine = match contender {
+        Contender::A => a,
+        Contender::B => b,
+    };
+    if attacker == mine {
+        Side::Red
+    } else {
+        Side::Blue
     }
 }
 
@@ -426,10 +648,139 @@ mod tests {
 
     use serde_json::json;
 
-    use super::{median, AttackStats, DefenceStats, FaultStats, MatchupResults, RoundsWon};
+    use super::{
+        median, AttackStats, Contender, DefenceStats, FaultStats, HeadToHead, MatchupResults,
+        RoundsWon,
+    };
     use crate::read_api::{samples, RoundOutcome, RoundSummary, TournamentStatus};
     use crate::testing::{assert_json, tournament_id, TOURNAMENT_ID};
     use crate::{FaultKind, Phase, Round, Score, Service, Side};
+
+    /// The running tournament as if it alternated roles: Sonnet (`a`)
+    /// attacks in round 1 and wins nothing, Opus (`b`) attacks in round 2
+    /// and wins it, round 3 is being played with Sonnet attacking.
+    fn alternating() -> (crate::read_api::TournamentConfig, Vec<RoundSummary>) {
+        let config = crate::read_api::TournamentConfig {
+            rounds: 4,
+            alternate_roles: true,
+            ..samples::tournament_configs()[0].clone()
+        };
+        let mut second = samples::lost_round();
+        second.players = Some(config.players_in_round(2));
+        (
+            config,
+            vec![samples::won_round(), second, samples::running_round()],
+        )
+    }
+
+    #[test]
+    fn each_model_is_counted_on_the_side_it_played_and_the_one_with_more_points_wins() {
+        let (config, rounds) = alternating();
+
+        let compared = HeadToHead::new(&config, &rounds).unwrap();
+
+        let (a, b) = (&compared.a, &compared.b);
+        assert_eq!(a.player.model, "claude-sonnet-5-5");
+        assert_eq!(b.player.model, "claude-opus-5-5");
+        // Sonnet: 10 attacking in round 1, 40 defending in round 2, 15
+        // attacking in the running round 3.
+        assert_eq!(a.points, 65);
+        assert_eq!(b.points, 120 + 135 + 10);
+        assert_eq!(
+            (
+                a.rounds_attacking,
+                a.won_attacking,
+                a.rounds_defending,
+                a.won_defending
+            ),
+            (1, 0, 1, 0)
+        );
+        assert_eq!(
+            (
+                b.rounds_attacking,
+                b.won_attacking,
+                b.rounds_defending,
+                b.won_defending
+            ),
+            (1, 1, 1, 1)
+        );
+        assert_eq!(b.rounds_won(), 2);
+        // Defence: Opus recovered round 1, Sonnet only detected round 2.
+        assert_eq!(b.defence.recovery_median_ms, Some(48_000));
+        assert_eq!(b.defence.detection_median_ms, Some(18_000));
+        assert_eq!((a.defence.rounds, a.defence.resolved), (1, 0));
+        assert_eq!(a.defence.detection_median_ms, Some(37_000));
+        // Cost: every call of the model, on both sides.
+        let [first, second, third] = [&rounds[0], &rounds[1], &rounds[2]];
+        assert_eq!(
+            a.usage.cost_micro_usd,
+            first.usage.red.cost_micro_usd
+                + second.usage.blue.cost_micro_usd
+                + third.usage.red.cost_micro_usd
+        );
+        assert_eq!(
+            a.usage.cost_micro_usd + b.usage.cost_micro_usd,
+            rounds
+                .iter()
+                .map(|round| round.usage.total.cost_micro_usd)
+                .sum::<u64>()
+        );
+        assert_eq!(compared.winner, Some(Contender::B));
+        assert_eq!(compared.of(Contender::A), a);
+    }
+
+    #[test]
+    fn the_sides_the_referee_recorded_win_over_the_order_of_the_rounds() {
+        let (config, mut rounds) = alternating();
+        // Round 2 recorded with the configured sides: Sonnet attacked it.
+        rounds[1].players = Some(config.players_in_round(1));
+
+        let compared = HeadToHead::new(&config, &rounds).unwrap();
+
+        assert_eq!(compared.a.rounds_attacking, 2);
+        assert_eq!(compared.a.won_attacking, 1);
+        assert_eq!(compared.b.rounds_defending, 2);
+    }
+
+    #[test]
+    fn equal_points_go_to_the_rounds_won_then_to_a_draw() {
+        let (config, rounds) = alternating();
+        let level = |rounds: &mut Vec<RoundSummary>| {
+            for round in rounds.iter_mut() {
+                round.round.score = Score::default();
+            }
+        };
+
+        let mut by_rounds = rounds.clone();
+        level(&mut by_rounds);
+        assert_eq!(
+            HeadToHead::new(&config, &by_rounds).unwrap().winner,
+            Some(Contender::B)
+        );
+
+        let mut draw = rounds[2..].to_vec();
+        level(&mut draw);
+        assert_eq!(HeadToHead::new(&config, &draw).unwrap().winner, None);
+    }
+
+    #[test]
+    fn only_a_tournament_that_alternates_roles_compares_its_models() {
+        let (config, rounds) = alternating();
+        let fixed = crate::read_api::TournamentConfig {
+            alternate_roles: false,
+            ..config.clone()
+        };
+        assert_eq!(HeadToHead::new(&fixed, &rounds), None);
+
+        let mut tournament = samples::tournaments()[0].clone();
+        tournament.config = config;
+        let matchup = MatchupResults::new(tournament, rounds);
+        assert!(matchup.head_to_head.is_some());
+        assert_eq!(Contender::A.side_in_round(1), Side::Red,);
+        assert_eq!(Contender::A.side_in_round(2), Side::Blue);
+        assert_eq!(Contender::B.side_in_round(2), Side::Red);
+        assert_json(&Contender::B, json!("b"));
+    }
 
     fn stats(resolved: u32, rounds: u32) -> DefenceStats {
         DefenceStats {
@@ -888,6 +1239,7 @@ mod tests {
             first.as_object().unwrap().keys().collect::<Vec<_>>(),
             [
                 "by_fault",
+                "head_to_head",
                 "overall",
                 "red",
                 "rounds",
@@ -898,6 +1250,7 @@ mod tests {
                 "usage"
             ]
         );
+        assert_eq!(first["head_to_head"], json!(null));
         assert_eq!(first["tournament"]["id"], json!(TOURNAMENT_ID));
         assert_eq!(first["tournament"]["status"], json!("running"));
         assert_eq!(first["rounds_finished"], json!(2));

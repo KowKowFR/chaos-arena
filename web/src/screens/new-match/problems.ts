@@ -33,6 +33,8 @@ export type ConfigProblem =
   | { rule: "round_duration" }
   | { rule: "tool_calls" }
   | { rule: "no_fault" }
+  | { rule: "alternate_roles_need_models" }
+  | { rule: "alternate_roles_odd_rounds"; rounds: number }
   | { rule: "unknown_model"; side: Side; model: string }
   | {
       rule: "model_not_on_connection";
@@ -62,6 +64,8 @@ function aiPlayer(config: TournamentConfig, side: Side): AiPlayer | null {
  * | `max_round_duration_ms` is not zero | `round_duration` |
  * | `blue_budget.tool_calls` is not zero | `tool_calls` |
  * | `faults` is not empty | `no_fault` |
+ * | with `alternate_roles`, both players are AI | `alternate_roles_need_models` |
+ * | with `alternate_roles`, `rounds` is even | `alternate_roles_odd_rounds` |
  *
  * `blue_budget.actions` may be zero: Blue then only observes and declares.
  */
@@ -98,6 +102,17 @@ export function configProblems(config: TournamentConfig): ConfigProblem[] {
   }
   if (config.faults.length === 0) {
     problems.push({ rule: "no_fault" });
+  }
+  if (config.alternate_roles) {
+    if (aiPlayer(config, "red") === null || aiPlayer(config, "blue") === null) {
+      problems.push({ rule: "alternate_roles_need_models" });
+    }
+    if (config.rounds % 2 !== 0) {
+      problems.push({
+        rule: "alternate_roles_odd_rounds",
+        rounds: config.rounds,
+      });
+    }
   }
 
   return problems;
@@ -181,6 +196,10 @@ export function describeProblem(problem: ConfigProblem): string {
       return t.problems.toolCalls;
     case "no_fault":
       return t.problems.noFault;
+    case "alternate_roles_need_models":
+      return t.problems.alternateRolesNeedModels;
+    case "alternate_roles_odd_rounds":
+      return t.problems.alternateRolesOddRounds(problem.rounds);
     case "unknown_model":
       return t.problems.unknownModel(side(problem.side), problem.model);
     // A side plays any model its connection offers (`playedModel`), so this

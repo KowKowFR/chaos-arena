@@ -2,6 +2,7 @@
 import type { AttackStats } from "./AttackStats.ts";
 import type { DefenceStats } from "./DefenceStats.ts";
 import type { FaultStats } from "./FaultStats.ts";
+import type { HeadToHead } from "./HeadToHead.ts";
 import type { RoundSummary } from "./RoundSummary.ts";
 import type { RoundsWon } from "./RoundsWon.ts";
 import type { Score } from "./Score.ts";
@@ -60,4 +61,10 @@ usage: UsageBySide,
  * Every round opened so far, in the order they were played. The attack
  * of a round that is not finished is `null`.
  */
-rounds: Array<RoundSummary>, };
+rounds: Array<RoundSummary>, 
+/**
+ * The two models compared head to head, when the tournament
+ * [alternates roles](super::TournamentConfig::alternate_roles); `null`
+ * otherwise.
+ */
+head_to_head: HeadToHead | null, };

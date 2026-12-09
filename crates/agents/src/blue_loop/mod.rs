@@ -167,7 +167,7 @@ pub use config::{
 };
 pub use live::{TextStats, TEXT_FLUSH_TIMEOUT, TEXT_INTERVAL};
 pub use summary::{CallStats, RefusedCall, RoundEnd, RoundSummary};
-pub use tools::blue_tools;
+pub use tools::{blue_tools, observation_tools};
 
 use self::live::Live;
 use self::round::{Failure, Play};

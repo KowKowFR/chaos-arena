@@ -19,6 +19,9 @@ function call(seq: number, tool: string, refused?: RefusalReason) {
     },
     result: null,
     resultAt: null,
+    reason: "",
+    spentMicroUsd: 0,
+    scoreDelta: null,
   };
   return entry;
 }

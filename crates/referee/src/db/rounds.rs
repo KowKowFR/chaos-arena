@@ -1,5 +1,6 @@
 //! Queries on the `rounds` table.
 
+use common::read_api::RoundPlayers;
 use common::{Phase, Round, RoundId, Score, Side, Timestamp, TournamentId};
 use sqlx::postgres::PgRow;
 use sqlx::types::Uuid;
@@ -54,6 +55,49 @@ pub async fn insert(db: impl PgExecutor<'_>, round: &Round) -> Result<(), DbErro
     .execute(db)
     .await?;
     Ok(())
+}
+
+/// Records who played each side of a round, once, right after it is
+/// inserted (migration `0006`).
+pub async fn record_players(
+    db: impl PgExecutor<'_>,
+    id: RoundId,
+    players: &RoundPlayers,
+) -> Result<(), DbError> {
+    let red = serde_json::to_value(&players.red).map_err(|error| DbError::InvalidStoredValue {
+        column: "rounds.red_player",
+        reason: error.to_string(),
+    })?;
+    let blue =
+        serde_json::to_value(&players.blue).map_err(|error| DbError::InvalidStoredValue {
+            column: "rounds.blue_player",
+            reason: error.to_string(),
+        })?;
+    sqlx::query("UPDATE rounds SET red_player = $2, blue_player = $3 WHERE id = $1")
+        .bind(id.0)
+        .bind(red)
+        .bind(blue)
+        .execute(db)
+        .await?;
+    Ok(())
+}
+
+/// Reads the players stored in `red_player` and `blue_player` of a row;
+/// `None` for a round stored before they were.
+pub(crate) fn players_from_row(row: &PgRow) -> Result<Option<RoundPlayers>, DbError> {
+    let red: Option<serde_json::Value> = row.try_get("red_player")?;
+    let blue: Option<serde_json::Value> = row.try_get("blue_player")?;
+    let (Some(red), Some(blue)) = (red, blue) else {
+        return Ok(None);
+    };
+    let read = |column: &'static str, value| DbError::InvalidStoredValue {
+        column,
+        reason: format!("{value}"),
+    };
+    Ok(Some(RoundPlayers {
+        red: serde_json::from_value(red).map_err(|error| read("rounds.red_player", error))?,
+        blue: serde_json::from_value(blue).map_err(|error| read("rounds.blue_player", error))?,
+    }))
 }
 
 /// Returns a round, or `None` when it does not exist.

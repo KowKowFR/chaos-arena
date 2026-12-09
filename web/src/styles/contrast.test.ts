@@ -31,7 +31,7 @@ const pairings: Record<Use, Record<string, string>> = {
     "--re on --bg + --reS":
       "Live header, results: live badge; Blue's searches: refused tag",
     "--re on --sf + --reS":
-      "home: live pill, refused verdict badge; results: Red advantage pill",
+      "home: live pill, refused verdict badge; results: Red advantage pill; Live activity: refused and failed verdicts",
     "--re on --sf2 + --reS": "home: refused verdict badge, highlighted row",
     "--re on --bg + --re 14%": "Blue's searches: declare tag",
     "--bl on --bg": "home: round steps eyebrow",
@@ -62,6 +62,12 @@ const pairings: Record<Use, Record<string, string>> = {
     "--mu on --sf + --tx 8%": "new match: selected connection, description",
     "--tx on --bg + --tx 14%": "Blue's searches: action tag",
     "--tx on --bg + --am 14%": "notice above data that could not be refreshed",
+    "--tx on --sf + --re 6%": "Live activity: Red's attack step, its text",
+    "--mu on --sf + --re 6%":
+      "Live activity: Red's attack step, time and masks",
+    "--re on --sf + --re 6% + --re 14%":
+      "Live activity: the tag of Red's attack step",
+    "--am on --sf2 + --am 14%": "Live activity: partial grade in a declaration",
     "--bg on --tx": "primary buttons, home call-to-action band",
     "--bg 70% on --tx": "home call-to-action band: text at opacity .7",
   },

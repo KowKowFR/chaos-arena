@@ -1,9 +1,10 @@
 import { useId } from "react";
 import { messages } from "../../i18n/index.ts";
-import type { Score } from "../../types/index.ts";
+import type { RoundPlayers, Score, Side } from "../../types/index.ts";
 import { Card } from "../../ui/Card.tsx";
 import { classNames } from "../../ui/classNames.ts";
 import { SideChip } from "../../ui/SideChip.tsx";
+import { VisuallyHidden } from "../../ui/VisuallyHidden.tsx";
 import { analysisParagraphs } from "./analysis.ts";
 import { BulbIcon } from "./icons.tsx";
 import { barWidth, formatPoints } from "./scores.ts";
@@ -16,13 +17,27 @@ interface PointsCardProps {
   score: Score;
   /** What fills a bar (`scoreScale`), the same for every step. */
   scale: number;
+  /**
+   * Who played each side of the round, as the referee recorded it; `null`
+   * for a round recorded before it did, which shows no player.
+   */
+  players?: RoundPlayers | null;
+}
+
+/** The player of `side` in words: its model, or the baseline. */
+function playerName(players: RoundPlayers, side: Side): string {
+  const t = messages.replay.points;
+  const player = players[side];
+  return player.kind === "ai" ? player.model : t.baseline[side];
 }
 
 /**
  * "Points at this step" (design/DESIGN.md §6.6): the score of each side
- * after the step, with a bar that moves from one step to the next.
+ * after the step, with a bar that moves from one step to the next, and the
+ * model that played the side: in a match that swaps roles, the two models
+ * change sides every round.
  */
-export function PointsCard({ score, scale }: PointsCardProps) {
+export function PointsCard({ score, scale, players = null }: PointsCardProps) {
   const t = messages.replay.points;
   const titleId = useId();
   return (
@@ -37,6 +52,12 @@ export function PointsCard({ score, scale }: PointsCardProps) {
               <span className={styles.side}>
                 <SideChip side={side} />
                 {t[side]}
+                {players !== null && (
+                  <span className={styles.player}>
+                    <VisuallyHidden>{t.playedBy}</VisuallyHidden>
+                    {playerName(players, side)}
+                  </span>
+                )}
               </span>
               <span className={styles.value}>{formatPoints(score[side])}</span>
             </div>

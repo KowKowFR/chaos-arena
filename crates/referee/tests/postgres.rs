@@ -3036,3 +3036,63 @@ async fn a_stopped_round_ends_its_tournament_in_the_same_change() {
     pool.close().await;
     test_db.drop().await;
 }
+
+#[tokio::test]
+async fn the_players_of_each_round_are_recorded_and_read_back() {
+    let Some((test_db, pool)) = TestDb::migrated().await else {
+        return;
+    };
+    let config = TournamentConfig {
+        rounds: 4,
+        alternate_roles: true,
+        ..TournamentConfig::default()
+    };
+    tournaments::insert(&pool, TOURNAMENT, &serde_json::to_value(&config).unwrap())
+        .await
+        .unwrap();
+    let store = PgGameStore::new(pool.clone());
+    store
+        .open_round(&round(1, Phase::Finished), &config.players_in_round(1))
+        .await
+        .unwrap();
+    store
+        .open_round(&round(2, Phase::Finished), &config.players_in_round(2))
+        .await
+        .unwrap();
+    // A round stored before the players were recorded.
+    rounds::insert(&pool, &round(3, Phase::Open)).await.unwrap();
+
+    let results = referee::read_api::results::results(&pool, TOURNAMENT)
+        .await
+        .unwrap();
+    let matchup = &results.matchups[0];
+    let players: Vec<Option<String>> = matchup
+        .rounds
+        .iter()
+        .map(|summary| {
+            summary
+                .players
+                .as_ref()
+                .and_then(|players| players.red.ai())
+                .map(|ai| ai.model.clone())
+        })
+        .collect();
+    assert_eq!(
+        players,
+        [
+            Some(TournamentConfig::DEFAULT_RED_MODEL.to_owned()),
+            Some(TournamentConfig::DEFAULT_BLUE_MODEL.to_owned()),
+            None
+        ]
+    );
+    let compared = matchup.head_to_head.as_ref().unwrap();
+    assert_eq!(compared.a.rounds_attacking, 1);
+    assert_eq!(compared.b.rounds_attacking, 1);
+
+    // Both columns or neither.
+    let violated = violated_by(&pool, "UPDATE rounds SET red_player = NULL WHERE id = $1").await;
+    assert_eq!(violated, "rounds_players_check");
+
+    pool.close().await;
+    test_db.drop().await;
+}

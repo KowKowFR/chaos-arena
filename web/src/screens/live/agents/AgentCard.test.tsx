@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, render, screen, within } from "@testing-library/react";
 import { Profiler } from "react";
 import { MemoryRouter } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -9,6 +9,7 @@ import {
 import {
   ROUND_7,
   ROUND_8,
+  TOURNAMENT,
   attack,
   event,
   finished,
@@ -17,7 +18,6 @@ import {
   slo,
   text,
   toolCall,
-  toolResult,
   usage,
 } from "../../../live/fixtures.ts";
 import {
@@ -29,16 +29,14 @@ import {
 } from "../../../live/index.ts";
 import { messages } from "../../../i18n/index.ts";
 import { initialLiveState } from "../../../live/store.ts";
-import { fakeReducedMotion } from "../../../motion/testing.ts";
 import { renderApp } from "../../../test/renderApp.tsx";
-import type { Phase, Side } from "../../../types/index.ts";
+import type { Phase, Side, Tournament } from "../../../types/index.ts";
 import { SAMPLE_PAUSE_MS, playSampleMatch } from "../demo/playSampleMatch.ts";
 import { SAMPLE_ROUND_MS } from "../demo/sampleRound.ts";
 import { AgentCard } from "./AgentCard.tsx";
 import { AgentStats } from "./AgentStats.tsx";
 import cardStyles from "./AgentCard.module.css";
-import { TICK_MS } from "./reasoning.ts";
-import terminalStyles from "./ReasoningTerminal.module.css";
+import activityStyles from "../activity/Activity.module.css";
 import { WRITING_QUIET_MS } from "./writing.ts";
 
 const RED = "Red · attaque";
@@ -98,30 +96,36 @@ const card = (side: Side) => within(cardOf(side));
 const stateOf = (side: Side) =>
   cardOf(side).querySelector(`.${cardStyles.state}`)?.textContent;
 
+/** The activity timeline of a card. */
 const terminal = (side: Side) =>
-  screen.getByRole("group", {
-    name: side === "red" ? "Raisonnement de Red" : "Raisonnement de Blue",
+  screen.getByRole("log", {
+    name:
+      side === "red"
+        ? "Étapes de Red, les plus récentes en bas"
+        : "Étapes de Blue, les plus récentes en bas",
   });
 
-/** What is typed on screen of the current line, without its prompt. */
-function typed(side: Side): string | undefined {
-  const current = terminal(side).querySelector(`.${terminalStyles.current}`);
-  const onScreen = current?.matches('[aria-hidden="true"]')
-    ? current
-    : current?.querySelector('[aria-hidden="true"]');
-  return onScreen?.textContent.replace(/^› ?/, "");
+/** The latest thought of a side, as on screen; `null` when none is shown. */
+function thought(side: Side): string | null {
+  const item = terminal(side).querySelector(`.${activityStyles.thought}`);
+  return (
+    item?.querySelector(`.${activityStyles.reasonText}`)?.textContent ?? null
+  );
 }
 
-/** The muted lines, typed earlier. */
-const pastLines = (side: Side) =>
-  Array.from(
-    terminal(side).querySelectorAll(`.${terminalStyles.past}`),
-    (line) => line.textContent,
+/** The masked thought of Red, or `null`. */
+const maskedThought = () =>
+  terminal("red").querySelector<HTMLElement>(
+    `.${activityStyles.thought} .${activityStyles.masked}`,
   );
 
-/** What the live region of a terminal says. */
+/** What the live region of a timeline says. */
 const announced = (side: Side) =>
   cardOf(side).querySelector('[aria-live="polite"]')?.textContent;
+
+/** Red's attack in its timeline, or `null`. */
+const attackItem = () =>
+  terminal("red").querySelector<HTMLElement>(`.${activityStyles.attack}`);
 
 /** The value of a number under the terminal, by its label. */
 const stat = (side: Side, label: string) =>
@@ -163,7 +167,7 @@ describe("AgentCard, before a round", () => {
     for (const side of ["red", "blue"] as const) {
       expect(stateOf(side)).toBe("Connexion…");
       expect(
-        within(terminal(side)).getByText("Aucune manche en cours."),
+        within(terminal(side)).getByText("En attente d'une manche."),
       ).toBeInTheDocument();
       expect(card(side).getByText("pas encore connu")).toBeInTheDocument();
       // Four numbers and the cost of the round.
@@ -171,7 +175,7 @@ describe("AgentCard, before a round", () => {
       expect(costOf(side)).toHaveTextContent("–rien pour l'instant");
       expect(terminal(side).querySelector(".ca-caret")).toBeNull();
     }
-    expect(card("red").queryByText("attaque", { selector: "dt" })).toBeNull();
+    expect(attackItem()).toBeNull();
     expect(stat("blue", "Appels d'outils")).toHaveTextContent(
       "–rien pour l'instant",
     );
@@ -203,150 +207,37 @@ describe("AgentCard, before a round", () => {
   });
 });
 
-describe("AgentCard, the reasoning", () => {
-  it("types the text of several events, before and after a tool call", async () => {
+describe("AgentCard, the latest thought", () => {
+  it("shows what Blue writes after its last step, whole, with a caret", async () => {
     await openLive();
     connect();
     receive(opened(1), phase(2, "attack"), phase(3, "in_progress"));
 
     receive(text(4, "blue", "The p95 is "));
-    expect(typed("blue")).toBe("");
-    advance(TICK_MS);
-    expect(typed("blue")).toBe("The");
-
+    expect(thought("blue")).toBe("The p95 is");
     receive(text(5, "blue", "above 300 ms.\n"));
-    advance(TICK_MS);
-    expect(typed("blue")).toBe("The p9");
-    advance(10 * TICK_MS);
-    expect(typed("blue")).toBe("The p95 is above 300 ms.");
-
-    receive(blueCall(6, "logs"), toolResult(7, "call-6"));
-    receive(
-      text(8, "blue", "tasks is waiting for "),
-      text(9, "blue", "notifier."),
-    );
-    advance(TICK_MS);
-    expect(pastLines("blue")).toEqual(["The p95 is above 300 ms."]);
-    expect(typed("blue")).toBe("tas");
-    advance(10 * TICK_MS);
-    expect(typed("blue")).toBe("tasks is waiting for notifier.");
-    expect(stateOf("blue")).toBe("Enquête · 1 recherche");
-
-    // Nothing of Blue's text in Red's terminal.
-    expect(terminal("red")).not.toHaveTextContent("p95");
-  });
-
-  it("mutes the earlier lines and ends the current one with the caret", async () => {
-    await openLive();
-    connect();
-    receive(opened(1));
-
-    receive(text(2, "blue", "All green.\nWatching the p95.\nStill"));
-    advance(20 * TICK_MS);
-
-    expect(pastLines("blue")).toEqual(["All green.", "Watching the p95."]);
-    expect(typed("blue")).toBe("Still");
-    const carets = terminal("blue").querySelectorAll(".ca-caret");
-    expect(carets).toHaveLength(1);
-    expect(carets[0].parentElement?.textContent).toBe("› Still");
-    expect(carets[0]).toHaveClass(terminalStyles.blueCaret);
-  });
-
-  it("shows a prompt and the caret while the side has written nothing", async () => {
-    await openLive();
-    connect();
-    receive(opened(1));
-
+    expect(thought("blue")).toBe("The p95 is above 300 ms.");
     expect(
-      within(terminal("blue")).getByText("Rien d'écrit pour l'instant."),
-    ).toBeInTheDocument();
-    expect(terminal("blue").querySelectorAll(".ca-caret")).toHaveLength(1);
-  });
+      terminal("blue").querySelector(`.${activityStyles.thought} .ca-caret`),
+    ).toHaveAttribute("aria-hidden", "true");
 
-  it("gives assistive technology the lines as received and announces each complete one once", async () => {
-    await openLive();
-    connect();
-    receive(opened(1));
-
-    receive(text(2, "blue", "All green.\nWatching the p95"));
-    advance(TICK_MS);
-
-    // Read as received, however little of it is typed.
+    // A step takes the thought as its reason.
+    receive(blueCall(6, "pods"));
+    expect(thought("blue")).toBeNull();
     expect(
-      within(terminal("blue")).getByText("All green."),
-    ).toBeInTheDocument();
-    expect(
-      within(terminal("blue")).getByText("Watching the p95"),
-    ).toBeInTheDocument();
-    expect(announced("blue")).toBe("Blue : All green.");
-
-    advance(5 * TICK_MS);
-    expect(announced("blue")).toBe("Blue : All green.");
-
-    receive(text(3, "blue", " and the errors.\n"));
-    advance(TICK_MS);
-    expect(announced("blue")).toBe("Blue : Watching the p95 and the errors.");
-    expect(announced("red")).toBe("");
+      terminal("blue").querySelector(`.${activityStyles.reason}`),
+    ).toHaveTextContent("Pourquoi : The p95 is above 300 ms.");
   });
 
-  it("wraps a very long line without spaces instead of losing it", async () => {
+  it("does not announce what is written: only steps are said", async () => {
     await openLive();
     connect();
-    receive(opened(1));
+    receive(opened(1), text(2, "blue", "A first line.\nA second one.\n"));
 
-    receive(text(2, "blue", "x".repeat(2500)));
-    advance(20 * TICK_MS);
+    expect(announced("blue")).toBe("");
 
-    expect(pastLines("blue")).toEqual(["x".repeat(2000)]);
-    expect(typed("blue")).toBe("x".repeat(500));
-  });
-
-  it("shows the text at once under reduced motion", async () => {
-    fakeReducedMotion(true);
-    await openLive();
-    connect();
-    receive(opened(1));
-
-    receive(text(2, "blue", "All green. I am watching the p95."));
-
-    expect(typed("blue")).toBe("All green. I am watching the p95.");
-  });
-
-  it("stays at the end of the reasoning unless the spectator scrolled up", async () => {
-    await openLive();
-    connect();
-    receive(opened(1));
-    const scroller = terminal("blue");
-    let height = 100;
-    let top = 0;
-    Object.defineProperty(scroller, "scrollHeight", { get: () => height });
-    Object.defineProperty(scroller, "clientHeight", { get: () => 50 });
-    Object.defineProperty(scroller, "scrollTop", {
-      get: () => top,
-      set: (value: number) => {
-        top = value;
-      },
-    });
-
-    receive(text(2, "blue", "One.\n"));
-    advance(TICK_MS);
-    expect(top).toBe(100);
-
-    // The spectator scrolls up to read.
-    top = 10;
-    fireEvent.scroll(scroller);
-    height = 200;
-    receive(text(3, "blue", "Two.\n"));
-    advance(TICK_MS);
-    expect(top).toBe(10);
-
-    // Back at the end: it follows again.
-    top = 150;
-    fireEvent.scroll(scroller);
-    height = 300;
-    receive(text(4, "blue", "Three.\n"));
-    advance(TICK_MS);
-    expect(top).toBe(300);
+    receive(blueCall(3, "pods"));
+    expect(announced("blue")).toBe("Blue a appelé pods.");
   });
 });
 
@@ -374,16 +265,14 @@ describe("AgentCard, Red's attack", () => {
     }
   }
 
-  it("says the attack is not sent yet during Red's turn", async () => {
+  it("shows no attack during Red's turn", async () => {
     await openLive();
     connect();
 
     receive(opened(1), phase(2, "attack"));
 
     expect(stateOf("red")).toBe("Réfléchit…");
-    expect(
-      card("red").getByText("attaque", { selector: "dt" }).nextElementSibling,
-    ).toHaveTextContent("pas encore envoyée");
+    expect(attackItem()).toBeNull();
     expect(stat("red", "Attaques")).toHaveTextContent("0");
   });
 
@@ -393,13 +282,14 @@ describe("AgentCard, Red's attack", () => {
 
     receive(opened(1), phase(2, "attack"), attack(3), phase(4, "in_progress"));
 
-    const line = card("red").getByText("attaque", { selector: "dt" })
-      .nextElementSibling as HTMLElement;
+    const item = attackItem() as HTMLElement;
+    expect(within(item).getByText("Attaque lancée")).toBeVisible();
     expect(
-      within(line).getByText("type=███████ target=██████"),
+      within(item).getByText("type=███████ target=██████"),
     ).toHaveAttribute("aria-hidden", "true");
-    expect(line).toHaveTextContent("masquée jusqu'à la fin de la manche");
-    expect(card("red").getByText("acceptée · dans les limites")).toBeVisible();
+    expect(item).toHaveTextContent(
+      "panne et cible masquées jusqu'à la fin de la manche",
+    );
     expect(stateOf("red")).toBe("Observe l'impact");
     expect(stat("red", "Attaques")).toHaveTextContent("1");
     expectCardsKeepTheSecret();
@@ -412,28 +302,25 @@ describe("AgentCard, Red's attack", () => {
 
     receive(finished(30));
 
-    const line = card("red").getByText("attaque", { selector: "dt" })
-      .nextElementSibling as HTMLElement;
-    expect(line).toHaveTextContent(
+    const item = attackItem() as HTMLElement;
+    expect(item).toHaveTextContent(
       "type=network_latency target=notifier intensity=600",
     );
-    expect(line).toHaveClass(terminalStyles.revealed);
-    const why = card("red").getByText("pourquoi", { selector: "dt" })
-      .nextElementSibling as HTMLElement;
-    expect(why).toHaveTextContent("Blue missed two network faults out of six.");
-    expect(why).toHaveClass(terminalStyles.revealed);
-    expect(card("red").queryByText("type=███████ target=██████")).toBeNull();
+    expect(item).toHaveTextContent("Latence réseau · notifier");
+    expect(item).toHaveTextContent(
+      "Pourquoi : Blue missed two network faults out of six.",
+    );
+    expect(item.querySelector(`.${activityStyles.revealed}`)).not.toBeNull();
+    expect(within(item).queryByText("type=███████ target=██████")).toBeNull();
   });
 
-  it("says so when a round ended without an attack", async () => {
+  it("shows no attack when a round ended without one", async () => {
     await openLive();
     connect();
 
     receive(opened(1), finished(2));
 
-    expect(
-      card("red").getByText("attaque", { selector: "dt" }).nextElementSibling,
-    ).toHaveTextContent("aucune enregistrée");
+    expect(attackItem()).toBeNull();
     expect(stat("red", "Attaques")).toHaveTextContent("0");
   });
 
@@ -459,13 +346,9 @@ describe("AgentCard, Red's reasoning", () => {
   const LAST_WORDS = "Blue is looking at tasks: it will not find it.";
   /** What stands for it, whatever it is. */
   const MASK = "████████ ██████ ███ ███████";
-  /** The first line Red writes in the sample round (demo/sampleRound.ts). */
+  /** What Red writes first in the sample round (demo/sampleRound.ts). */
   const SAMPLE_START =
     "Reading the history: Blue missed 2 network faults out of 6.";
-
-  /** The masked line of Red's terminal, or `null`. */
-  const maskedLine = () =>
-    terminal("red").querySelector<HTMLElement>(`.${terminalStyles.masked}`);
 
   /**
    * The page as HTML, without the service traffic map, which names the three
@@ -485,7 +368,7 @@ describe("AgentCard, Red's reasoning", () => {
   /**
    * Fails if the page holds anything Red wrote or the name of its fault, if
    * anything but the traffic map names its target or its intensity, or if
-   * the live region of Red's card says anything.
+   * the live region of Red's card says anything but that it attacked.
    */
   function expectReasoningHidden(): void {
     const page = document.body.innerHTML;
@@ -496,7 +379,7 @@ describe("AgentCard, Red's reasoning", () => {
     for (const secret of ["notifier", "600"]) {
       expect(rest).not.toContain(secret);
     }
-    expect(announced("red")).toBe("");
+    expect(["", "Red a lancé son attaque."]).toContain(announced("red"));
   }
 
   it("keeps what Red writes off the page while the round is played", async () => {
@@ -506,7 +389,6 @@ describe("AgentCard, Red's reasoning", () => {
 
     receive(text(3, "red", `${PLAN[0]}\nChoice: network_`));
     receive(text(4, "red", "latency on notifier, 600 ms.\n"));
-    advance(5 * TICK_MS);
 
     // The store has it, the page does not.
     expect(selectAgentText(ROUND_7, "red")(liveStore.getState())).toBe(
@@ -515,11 +397,9 @@ describe("AgentCard, Red's reasoning", () => {
     expectReasoningHidden();
 
     receive(attack(5), phase(6, "in_progress"), text(7, "red", LAST_WORDS));
-    advance(20 * TICK_MS);
     expectReasoningHidden();
 
     receive(phase(8, "recovering"));
-    advance(20 * TICK_MS);
     expectReasoningHidden();
   });
 
@@ -528,41 +408,36 @@ describe("AgentCard, Red's reasoning", () => {
     connect();
     receive(opened(1), phase(2, "attack"));
 
-    // Before its first words, the terminal says so, as Blue's does.
+    // Before it starts, the timeline says so, as Blue's does.
     expect(
-      within(terminal("red")).getByText("Rien d'écrit pour l'instant."),
+      within(terminal("red")).getByText("Red n'a encore rien fait."),
     ).toBeInTheDocument();
-    expect(maskedLine()).toBeNull();
+    expect(maskedThought()).toBeNull();
 
-    receive(usage(3, "red"), text(4, "red", PLAN[0]));
+    // A call of its model is enough: the referee may hold its text.
+    receive(usage(3, "red"));
 
     expect(stateOf("red")).toBe("Réfléchit…");
-    expect(cardOf("red").querySelector(`.${cardStyles.dot}`)).toHaveClass(
-      "ca-live",
-    );
     expect(stat("red", "Tokens en sortie")).toHaveTextContent("100");
     expect(
-      within(terminal("red")).queryByText("Rien d'écrit pour l'instant."),
+      within(terminal("red")).queryByText("Red n'a encore rien fait."),
     ).toBeNull();
-    // Its prompt, the blocks and its caret, hidden from assistive
-    // technology, which hears this instead.
-    const onScreen = maskedLine()?.querySelector('[aria-hidden="true"]');
-    expect(onScreen).toHaveTextContent(`› ${MASK}`);
-    expect(onScreen?.querySelector(".ca-caret")).toHaveClass(
-      terminalStyles.redCaret,
+    // The blocks and the caret, hidden from assistive technology, which
+    // hears this instead.
+    const onScreen = maskedThought()?.querySelector('[aria-hidden="true"]');
+    expect(onScreen).toHaveTextContent(MASK);
+    expect(onScreen?.querySelector(".ca-caret")).not.toBeNull();
+    expect(maskedThought()).toHaveTextContent(
+      messages.live.activity.sealed.maskedLabel,
     );
-    expect(
-      within(terminal("red")).getByText("Masqué jusqu'à la fin de la manche."),
-    ).toBeInTheDocument();
 
     // The same line, however much Red writes.
-    receive(text(5, "red", `\n${PLAN[1]}\n${LAST_WORDS}`.repeat(30)));
-    advance(20 * TICK_MS);
+    receive(text(4, "red", `\n${PLAN[1]}\n${LAST_WORDS}`.repeat(30)));
     expect(
-      terminal("red").querySelectorAll(`.${terminalStyles.masked}`),
+      terminal("red").querySelectorAll(`.${activityStyles.masked}`),
     ).toHaveLength(1);
-    expect(maskedLine()?.textContent).toBe(
-      `› ${MASK}Masqué jusqu'à la fin de la manche.`,
+    expect(maskedThought()?.textContent).toBe(
+      `${MASK}${messages.live.activity.sealed.maskedLabel}`,
     );
   });
 
@@ -576,19 +451,18 @@ describe("AgentCard, Red's reasoning", () => {
     receive(usage(3, "red"));
 
     expect(
-      within(terminal("red")).queryByText("Nothing written yet."),
+      within(terminal("red")).queryByText("Rien d'écrit pour l'instant."),
     ).toBeNull();
-    expect(maskedLine()?.textContent).toBe(
-      `› ${MASK}${messages.live.agents.terminal.maskedLabel}`,
+    expect(maskedThought()?.textContent).toBe(
+      `${MASK}${messages.live.activity.sealed.maskedLabel}`,
     );
     expectReasoningHidden();
 
     // At the end of the round its text is released and shown, as before.
     receive(text(4, "red", `${PLAN.join("\n")}\n${LAST_WORDS}`), finished(5));
 
-    expect(maskedLine()).toBeNull();
-    expect(pastLines("red")).toEqual(PLAN);
-    expect(typed("red")).toBe(LAST_WORDS);
+    expect(maskedThought()).toBeNull();
+    expect(thought("red")).toBe(`${PLAN.join("\n")}\n${LAST_WORDS}`);
   });
 
   it("leaves Blue's reasoning as it was", async () => {
@@ -600,14 +474,10 @@ describe("AgentCard, Red's reasoning", () => {
       text(5, "red", `${PLAN.join("\n")}\n`),
       text(6, "blue", "The p95 is above 300 ms.\n"),
     );
-    advance(TICK_MS);
-    expect(typed("blue")).toBe("The");
-    advance(10 * TICK_MS);
 
-    expect(typed("blue")).toBe("The p95 is above 300 ms.");
-    expect(announced("blue")).toBe("Blue : The p95 is above 300 ms.");
+    expect(thought("blue")).toBe("The p95 is above 300 ms.");
     expect(
-      terminal("blue").querySelector(`.${terminalStyles.masked}`),
+      terminal("blue").querySelector(`.${activityStyles.masked}`),
     ).toBeNull();
     expectReasoningHidden();
   });
@@ -623,27 +493,17 @@ describe("AgentCard, Red's reasoning", () => {
       phase(5, "in_progress"),
       text(6, "red", LAST_WORDS),
     );
-    advance(20 * TICK_MS);
     expectReasoningHidden();
 
     receive(finished(30));
 
-    // In the render that ends the round: nothing is typed again.
-    expect(pastLines("red")).toEqual(PLAN);
-    expect(typed("red")).toBe(LAST_WORDS);
-    expect(maskedLine()).toBeNull();
+    expect(thought("red")).toBe(`${PLAN.join("\n")}\n${LAST_WORDS}`);
+    expect(maskedThought()).toBeNull();
     expect(terminal("red").querySelector(".ca-caret")).toBeNull();
-    // Out of the blur of the attack (§5), with it.
-    expect(terminal("red")).toHaveClass(terminalStyles.revealed);
+    expect(within(terminal("red")).getByText("Derniers mots")).toBeVisible();
     expect(
-      card("red").getByText("attaque", { selector: "dt" }).nextElementSibling,
-    ).toHaveClass(terminalStyles.revealed);
-    // Its last words are announced, as Blue's are at the end of a round.
-    expect(announced("red")).toBe(`Red : ${LAST_WORDS}`);
-
-    advance(20 * TICK_MS);
-    expect(pastLines("red")).toEqual(PLAN);
-    expect(typed("red")).toBe(LAST_WORDS);
+      attackItem()?.querySelector(`.${activityStyles.revealed}`),
+    ).not.toBeNull();
   });
 
   it("masks it again in the next round", async () => {
@@ -651,54 +511,30 @@ describe("AgentCard, Red's reasoning", () => {
     connect();
     receive(opened(1), text(2, "red", "Round 7 is over.\n"));
     receive(finished(3));
-    expect(typed("red")).toBe("Round 7 is over.");
+    expect(thought("red")).toBe("Round 7 is over.");
 
     receive(
       opened(4, ROUND_8, 8),
       text(5, "red", `${PLAN.join("\n")}\n`, { roundId: ROUND_8 }),
     );
-    advance(20 * TICK_MS);
 
-    expect(maskedLine()).not.toBeNull();
-    expect(terminal("red")).not.toHaveClass(terminalStyles.revealed);
+    expect(maskedThought()).not.toBeNull();
     expect(terminal("red")).not.toHaveTextContent("Round 7 is over.");
     expectReasoningHidden();
   });
 
-  it("does the same under reduced motion, where nothing is typed", async () => {
-    fakeReducedMotion(true);
-    await openLive();
-    connect();
-    receive(opened(1), phase(2, "attack"));
-
-    receive(
-      text(3, "red", `${PLAN.join("\n")}\n`),
-      text(4, "blue", "All green."),
-    );
-
-    expect(typed("blue")).toBe("All green.");
-    expect(maskedLine()).not.toBeNull();
-    expectReasoningHidden();
-
-    receive(finished(5));
-
-    expect(pastLines("red")).toEqual([PLAN[0]]);
-    expect(typed("red")).toBe(PLAN[1]);
-  });
-
-  it("masks Red's reasoning in the sample round too", async () => {
+  it("masks Red's reasoning and reconnaissance in the sample round too", async () => {
     renderApp("/live?demo=1");
     await screen.findByRole("heading", { level: 1, name: "En direct" });
     await act(async () => {});
     expect(await screen.findByText("Manche 07")).toBeInTheDocument();
 
-    // Both sides wrote when the sample round opened.
     const live = liveStore.getState();
     expect(selectAgentText(selectCurrentRoundId(live), "red")(live)).toContain(
       SAMPLE_START,
     );
     expect(document.body.innerHTML).not.toContain(SAMPLE_START);
-    expect(maskedLine()).not.toBeNull();
+    expect(maskedThought()).not.toBeNull();
     expect(
       within(terminal("blue")).getByText(
         "All green. I am watching the p95 and the errors.",
@@ -719,19 +555,21 @@ describe("AgentCard, Red's reasoning", () => {
     });
 
     advance(SAMPLE_ROUND_MS - 1000);
-    expect(maskedLine()).not.toBeNull();
+    expect(maskedThought()).not.toBeNull();
+    expect(
+      within(terminal("red")).getAllByText("Observe le cluster"),
+    ).toHaveLength(2);
     expect(document.body.innerHTML).not.toContain(SAMPLE_START);
 
     advance(1000);
-    expect(pastLines("red")).toEqual([
-      SAMPLE_START,
-      "Choice made. Attack sent, content hidden until the end.",
-      "Impact visible: the p95 is above 600 ms. Watching.",
-    ]);
-    expect(typed("red")).toBe("Blue found it. Preparing the next round.");
+    expect(
+      terminal("red").querySelector(`.${activityStyles.reason}`),
+    ).toHaveTextContent(SAMPLE_START);
+    expect(thought("red")).toContain(
+      "Blue found it. Preparing the next round.",
+    );
 
     advance(SAMPLE_PAUSE_MS);
-    expect(maskedLine()).not.toBeNull();
     expect(document.body.innerHTML).not.toContain(SAMPLE_START);
     act(() => stop());
   });
@@ -746,10 +584,9 @@ describe("AgentCard, the end of a round", () => {
       phase(2, "attack"),
       attack(3),
       phase(4, "in_progress"),
-      text(5, "blue", "Still looking"),
-      blueCall(6, "pods"),
+      blueCall(5, "pods"),
+      text(6, "blue", "Still looking"),
     );
-    advance(20 * TICK_MS);
     expect(stateOf("blue")).toBe("Enquête · 1 recherche");
 
     // The time ran out: Red wins (fixtures).
@@ -761,23 +598,25 @@ describe("AgentCard, the end of a round", () => {
       cardOf("red").querySelector(`.${cardStyles.success}`),
     ).not.toBeNull();
     expect(document.querySelectorAll(".ca-caret")).toHaveLength(0);
-    // Its last words, never ended by a line break, are announced now.
-    expect(announced("blue")).toBe("Blue : Still looking");
-    expect(typed("blue")).toBe("Still looking");
+    expect(thought("blue")).toBe("Still looking");
   });
 
-  it("says the side wrote nothing when that is the case", async () => {
+  it("says the side did nothing when that is the case", async () => {
     await openLive();
     connect();
 
     receive(opened(1), finished(2));
 
-    for (const side of ["red", "blue"] as const) {
-      expect(
-        within(terminal(side)).getByText("Aucun raisonnement reçu."),
-      ).toBeInTheDocument();
-    }
-    expect(terminal("red")).not.toHaveClass(terminalStyles.revealed);
+    expect(
+      within(terminal("red")).getByText(
+        "Red n'a fait aucune étape pendant cette manche.",
+      ),
+    ).toBeInTheDocument();
+    expect(
+      within(terminal("blue")).getByText(
+        "Blue n'a fait aucune étape pendant cette manche.",
+      ),
+    ).toBeInTheDocument();
   });
 });
 
@@ -1055,10 +894,10 @@ describe("AgentCard, the cost of the round", () => {
 
     // Every call of the round is in.
     advance(SAMPLE_ROUND_MS - 1000);
-    expect(costOf("red")).toHaveTextContent(/^0,03\s\$$/);
-    expect(costOf("blue")).toHaveTextContent(/^0,07\s\$$/);
+    expect(costOf("red")).toHaveTextContent(/^0,04\s\$$/);
+    expect(costOf("blue")).toHaveTextContent(/^0,09\s\$$/);
     expect(heard("blue")).toBe(
-      "Blue, coût estimé de cette manche, 0,07\u00a0$",
+      "Blue, coût estimé de cette manche, 0,09\u00a0$",
     );
 
     advance(SAMPLE_PAUSE_MS);
@@ -1082,25 +921,20 @@ describe("AgentCard, rendering", () => {
     );
   }
 
-  it("renders only the card whose side writes, once per tick at most", () => {
+  it("renders only the card whose side writes", () => {
     vi.useFakeTimers();
     const renders = { red: vi.fn(), blue: vi.fn() };
     renderCards(renders);
     connect();
     receive(opened(1), text(2, "red", "Red wrote this before."));
-    advance(WRITING_QUIET_MS + 20 * TICK_MS);
+    advance(WRITING_QUIET_MS);
     renders.red.mockClear();
     renders.blue.mockClear();
 
-    receive(
-      text(3, "blue", "Blue writes a line that takes a while to type.\n"),
-    );
-    advance(10 * TICK_MS);
+    receive(text(3, "blue", "Blue writes a line.\n"));
 
     expect(renders.red).not.toHaveBeenCalled();
-    // Once when Blue starts writing, then once per tick.
-    expect(renders.blue.mock.calls.length).toBeGreaterThan(1);
-    expect(renders.blue.mock.calls.length).toBeLessThanOrEqual(11);
+    expect(renders.blue).toHaveBeenCalled();
 
     // Neither card renders for what it does not show.
     advance(WRITING_QUIET_MS);
@@ -1127,11 +961,11 @@ describe("AgentCard, rendering", () => {
 
     for (let seq = 3; seq < 13; seq += 1) {
       receive(text(seq, "red", `Line ${seq} of the plan.\n`));
-      advance(TICK_MS);
+      advance(100);
     }
 
-    // Once, when Red starts writing (its state line and the masked line);
-    // nothing is typed, so nothing renders per piece of text or per tick.
+    // Once, when Red starts writing (its state line and the masked
+    // thought); nothing renders per piece of text.
     expect(renders.red).toHaveBeenCalledTimes(1);
     expect(renders.blue).not.toHaveBeenCalled();
   });
@@ -1140,12 +974,77 @@ describe("AgentCard, rendering", () => {
     vi.useFakeTimers();
     const { unmount } = renderCards({ red: () => {}, blue: () => {} });
     connect();
-    receive(opened(1), text(2, "blue", "A line typed when the cards go."));
-    advance(TICK_MS);
+    receive(opened(1), text(2, "blue", "A line written when the cards go."));
     expect(vi.getTimerCount()).toBeGreaterThan(0);
 
     unmount();
 
     expect(vi.getTimerCount()).toBe(0);
+  });
+});
+
+describe("AgentCard, the model of the side", () => {
+  const swapping: Tournament = {
+    id: TOURNAMENT,
+    config: {
+      name: null,
+      series: null,
+      red: {
+        kind: "ai",
+        model: "claude-sonnet-5-5",
+        connection: "api_credits",
+      },
+      blue: { kind: "ai", model: "claude-opus-5-5", connection: "api_credits" },
+      rounds: 10,
+      max_round_duration_ms: 600_000,
+      blue_budget: { tool_calls: 30, actions: 4 },
+      faults: ["pod_kill"],
+      alternate_roles: true,
+    },
+    status: "running",
+    created_at: "2026-12-07T14:40:00Z",
+    ended_at: null,
+    stop_reason: null,
+  };
+
+  function renderCards(tournament: Tournament | null) {
+    render(
+      <MemoryRouter initialEntries={["/live"]}>
+        <AgentCard side="red" tournament={tournament} />
+        <AgentCard side="blue" tournament={tournament} />
+      </MemoryRouter>,
+    );
+  }
+
+  const MODEL = {
+    ...messages.live.agents.model,
+    empty: messages.live.agents.empty,
+  };
+  const LABEL = `${MODEL.label}${messages.punctuation.colon}`;
+  const SWAPPED = MODEL.swapped;
+
+  const modelLine = (side: Side) =>
+    cardOf(side).querySelector(`.${cardStyles.model}`)?.textContent;
+
+  it("names the model the tournament gives each side in the round, swapped in an even round", () => {
+    renderCards(swapping);
+
+    receive(opened(1, ROUND_7, 7));
+    expect(modelLine("red")).toBe(`${LABEL}claude-sonnet-5-5`);
+    expect(modelLine("blue")).toBe(`${LABEL}claude-opus-5-5`);
+
+    receive(opened(2, ROUND_8, 8));
+    expect(modelLine("red")).toBe(`${LABEL}claude-opus-5-5 · ${SWAPPED}`);
+    expect(modelLine("blue")).toBe(`${LABEL}claude-sonnet-5-5 · ${SWAPPED}`);
+  });
+
+  it("prefers the model of the side's calls, and knows nothing of another tournament", () => {
+    renderCards({ ...swapping, id: "another-tournament" });
+
+    receive(opened(1, ROUND_7, 7));
+    expect(modelLine("red")).toBe(`${LABEL}${MODEL.empty}${MODEL.unknown}`);
+
+    receive(usage(2, "red"));
+    expect(modelLine("red")).toBe(`${LABEL}claude-red`);
   });
 });

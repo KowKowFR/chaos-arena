@@ -22,7 +22,7 @@ use sqlx::postgres::PgRow;
 use sqlx::types::{Json, Uuid};
 use sqlx::{PgExecutor, Row};
 
-use super::{diagnoses, from_stored, parse_name, to_bigint, DbError};
+use super::{diagnoses, from_stored, parse_name, rounds, to_bigint, DbError};
 use crate::read_api::rounds::{RoundRecord, ScoringFacts};
 use crate::read_api::usage::{BucketTokens, CallGroup, SideCost};
 
@@ -131,6 +131,7 @@ pub async fn rounds(
             concat!(
                 "SELECT r.id, r.tournament_id, r.number, r.phase, r.red_score, r.blue_score, \
                         r.winner, r.opened_at, r.finished_at, r.stopped, \
+                        r.red_player, r.blue_player, \
                         a.kind, a.target, a.intensity, a.justification, \
                         CASE WHEN a.round_id IS NOT NULL THEN COALESCE( \
                             (SELECT min(e.at) FROM events e \
@@ -266,11 +267,12 @@ pub async fn costs_since(
     since: Timestamp,
 ) -> Result<Vec<SideCost>, DbError> {
     let rows = sqlx::query(
-        "SELECT c.round_id, r.tournament_id, c.side, r.phase = 'finished' AS finished, \
+        "SELECT c.round_id, r.tournament_id, r.number, c.side, \
+                r.phase = 'finished' AS finished, \
                 LEAST(sum(c.cost_micro_usd), 9223372036854775807)::bigint AS cost_micro_usd \
          FROM llm_calls c JOIN rounds r ON r.id = c.round_id \
          WHERE c.created_at >= $1 \
-         GROUP BY c.round_id, r.tournament_id, c.side, r.phase \
+         GROUP BY c.round_id, r.tournament_id, r.number, c.side, r.phase \
          ORDER BY c.round_id, c.side",
     )
     .bind(since)
@@ -282,6 +284,7 @@ pub async fn costs_since(
             Ok(SideCost {
                 round: RoundId(row.try_get::<Uuid, _>("round_id")?),
                 tournament: TournamentId(row.try_get::<Uuid, _>("tournament_id")?),
+                number: from_stored("rounds.number", row.try_get::<i64, _>("number")?)?,
                 side: parse_name("llm_calls.side", row.try_get("side")?)?,
                 finished: row.try_get("finished")?,
                 cost_micro_usd: from_stored(
@@ -447,6 +450,7 @@ fn record_from_row(row: &PgRow) -> Result<RoundRecord, DbError> {
 
     Ok(RoundRecord {
         attack,
+        players: rounds::players_from_row(row)?,
         stopped: row.try_get("stopped")?,
         attacked_at,
         scoring: ScoringFacts {

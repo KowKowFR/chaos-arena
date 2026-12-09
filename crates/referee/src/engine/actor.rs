@@ -351,8 +351,9 @@ impl Actor {
                         .budget_of(&stored.round, config.as_ref(), Side::Blue)
                         .await?;
                     if let Some(config) = config {
-                        shown.red_player = Some(config.red);
-                        shown.blue_player = Some(config.blue);
+                        let players = config.players_in_round(stored.round.number);
+                        shown.red_player = Some(players.red);
+                        shown.blue_player = Some(players.blue);
                     }
                     shown.round = Some(stored.round);
                 }
@@ -791,6 +792,7 @@ impl Actor {
         };
         let number = waiting.number;
         let tournament_id = tournament.id;
+        let players = tournament.config.players_in_round(number);
         let store = Arc::clone(&self.deps.store);
 
         let previous_kind = match number {
@@ -808,7 +810,10 @@ impl Actor {
             finished_at: None,
         };
         let opened = match previous_kind {
-            Ok(previous_kind) => store.open_round(&round).await.map(|()| previous_kind),
+            Ok(previous_kind) => store
+                .open_round(&round, &players)
+                .await
+                .map(|()| previous_kind),
             Err(error) => Err(error),
         };
         let previous_kind = match opened {
@@ -820,7 +825,14 @@ impl Actor {
             }
         };
 
-        tracing::info!(tournament_id = %tournament_id, round_id = %round.id, number, "round opened");
+        tracing::info!(
+            tournament_id = %tournament_id,
+            round_id = %round.id,
+            number,
+            red = players.red.ai().map_or("random", |ai| ai.model.as_str()),
+            blue = players.blue.ai().map_or("runbook", |ai| ai.model.as_str()),
+            "round opened"
+        );
         let live = LiveRound {
             round: round.clone(),
             state: RoundState::open(now),
@@ -1634,6 +1646,7 @@ impl Actor {
             catalogue: &self.deps.catalogue,
             allowed: &run.tournament.config.faults,
             previous: live.previous_kind,
+            imposed: run.tournament.config.pair_fault(live.round.number),
         }
         .entries();
         let history = self
@@ -1690,6 +1703,7 @@ impl Actor {
             catalogue: &self.deps.catalogue,
             allowed: &run.tournament.config.faults,
             previous: live.previous_kind,
+            imposed: run.tournament.config.pair_fault(live.round.number),
         }
         .judge(&attack);
         let valid = match judged {
@@ -2012,6 +2026,7 @@ impl Actor {
         };
         let config = &run.tournament.config;
         let settings = &self.deps.settings;
+        let players = config.players_in_round(live.round.number);
         Snapshot {
             round: Some(live.round.clone()),
             phase_deadline: live.state.deadline(&run.round_config),
@@ -2025,8 +2040,8 @@ impl Actor {
                 live.used[index(Side::Blue)],
                 live.diagnoses,
             ),
-            red_player: Some(config.red.clone()),
-            blue_player: Some(config.blue.clone()),
+            red_player: Some(players.red),
+            blue_player: Some(players.blue),
         }
     }
 

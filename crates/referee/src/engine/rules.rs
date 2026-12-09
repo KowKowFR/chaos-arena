@@ -69,6 +69,11 @@ pub struct AttackRules<'a> {
     pub allowed: &'a BTreeSet<FaultKind>,
     /// The kind of the attack of the previous round, if it had one.
     pub previous: Option<FaultKind>,
+    /// The one kind the round allows, when the tournament alternates roles
+    /// ([`TournamentConfig::pair_fault`](common::read_api::TournamentConfig::pair_fault)):
+    /// both rounds of a pair get the same kind, and "not twice in a row"
+    /// does not apply.
+    pub imposed: Option<FaultKind>,
 }
 
 /// Why an attack was refused, with the message for Red.
@@ -94,6 +99,15 @@ impl AttackRules<'_> {
         }
         if !self.allowed.contains(&kind) {
             return Some(format!("`{kind}` is switched off for this tournament"));
+        }
+        if let Some(imposed) = self.imposed {
+            if kind != imposed {
+                return Some(format!(
+                    "`{kind}` is not the fault of this round: the two models swap sides every \
+                     round, and both rounds of a pair are played with `{imposed}`"
+                ));
+            }
+            return None;
         }
         if self.previous == Some(kind) && self.allowed.len() > 1 {
             return Some(format!(
@@ -242,8 +256,8 @@ pub fn lost_result(call: &ToolCall) -> ToolResult {
 }
 
 /// What a side may spend in a round of a tournament: Blue's calls and
-/// actions from the configuration and its three diagnoses, Red's calls from
-/// the settings and nothing else.
+/// actions from the configuration and its three diagnoses, Red's
+/// observation calls from the settings and nothing else.
 #[must_use]
 pub fn limits(side: Side, config: &TournamentConfig, settings: &Settings) -> Budget {
     let quota = |limit| Quota { used: 0, limit };
@@ -410,6 +424,41 @@ mod tests {
     // --- Red's catalogue ----------------------------------------------------
 
     #[test]
+    fn with_alternating_roles_only_the_kind_of_the_pair_is_available_even_twice_in_a_row() {
+        let catalogue = Catalogue::standard();
+        let allowed = every_kind();
+        let rules = AttackRules {
+            catalogue: &catalogue,
+            allowed: &allowed,
+            previous: Some(FaultKind::PacketLoss),
+            imposed: Some(FaultKind::PacketLoss),
+        };
+
+        let available: Vec<FaultKind> = rules
+            .entries()
+            .iter()
+            .filter(|entry| entry.available)
+            .map(|entry| entry.kind)
+            .collect();
+        assert_eq!(available, [FaultKind::PacketLoss]);
+
+        let refusal = rules
+            .judge(&Attack {
+                kind: FaultKind::PodKill,
+                target: Service::Tasks,
+                intensity: None,
+                justification: "Another kind.".to_owned(),
+            })
+            .unwrap_err();
+        assert_eq!(refusal.reason, AttackRefusalReason::KindUnavailable);
+        assert!(
+            refusal.message.contains("`packet_loss`"),
+            "{}",
+            refusal.message
+        );
+    }
+
+    #[test]
     fn the_briefing_lists_every_kind_with_its_bounds_and_availability() {
         let catalogue = Catalogue::standard();
         let allowed = every_kind();
@@ -417,6 +466,7 @@ mod tests {
             catalogue: &catalogue,
             allowed: &allowed,
             previous: Some(FaultKind::ScaleToZero),
+            imposed: None,
         };
 
         let entries = rules.entries();
@@ -463,6 +513,7 @@ mod tests {
             catalogue: &catalogue,
             allowed: &allowed,
             previous: None,
+            imposed: None,
         };
 
         let available: Vec<FaultKind> = rules
@@ -483,6 +534,7 @@ mod tests {
             catalogue: &catalogue,
             allowed: &allowed,
             previous: Some(FaultKind::PacketLoss),
+            imposed: None,
         };
 
         let repeat = attack(FaultKind::PacketLoss, Service::Notifier, Some(30));
@@ -501,6 +553,7 @@ mod tests {
             catalogue: &catalogue,
             allowed: &allowed,
             previous: Some(FaultKind::PodKill),
+            imposed: None,
         };
 
         let valid = rules
@@ -527,6 +580,7 @@ mod tests {
             catalogue: &catalogue,
             allowed: &allowed,
             previous: Some(FaultKind::ScaleToZero),
+            imposed: None,
         };
 
         let (reason, message) = refusal(
@@ -550,6 +604,7 @@ mod tests {
             catalogue: &catalogue,
             allowed: &allowed,
             previous: None,
+            imposed: None,
         };
 
         let cases = [
@@ -594,6 +649,7 @@ mod tests {
             catalogue: &catalogue,
             allowed: &allowed,
             previous: None,
+            imposed: None,
         };
 
         let (reason, message) = refusal(
@@ -617,6 +673,7 @@ mod tests {
             catalogue: &catalogue,
             allowed: &allowed,
             previous: None,
+            imposed: None,
         };
 
         let (reason, message) =
@@ -727,7 +784,7 @@ mod tests {
         assert_eq!(
             red,
             Budget {
-                calls: quota(30),
+                calls: quota(12),
                 actions: quota(0),
                 diagnoses: quota(0)
             }

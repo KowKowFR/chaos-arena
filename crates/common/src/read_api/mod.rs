@@ -66,13 +66,15 @@ mod tournament;
 mod usage;
 
 pub use config::{
-    AiPlayer, BlueBudget, BluePlayer, ConfigError, Connection, RedPlayer, TournamentConfig,
+    AiPlayer, BlueBudget, BluePlayer, ConfigError, Connection, RedPlayer, RoundPlayers,
+    TournamentConfig,
 };
 pub use error::{ErrorBody, ErrorCode, ErrorDetail};
 pub use log::{Actor, RoundLog, RoundStep, StepDetail};
 pub use models::{ConnectionInfo, ModelCatalogue, ModelInfo, ModelSpeed, TournamentEstimate};
 pub use results::{
-    median, AttackStats, DefenceStats, FaultStats, MatchupResults, RoundsWon, TournamentResults,
+    median, AttackStats, Contender, DefenceStats, FaultStats, HeadToHead, MatchupResults,
+    ModelRecord, RoundsWon, TournamentResults,
 };
 pub use round::{RoundOutcome, RoundSummary};
 pub use tournament::{Tournament, TournamentStatus};

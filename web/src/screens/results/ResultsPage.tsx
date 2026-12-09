@@ -29,6 +29,7 @@ import { Badge } from "../../ui/Badge.tsx";
 import { EmptyState } from "../../ui/EmptyState.tsx";
 import { FaultBars } from "./FaultBars.tsx";
 import { FaultTable } from "./FaultTable.tsx";
+import { HeadToHeadCard } from "./HeadToHead.tsx";
 import { KpiCards } from "./KpiCards.tsx";
 import { kpisOf } from "./kpis.ts";
 import {
@@ -140,6 +141,12 @@ function ResultsBoard({ results }: { results: TournamentResults }) {
           )}
           <MatchupStatusNotes statuses={statusesOf(tab, tabs)} />
         </div>
+        {tab.matchup.head_to_head !== null && (
+          <HeadToHeadCard
+            compared={tab.matchup.head_to_head}
+            className={`ca-up ${styles.delay2} ${styles.headToHead}`}
+          />
+        )}
         <div className={`ca-up ${styles.delay2} ${styles.kpis}`}>
           {/* Keyed by tab: the numbers count up again on a tab change. */}
           <KpiCards key={tab.id} kpis={kpisOf(tab)} />

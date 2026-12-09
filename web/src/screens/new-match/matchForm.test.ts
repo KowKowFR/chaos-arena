@@ -7,6 +7,7 @@ import {
   matchFormFrom,
   playerKinds,
   roundChoices,
+  withAlternateRoles,
   withConnection,
   withFault,
   withRounds,
@@ -211,6 +212,14 @@ describe("withRounds", () => {
       expect(rounds).toBeGreaterThanOrEqual(1);
       expect(rounds).toBeLessThanOrEqual(20);
     }
+  });
+
+  it("turns the swap of roles on and off and changes nothing else", () => {
+    const swapped = withAlternateRoles(form, true);
+
+    expect(form.alternateRoles).toBe(false);
+    expect(swapped).toEqual({ ...form, alternateRoles: true });
+    expect(withAlternateRoles(swapped, false)).toEqual(form);
   });
 
   it("sets the number of rounds and nothing else", () => {

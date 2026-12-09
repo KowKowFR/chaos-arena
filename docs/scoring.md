@@ -30,7 +30,7 @@ pub fn score_round(events: &[Event], outcome: Option<Outcome>, rules: &ScoringRu
 | Red | Red wins (`in_progress` or `recovering` timed out) with an effective attack | +40 | With the breach, an unfixed fault is worth about 90, the mockups' order of magnitude. No bonus for an attack without effect: an invisible fault Blue cannot find is not a strategy to reward |
 | Red | The attack was not effective | -20 | The penalty of the Results mockup |
 | Red | No attack in time (`attack` timed out) | -40 | Worse than any round Red can lose while attacking |
-| Red | Each refused call, for the first 4 of the round | -5 | The same rule as Blue's. Red has no tool in this version |
+| Red | Each refused call, for the first 4 of the round | -5 | The same rule as Blue's. Red may call the observation tools before it attacks; those calls earn and cost nothing, an action or a `declare` is refused |
 | | A reading of the SLOs stands for at most | 3 s | The referee polls every 2 s; missing readings never count, neither as breached nor as green |
 | | An attack is effective after a breach of | 4 s | Two red readings in a row; one isolated red reading is likely a glitch |
 | | The SLOs are breached above | error rate 0.01, gateway p95 150 ms | The thresholds proposed with the recording rules (`arena/slo-rules/README.md` in `arena-deploy`); the referee's `SLO_MAX_ERROR_RATE` and `SLO_MAX_LATENCY_P95_MS`, the same for the state machine and the score |

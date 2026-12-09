@@ -520,6 +520,32 @@ mod tests {
     }
 
     #[test]
+    fn the_observations_red_made_before_its_attack_wait_for_the_end_of_the_round() {
+        let [finished, running] = samples::round_logs();
+        let mut recon = finished
+            .steps
+            .iter()
+            .find(|step| matches!(step.detail, StepDetail::ToolCall { .. }))
+            .cloned()
+            .unwrap();
+        recon.actor = Actor::Red;
+        if let StepDetail::ToolCall { call, .. } = &mut recon.detail {
+            call.side = Side::Red;
+        }
+        let played = RoundLog {
+            steps: vec![recon.clone()],
+            ..running
+        };
+        let over = RoundLog {
+            steps: vec![recon.clone()],
+            ..finished
+        };
+
+        assert_eq!(played.redacted().steps, []);
+        assert_eq!(over.redacted().steps, [recon]);
+    }
+
+    #[test]
     fn a_red_step_that_claims_to_be_blue_is_dropped() {
         let [finished, running] = samples::round_logs();
         let mut disguised = finished.steps[0].clone();

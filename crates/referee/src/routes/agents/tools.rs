@@ -1,7 +1,9 @@
 //! `POST /agents/rounds/{id}/tools`: one tool call. Both sides may send it,
-//! in their own turn: the allow-lists of the engine refuse every call of
-//! Red, and a call that breaks a rule of the game is an answer with its
-//! verdict, not an error. A `declare` is graded like a diagnosis.
+//! in their own turn: Red its observation calls in `attack`, before it
+//! attacks, Blue its calls in `in_progress`. The allow-lists of the engine
+//! refuse an action or a `declare` of Red, and a call that breaks a rule of
+//! the game is an answer with its verdict, not an error. A `declare` is
+//! graded like a diagnosis.
 
 use axum::body::Bytes;
 use axum::extract::rejection::{BytesRejection, PathRejection};

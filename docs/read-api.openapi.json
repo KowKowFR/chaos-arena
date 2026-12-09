@@ -591,6 +591,14 @@
           }
         }
       },
+      "Contender": {
+        "type": "string",
+        "description": "One of the two models of a tournament that alternates roles: `a`, the\nmodel of `red`, which attacks in the odd\nrounds, or `b`, the model of `blue`,\nwhich attacks in the even rounds.\n\nIn JSON: `\"a\"` or `\"b\"`.",
+        "enum": [
+          "a",
+          "b"
+        ]
+      },
       "CreditBalance": {
         "type": "object",
         "description": "Prepaid API credits: an amount bought once, which does not reset, what\nis used and left of it, and how long it lasts at the pace so far.\n\nThe referee is told the amount and the instant from which the calls\ncount against it. It knows the spending from the agents' estimates of\nthe cost of their calls: `used_micro_usd` and everything computed from\nit are estimates, and the balance that counts is the one the provider\nbills.\n\n```json\n{\n  \"since\": \"2026-12-08T00:00:00Z\",\n  \"amount_micro_usd\": 200000000,\n  \"used_micro_usd\": 610000,\n  \"left_micro_usd\": 199390000,\n  \"used_per_day_micro_usd\": 1830000,\n  \"rounds_finished\": 6,\n  \"used_per_round_micro_usd\": 90000,\n  \"rounds_left\": 2215\n}\n```",
@@ -931,6 +939,35 @@
           }
         }
       },
+      "HeadToHead": {
+        "type": "object",
+        "description": "The two models of a tournament that alternates roles, compared head to\nhead: the comparison of the Results screen.\n\nThe winner has more points; with as many points, it won more rounds;\nwith as many rounds too, there is none (`null`, a draw).",
+        "required": [
+          "a",
+          "b"
+        ],
+        "properties": {
+          "a": {
+            "$ref": "#/components/schemas/ModelRecord",
+            "description": "The model of `red`, which attacks in the odd rounds."
+          },
+          "b": {
+            "$ref": "#/components/schemas/ModelRecord",
+            "description": "The model of `blue`, which attacks in the even rounds."
+          },
+          "winner": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Contender",
+                "description": "The better of the two, `null` for a draw."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
       "LlmUsage": {
         "type": "object",
         "description": "The usage of one model call made by an agent.\n\nAn agent reports exactly one record per call to `POST /agents/usage`; the\nreferee stores it and re-emits it as the `llm.usage` event.\n\nThe four token counts mirror the `usage` object of the Claude Messages API\nand do not overlap: `input_tokens` excludes the tokens written to or read\nfrom the prompt cache. Models without a prompt cache report `0` for both\ncache counts.\n\n```json\n{\n  \"round_id\": \"0193a0c2-7d1e-7b3a-9c4f-5e6a7b8c9d01\",\n  \"side\": \"blue\",\n  \"model\": \"claude-opus-5-5\",\n  \"input_tokens\": 3120,\n  \"output_tokens\": 240,\n  \"cache_creation_input_tokens\": 0,\n  \"cache_read_input_tokens\": 1800,\n  \"duration_ms\": 2150,\n  \"cost_micro_usd\": 17640\n}\n```",
@@ -1054,6 +1091,17 @@
               "$ref": "#/components/schemas/RoundSummary"
             },
             "description": "Every round opened so far, in the order they were played. The attack\nof a round that is not finished is `null`."
+          },
+          "head_to_head": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/HeadToHead",
+                "description": "The two models compared head to head, when the tournament\nalternates roles; `null`\notherwise."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },
@@ -1184,6 +1232,63 @@
             "format": "int64",
             "description": "The same when this model plays Blue.",
             "minimum": 0
+          }
+        }
+      },
+      "ModelRecord": {
+        "type": "object",
+        "description": "What one model did over a tournament that alternates roles, attacking\nand defending.\n\nThe rounds counted are the finished ones; the defence is\n`DefenceStats` over the rounds the model defended. The cost is the\nestimate of every call the model made, on both sides, the running round\nincluded.\n\n```json\n{\n  \"player\": { \"model\": \"claude-sonnet-5-5\", \"connection\": \"api_credits\" },\n  \"points\": 412,\n  \"rounds_attacking\": 10,\n  \"won_attacking\": 4,\n  \"rounds_defending\": 10,\n  \"won_defending\": 7,\n  \"defence\": { \"rounds\": 10, \"resolved\": 7, \"detection_median_ms\": 41000, \"...\": \"...\" },\n  \"usage\": { \"calls\": 160, \"cost_micro_usd\": 4120000, \"...\": \"...\" }\n}\n```",
+        "required": [
+          "player",
+          "points",
+          "rounds_attacking",
+          "won_attacking",
+          "rounds_defending",
+          "won_defending",
+          "defence",
+          "usage"
+        ],
+        "properties": {
+          "player": {
+            "$ref": "#/components/schemas/AiPlayer",
+            "description": "The model and its connection."
+          },
+          "points": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Its points: its score as Red in the rounds it attacked plus its score\nas Blue in the rounds it defended, the running round included."
+          },
+          "rounds_attacking": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Finished rounds in which it attacked.",
+            "minimum": 0
+          },
+          "won_attacking": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Those it won.",
+            "minimum": 0
+          },
+          "rounds_defending": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Finished rounds in which it defended.",
+            "minimum": 0
+          },
+          "won_defending": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Those it won.",
+            "minimum": 0
+          },
+          "defence": {
+            "$ref": "#/components/schemas/DefenceStats",
+            "description": "How it defended: detection and recovery medians among the rest."
+          },
+          "usage": {
+            "$ref": "#/components/schemas/UsageTotals",
+            "description": "The model calls it made, on both sides; `cost_micro_usd` is its cost."
           }
         }
       },
@@ -1401,6 +1506,24 @@
           "stopped"
         ]
       },
+      "RoundPlayers": {
+        "type": "object",
+        "description": "Who played each side of one round: the players of the configuration, or\nthe two models the other way round in the even rounds of a tournament\nthat alternates roles.\n\n```json\n{\n  \"red\": { \"kind\": \"ai\", \"model\": \"claude-opus-5-5\", \"connection\": \"api_credits\" },\n  \"blue\": { \"kind\": \"ai\", \"model\": \"claude-sonnet-5-5\", \"connection\": \"api_credits\" }\n}\n```",
+        "required": [
+          "red",
+          "blue"
+        ],
+        "properties": {
+          "red": {
+            "$ref": "#/components/schemas/RedPlayer",
+            "description": "Who attacked."
+          },
+          "blue": {
+            "$ref": "#/components/schemas/BluePlayer",
+            "description": "Who defended."
+          }
+        }
+      },
       "RoundStep": {
         "allOf": [
           {
@@ -1447,7 +1570,7 @@
       },
       "RoundSummary": {
         "type": "object",
-        "description": "One round with what the referee measured in it: a row of the Results and\nUsage tables, a cell of the rounds strip, the header of a replay.\n\n# Secrecy\n\nRed's answer sheet is served only once the round is finished. **While\n`round.phase` is not `finished`, `attack`, `outcome` and\n`attack_effective` are `null`**, whatever the referee already knows; the\nother fields are live values that only become final with the round.\n`RoundSummary::redacted` enforces it and\n`RoundSummary::keeps_the_secret` checks it.\n\n# Durations\n\nBoth durations start when the attack is applied, which is when the round\nenters `in_progress`.\n\n```json\n{\n  \"round\": { \"id\": \"0193a0c2-...\", \"number\": 5, \"phase\": \"finished\", \"winner\": \"red\", \"...\": \"...\" },\n  \"outcome\": \"in_progress_timed_out\",\n  \"attack\": { \"kind\": \"packet_loss\", \"target\": \"notifier\", \"intensity\": 30, \"justification\": \"...\" },\n  \"attack_effective\": true,\n  \"detection_ms\": 37000,\n  \"recovery_ms\": null,\n  \"diagnoses\": [],\n  \"useless_actions\": 1,\n  \"usage\": { \"red\": { \"...\": \"...\" }, \"blue\": { \"...\": \"...\" }, \"total\": { \"...\": \"...\" } }\n}\n```",
+        "description": "One round with what the referee measured in it: a row of the Results and\nUsage tables, a cell of the rounds strip, the header of a replay.\n\n# Secrecy\n\nRed's answer sheet is served only once the round is finished. **While\n`round.phase` is not `finished`, `attack`, `outcome` and\n`attack_effective` are `null`**, whatever the referee already knows; the\nother fields are live values that only become final with the round.\n`RoundSummary::redacted` enforces it and\n`RoundSummary::keeps_the_secret` checks it.\n\n# Durations\n\nBoth durations start when the attack is applied, which is when the round\nenters `in_progress`.\n\n```json\n{\n  \"round\": { \"id\": \"0193a0c2-...\", \"number\": 5, \"phase\": \"finished\", \"winner\": \"red\", \"...\": \"...\" },\n  \"outcome\": \"in_progress_timed_out\",\n  \"attack\": { \"kind\": \"packet_loss\", \"target\": \"notifier\", \"intensity\": 30, \"justification\": \"...\" },\n  \"attack_effective\": true,\n  \"detection_ms\": 37000,\n  \"recovery_ms\": null,\n  \"diagnoses\": [],\n  \"useless_actions\": 1,\n  \"usage\": { \"red\": { \"...\": \"...\" }, \"blue\": { \"...\": \"...\" }, \"total\": { \"...\": \"...\" } },\n  \"players\": { \"red\": { \"kind\": \"ai\", \"...\": \"...\" }, \"blue\": { \"kind\": \"ai\", \"...\": \"...\" } }\n}\n```",
         "required": [
           "round",
           "diagnoses",
@@ -1522,6 +1645,17 @@
           "usage": {
             "$ref": "#/components/schemas/UsageBySide",
             "description": "The model calls made for the round."
+          },
+          "players": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/RoundPlayers",
+                "description": "Who played each side of the round, as the referee recorded it when\nit opened the round: in a tournament that\nalternates roles, the two\nmodels swap sides every round. `null` for a round recorded before the\nreferee kept it; its players are then those of the configuration\n(`TournamentConfig::players_in_round`)."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },
@@ -1903,6 +2037,10 @@
             },
             "description": "The kinds of fault Red may inject, in the order of `FaultKind`. All\neight when left out; never empty. A kind listed twice counts once.",
             "uniqueItems": true
+          },
+          "alternate_roles": {
+            "type": "boolean",
+            "description": "Whether the two models swap sides every round, to compare them head\nto head: `red`'s model attacks and\n`blue`'s defends in the odd rounds, and the reverse in\nthe even rounds. Both players must be models and `rounds` even.\n`false` when left out.\n\nSo that both orders face the same faults, each pair of rounds (1 and\n2, 3 and 4, ...) is played with one kind of fault, the same for both\nattackers: the kinds of `faults` in turn, in their\norder (`TournamentConfig::pair_fault`)."
           }
         }
       },
