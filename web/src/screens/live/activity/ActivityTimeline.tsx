@@ -122,7 +122,10 @@ function AttackItem({
           </p>
           {attack.justification !== "" && (
             <p className={styles.reason}>
-              <VisuallyHidden>{t.attack.why}: </VisuallyHidden>
+              <VisuallyHidden>
+                {t.attack.why}
+                {messages.punctuation.colon}
+              </VisuallyHidden>
               <span className={styles.reasonText}>{attack.justification}</span>
             </p>
           )}

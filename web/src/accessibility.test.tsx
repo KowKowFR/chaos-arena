@@ -117,13 +117,13 @@ beforeEach(() => {
 
 describe("the document", () => {
   it("names its language and has a title", () => {
-    expect(indexHtml).toMatch(/<html lang="en"/);
+    expect(indexHtml).toMatch(/<html lang="fr"/);
     expect(indexHtml).toMatch(/<title>[^<]+<\/title>/);
   });
 });
 
 describe("accessibility of every screen (axe, WCAG 2.1 AA)", () => {
-  it("Home", async () => {
+  it("Accueil", async () => {
     renderApp("/");
     await screen.findByRole("heading", { level: 1 }, OPEN);
     await act(async () => {});
@@ -131,16 +131,16 @@ describe("accessibility of every screen (axe, WCAG 2.1 AA)", () => {
     expect(await accessibilityViolations()).toEqual([]);
   });
 
-  it("Brand", async () => {
+  it("Charte", async () => {
     renderApp("/brand");
     await screen.findByRole("heading", { level: 1 }, OPEN);
 
     expect(await accessibilityViolations()).toEqual([]);
   });
 
-  it("New match", async () => {
+  it("Nouveau match", async () => {
     renderApp("/new-match", { api: fakeApi(sampleAnswers()) });
-    await page("New match");
+    await page("Nouveau match");
     await screen.findAllByRole("radio", {}, OPEN);
 
     expect(await accessibilityViolations()).toEqual([]);
@@ -148,14 +148,14 @@ describe("accessibility of every screen (axe, WCAG 2.1 AA)", () => {
 
   it("Live, before anything is received", async () => {
     renderApp("/live");
-    await page("Live");
+    await page("En direct");
 
     expect(await accessibilityViolations()).toEqual([]);
   });
 
   it("Live, while a round is played", async () => {
     renderApp("/live");
-    await page("Live");
+    await page("En direct");
     act(() => FakeEventSource.latest.open());
     playRound();
 
@@ -164,7 +164,7 @@ describe("accessibility of every screen (axe, WCAG 2.1 AA)", () => {
 
   it("Live, when the round is over and Red is revealed", async () => {
     renderApp("/live");
-    await page("Live");
+    await page("En direct");
     act(() => FakeEventSource.latest.open());
     playRound();
     receive(finished(20));
@@ -174,15 +174,15 @@ describe("accessibility of every screen (axe, WCAG 2.1 AA)", () => {
 
   it("Live, the sample round", async () => {
     renderApp("/live?demo=1");
-    await page("Live");
-    await screen.findByText("Round 07", {}, OPEN);
+    await page("En direct");
+    await screen.findByText("Manche 07", {}, OPEN);
 
     expect(await accessibilityViolations()).toEqual([]);
   });
 
-  it("Results", async () => {
+  it("Résultats", async () => {
     renderApp(resultsPath(SAMPLE_AI), { api: fakeApi(sampleAnswers()) });
-    await page("Results");
+    await page("Résultats");
     await screen.findByRole("tablist", {}, OPEN);
 
     expect(await accessibilityViolations()).toEqual([]);
@@ -192,8 +192,8 @@ describe("accessibility of every screen (axe, WCAG 2.1 AA)", () => {
     renderApp(resultsPath(SAMPLE_AI), {
       api: fakeApi({ ...sampleAnswers(), results: answer.unreachable() }),
     });
-    await page("Results");
-    await screen.findByRole("button", { name: /try again/i }, OPEN);
+    await page("Résultats");
+    await screen.findByRole("button", { name: /réessayer/i }, OPEN);
 
     expect(await accessibilityViolations()).toEqual([]);
   });
@@ -202,20 +202,20 @@ describe("accessibility of every screen (axe, WCAG 2.1 AA)", () => {
     renderApp(replayPath(LOST.summary.round.id), {
       api: fakeApi({ log: answer.json(LOST) }),
     });
-    await screen.findByRole("region", { name: "Round playback" }, OPEN);
+    await screen.findByRole("region", { name: "Lecture de la manche" }, OPEN);
 
     expect(await accessibilityViolations()).toEqual([]);
   });
 
-  it("Usage", async () => {
+  it("Consommation", async () => {
     renderApp("/usage", { api: fakeApi(sampleAnswers()) });
-    await page("Usage");
-    await screen.findByText("Tokens consumed", {}, OPEN);
+    await page("Consommation");
+    await screen.findByText("Tokens consommés", {}, OPEN);
 
     expect(await accessibilityViolations()).toEqual([]);
   });
 
-  it("Not found", async () => {
+  it("Introuvable", async () => {
     renderApp("/no-such-screen");
     await screen.findByRole("heading", { level: 1 }, OPEN);
 

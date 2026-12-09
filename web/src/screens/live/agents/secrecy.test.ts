@@ -6,6 +6,7 @@ import {
   finished,
   opened,
   text,
+  usage,
 } from "../../../live/fixtures.ts";
 import { ingest, type LiveEvent } from "../../../live/index.ts";
 import { createLiveStore, type LiveStore } from "../../../live/store.ts";
@@ -80,6 +81,24 @@ describe("Red's reasoning", () => {
 
     expect(selectReasoningSealed(ROUND_8, "red")(state)).toBe(true);
     expect(selectHasSealedText(ROUND_8, "red")(state)).toBe(false);
+  });
+
+  it("is masked from Red's first model call, while the referee holds its text", () => {
+    ingest(store, [opened(4, ROUND_8, 8), usage(5, "red", ROUND_8)]);
+    const state = store.getState();
+
+    expect(selectHasSealedText(ROUND_8, "red")(state)).toBe(true);
+    expect(selectShownText(ROUND_8, "red")(state)).toBe("");
+  });
+
+  it("is not masked once the round is finished, model calls or not", () => {
+    ingest(store, [usage(4, "red"), finished(5)]);
+
+    expect(read("red")).toEqual({
+      sealed: false,
+      shown: "Target: notifier.",
+      hidden: false,
+    });
   });
 
   it("has nothing to show without a round", () => {

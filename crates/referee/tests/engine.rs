@@ -23,6 +23,7 @@ use common::{
 };
 use referee::bus::{EventBus, PgEventStore, Settings as BusSettings};
 use referee::cluster::FakeCluster;
+use referee::db::engine_lock::{EngineLock, RETRY_DELAY};
 use referee::db::{events, idempotency_keys, rounds, tool_calls, tournaments};
 use referee::engine::{
     Clock, Deps, Engine, FakeSlo, LogOnlySync, NoScoring, PgGameStore, RequestError, Settings,
@@ -477,6 +478,72 @@ async fn the_game_is_resumed_from_the_database_after_a_restart() {
     wait_for_end(&pool).await;
 
     second.shutdown().await;
+    bus.shutdown().await;
+    pool.close().await;
+    test_db.drop().await;
+}
+
+#[tokio::test]
+async fn a_second_engine_on_the_same_database_waits_until_the_first_stops() {
+    let Some((test_db, pool)) = TestDb::migrated().await else {
+        return;
+    };
+    let bus = bus(&pool);
+    let cluster = cluster();
+    let first_lock = EngineLock::acquire(&pool, RETRY_DELAY).await.unwrap();
+    let first = engine(&pool, &bus, &cluster).await;
+    // Phases of minutes: the round is still waiting for Red's attack however
+    // long the steps below take, so no deadline decides the outcome.
+    let lasting = TournamentConfig {
+        max_round_duration_ms: 600_000,
+        ..config(1)
+    };
+    first.create_tournament(lasting).await.unwrap();
+    let round = wait_for(&first, Phase::Attack).await;
+
+    // A second referee starts on the same database, as `main` does: the
+    // lock, then the engine.
+    let second = tokio::spawn({
+        let (pool, bus, cluster) = (pool.clone(), bus.clone(), Arc::clone(&cluster));
+        async move {
+            let lock = EngineLock::acquire(&pool, Duration::from_millis(20))
+                .await
+                .unwrap();
+            (lock, engine(&pool, &bus, &cluster).await)
+        }
+    });
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(
+        !second.is_finished(),
+        "a second engine started while the first plays"
+    );
+    assert!(EngineLock::try_acquire(&pool).await.unwrap().is_none());
+    // Only the first plays the round.
+    first.attack(round.id, key(1), latency()).await.unwrap();
+    // An engine on another schema is not held back.
+    let other_db = TestDb::create().await.unwrap();
+    let other_pool = other_db.pool().await;
+    let other_lock = EngineLock::try_acquire(&other_pool).await.unwrap();
+    assert!(other_lock.is_some());
+
+    first.shutdown().await;
+    first_lock.release().await.unwrap();
+    let (second_lock, second) = timeout(DEADLINE, second).await.unwrap().unwrap();
+
+    // The second resumes where the first stopped.
+    let shown = second.snapshot();
+    assert_eq!(shown.round.as_ref().map(|shown| shown.id), Some(round.id));
+    assert_eq!(
+        shown.round.as_ref().map(|shown| shown.phase),
+        Some(Phase::InProgress)
+    );
+    assert_eq!(cluster.objects().len(), 1);
+
+    second.shutdown().await;
+    second_lock.release().await.unwrap();
+    other_lock.unwrap().release().await.unwrap();
+    other_pool.close().await;
+    other_db.drop().await;
     bus.shutdown().await;
     pool.close().await;
     test_db.drop().await;

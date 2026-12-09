@@ -26,6 +26,7 @@ import {
   selectCurrentRoundId,
   type LiveEvent,
 } from "../../../live/index.ts";
+import { messages } from "../../../i18n/index.ts";
 import { initialLiveState } from "../../../live/store.ts";
 import { renderApp } from "../../../test/renderApp.tsx";
 import type { Phase, Side } from "../../../types/index.ts";
@@ -37,8 +38,8 @@ import cardStyles from "./AgentCard.module.css";
 import activityStyles from "../activity/Activity.module.css";
 import { WRITING_QUIET_MS } from "./writing.ts";
 
-const RED = "Red · attack";
-const BLUE = "Blue · defence";
+const RED = "Red · attaque";
+const BLUE = "Blue · défense";
 const NAMES: Record<Side, string> = { red: RED, blue: BLUE };
 
 /**
@@ -47,7 +48,7 @@ const NAMES: Record<Side, string> = { red: RED, blue: BLUE };
  */
 async function openLive(path = "/live") {
   renderApp(path);
-  await screen.findByRole("heading", { level: 1, name: "Live" });
+  await screen.findByRole("heading", { level: 1, name: "En direct" });
   await act(async () => {});
   vi.useFakeTimers();
 }
@@ -99,8 +100,8 @@ const terminal = (side: Side) =>
   screen.getByRole("log", {
     name:
       side === "red"
-        ? "Red's steps, newest at the bottom"
-        : "Blue's steps, newest at the bottom",
+        ? "Étapes de Red, les plus récentes en bas"
+        : "Étapes de Blue, les plus récentes en bas",
   });
 
 /** The latest thought of a side, as on screen; `null` when none is shown. */
@@ -131,7 +132,7 @@ const stat = (side: Side, label: string) =>
 
 /** The label of the cost of the round, found by what it says to everyone. */
 const costTerm = (side: Side) =>
-  card(side).getByText("Cost this round").closest("dt") as HTMLElement;
+  card(side).getByText("Coût de cette manche").closest("dt") as HTMLElement;
 /** The cost of the round, as on screen. */
 const costOf = (side: Side) => costTerm(side).nextElementSibling;
 
@@ -163,32 +164,34 @@ describe("AgentCard, before a round", () => {
     await openLive();
 
     for (const side of ["red", "blue"] as const) {
-      expect(stateOf(side)).toBe("Connecting…");
+      expect(stateOf(side)).toBe("Connexion…");
       expect(
-        within(terminal(side)).getByText("Waiting for a round."),
+        within(terminal(side)).getByText("En attente d'une manche."),
       ).toBeInTheDocument();
-      expect(card(side).getByText("not known yet")).toBeInTheDocument();
+      expect(card(side).getByText("pas encore connu")).toBeInTheDocument();
       // Four numbers and the cost of the round.
-      expect(card(side).getAllByText("nothing yet")).toHaveLength(5);
-      expect(costOf(side)).toHaveTextContent("–nothing yet");
+      expect(card(side).getAllByText("rien pour l'instant")).toHaveLength(5);
+      expect(costOf(side)).toHaveTextContent("–rien pour l'instant");
       expect(terminal(side).querySelector(".ca-caret")).toBeNull();
     }
     expect(attackItem()).toBeNull();
-    expect(stat("blue", "Tool calls")).toHaveTextContent("–nothing yet");
-    expect(stat("red", "Thinking")).toHaveTextContent("–nothing yet");
+    expect(stat("blue", "Appels d'outils")).toHaveTextContent(
+      "–rien pour l'instant",
+    );
+    expect(stat("red", "Réflexion")).toHaveTextContent("–rien pour l'instant");
   });
 
   it("waits for a round once connected, and says when the stream is lost", async () => {
     await openLive();
 
     connect();
-    expect(stateOf("red")).toBe("Waiting for a round");
-    expect(stateOf("blue")).toBe("Waiting for a round");
+    expect(stateOf("red")).toBe("En attente d'une manche");
+    expect(stateOf("blue")).toBe("En attente d'une manche");
 
     receive(opened(1));
     act(() => FakeEventSource.latest.drop());
-    expect(stateOf("red")).toBe("Disconnected");
-    expect(stateOf("blue")).toBe("Disconnected");
+    expect(stateOf("red")).toBe("Déconnecté");
+    expect(stateOf("blue")).toBe("Déconnecté");
   });
 
   it("keeps the title of the card as the heading of its region", async () => {
@@ -222,7 +225,7 @@ describe("AgentCard, the latest thought", () => {
     expect(thought("blue")).toBeNull();
     expect(
       terminal("blue").querySelector(`.${activityStyles.reason}`),
-    ).toHaveTextContent("Why: The p95 is above 300 ms.");
+    ).toHaveTextContent("Pourquoi : The p95 is above 300 ms.");
   });
 
   it("does not announce what is written: only steps are said", async () => {
@@ -233,7 +236,7 @@ describe("AgentCard, the latest thought", () => {
     expect(announced("blue")).toBe("");
 
     receive(blueCall(3, "pods"));
-    expect(announced("blue")).toBe("Blue called pods.");
+    expect(announced("blue")).toBe("Blue a appelé pods.");
   });
 });
 
@@ -241,7 +244,7 @@ describe("AgentCard, Red's attack", () => {
   /** Everything the attack of the fixtures could be recognized by. */
   const SECRETS = [
     "network_latency",
-    "Network latency",
+    "Latence réseau",
     "notifier",
     "600",
     "Blue missed two network faults",
@@ -267,9 +270,9 @@ describe("AgentCard, Red's attack", () => {
 
     receive(opened(1), phase(2, "attack"));
 
-    expect(stateOf("red")).toBe("Thinking…");
+    expect(stateOf("red")).toBe("Réfléchit…");
     expect(attackItem()).toBeNull();
-    expect(stat("red", "Attacks")).toHaveTextContent("0");
+    expect(stat("red", "Attaques")).toHaveTextContent("0");
   });
 
   it("masks it while the round is played, with nothing to derive it from", async () => {
@@ -279,15 +282,15 @@ describe("AgentCard, Red's attack", () => {
     receive(opened(1), phase(2, "attack"), attack(3), phase(4, "in_progress"));
 
     const item = attackItem() as HTMLElement;
-    expect(within(item).getByText("Attack launched")).toBeVisible();
+    expect(within(item).getByText("Attaque lancée")).toBeVisible();
     expect(
       within(item).getByText("type=███████ target=██████"),
     ).toHaveAttribute("aria-hidden", "true");
     expect(item).toHaveTextContent(
-      "fault and target hidden until the round is over",
+      "panne et cible masquées jusqu'à la fin de la manche",
     );
-    expect(stateOf("red")).toBe("Watching the impact");
-    expect(stat("red", "Attacks")).toHaveTextContent("1");
+    expect(stateOf("red")).toBe("Observe l'impact");
+    expect(stat("red", "Attaques")).toHaveTextContent("1");
     expectCardsKeepTheSecret();
   });
 
@@ -302,9 +305,9 @@ describe("AgentCard, Red's attack", () => {
     expect(item).toHaveTextContent(
       "type=network_latency target=notifier intensity=600",
     );
-    expect(item).toHaveTextContent("Network latency · notifier");
+    expect(item).toHaveTextContent("Latence réseau · notifier");
     expect(item).toHaveTextContent(
-      "Why: Blue missed two network faults out of six.",
+      "Pourquoi : Blue missed two network faults out of six.",
     );
     expect(item.querySelector(`.${activityStyles.revealed}`)).not.toBeNull();
     expect(within(item).queryByText("type=███████ target=██████")).toBeNull();
@@ -317,7 +320,7 @@ describe("AgentCard, Red's attack", () => {
     receive(opened(1), finished(2));
 
     expect(attackItem()).toBeNull();
-    expect(stat("red", "Attacks")).toHaveTextContent("0");
+    expect(stat("red", "Attaques")).toHaveTextContent("0");
   });
 
   it("masks the attack of the next round again", async () => {
@@ -352,7 +355,7 @@ describe("AgentCard, Red's reasoning", () => {
    */
   function withoutTrafficMap(): string {
     const label = screen
-      .getByRole("region", { name: "Service traffic map" })
+      .getByRole("region", { name: "Carte du trafic des services" })
       .getAttribute("aria-labelledby");
     const copy = document.body.cloneNode(true) as HTMLElement;
     const map = copy.querySelector(`[aria-labelledby="${label}"]`);
@@ -375,7 +378,7 @@ describe("AgentCard, Red's reasoning", () => {
     for (const secret of ["notifier", "600"]) {
       expect(rest).not.toContain(secret);
     }
-    expect(["", "Red launched its attack."]).toContain(announced("red"));
+    expect(["", "Red a lancé son attaque."]).toContain(announced("red"));
   }
 
   it("keeps what Red writes off the page while the round is played", async () => {
@@ -406,24 +409,26 @@ describe("AgentCard, Red's reasoning", () => {
 
     // Before it starts, the timeline says so, as Blue's does.
     expect(
-      within(terminal("red")).getByText("Red has not acted yet."),
+      within(terminal("red")).getByText("Red n'a encore rien fait."),
     ).toBeInTheDocument();
     expect(maskedThought()).toBeNull();
 
     // A call of its model is enough: the referee may hold its text.
     receive(usage(3, "red"));
 
-    expect(stateOf("red")).toBe("Thinking…");
-    expect(stat("red", "Output tokens")).toHaveTextContent("100");
+    expect(stateOf("red")).toBe("Réfléchit…");
+    expect(stat("red", "Tokens en sortie")).toHaveTextContent("100");
     expect(
-      within(terminal("red")).queryByText("Red has not acted yet."),
+      within(terminal("red")).queryByText("Red n'a encore rien fait."),
     ).toBeNull();
     // The blocks and the caret, hidden from assistive technology, which
     // hears this instead.
     const onScreen = maskedThought()?.querySelector('[aria-hidden="true"]');
     expect(onScreen).toHaveTextContent(MASK);
     expect(onScreen?.querySelector(".ca-caret")).not.toBeNull();
-    expect(maskedThought()).toHaveTextContent("hidden until the round is over");
+    expect(maskedThought()).toHaveTextContent(
+      messages.live.activity.sealed.maskedLabel,
+    );
 
     // The same line, however much Red writes.
     receive(text(4, "red", `\n${PLAN[1]}\n${LAST_WORDS}`.repeat(30)));
@@ -431,8 +436,32 @@ describe("AgentCard, Red's reasoning", () => {
       terminal("red").querySelectorAll(`.${activityStyles.masked}`),
     ).toHaveLength(1);
     expect(maskedThought()?.textContent).toBe(
-      `${MASK}hidden until the round is over`,
+      `${MASK}${messages.live.activity.sealed.maskedLabel}`,
     );
+  });
+
+  it("shows the masked line from Red's first model call while its text is held", async () => {
+    await openLive();
+    connect();
+    receive(opened(1), phase(2, "attack"));
+
+    // The referee holds Red's text until the round is finished: a model
+    // call, which is public, is all the page receives of Red's writing.
+    receive(usage(3, "red"));
+
+    expect(
+      within(terminal("red")).queryByText("Rien d'écrit pour l'instant."),
+    ).toBeNull();
+    expect(maskedThought()?.textContent).toBe(
+      `${MASK}${messages.live.activity.sealed.maskedLabel}`,
+    );
+    expectReasoningHidden();
+
+    // At the end of the round its text is released and shown, as before.
+    receive(text(4, "red", `${PLAN.join("\n")}\n${LAST_WORDS}`), finished(5));
+
+    expect(maskedThought()).toBeNull();
+    expect(thought("red")).toBe(`${PLAN.join("\n")}\n${LAST_WORDS}`);
   });
 
   it("leaves Blue's reasoning as it was", async () => {
@@ -470,7 +499,7 @@ describe("AgentCard, Red's reasoning", () => {
     expect(thought("red")).toBe(`${PLAN.join("\n")}\n${LAST_WORDS}`);
     expect(maskedThought()).toBeNull();
     expect(terminal("red").querySelector(".ca-caret")).toBeNull();
-    expect(within(terminal("red")).getByText("Latest words")).toBeVisible();
+    expect(within(terminal("red")).getByText("Derniers mots")).toBeVisible();
     expect(
       attackItem()?.querySelector(`.${activityStyles.revealed}`),
     ).not.toBeNull();
@@ -495,9 +524,9 @@ describe("AgentCard, Red's reasoning", () => {
 
   it("masks Red's reasoning and reconnaissance in the sample round too", async () => {
     renderApp("/live?demo=1");
-    await screen.findByRole("heading", { level: 1, name: "Live" });
+    await screen.findByRole("heading", { level: 1, name: "En direct" });
     await act(async () => {});
-    expect(await screen.findByText("Round 07")).toBeInTheDocument();
+    expect(await screen.findByText("Manche 07")).toBeInTheDocument();
 
     const live = liveStore.getState();
     expect(selectAgentText(selectCurrentRoundId(live), "red")(live)).toContain(
@@ -527,7 +556,7 @@ describe("AgentCard, Red's reasoning", () => {
     advance(SAMPLE_ROUND_MS - 1000);
     expect(maskedThought()).not.toBeNull();
     expect(
-      within(terminal("red")).getAllByText("Observing the cluster"),
+      within(terminal("red")).getAllByText("Observe le cluster"),
     ).toHaveLength(2);
     expect(document.body.innerHTML).not.toContain(SAMPLE_START);
 
@@ -557,13 +586,13 @@ describe("AgentCard, the end of a round", () => {
       blueCall(5, "pods"),
       text(6, "blue", "Still looking"),
     );
-    expect(stateOf("blue")).toBe("Investigating · 1 search");
+    expect(stateOf("blue")).toBe("Enquête · 1 recherche");
 
     // The time ran out: Red wins (fixtures).
     receive(finished(7));
 
-    expect(stateOf("red")).toBe("Round won");
-    expect(stateOf("blue")).toBe("Round lost");
+    expect(stateOf("red")).toBe("Manche gagnée");
+    expect(stateOf("blue")).toBe("Manche perdue");
     expect(
       cardOf("red").querySelector(`.${cardStyles.success}`),
     ).not.toBeNull();
@@ -578,10 +607,14 @@ describe("AgentCard, the end of a round", () => {
     receive(opened(1), finished(2));
 
     expect(
-      within(terminal("red")).getByText("Red took no step in this round."),
+      within(terminal("red")).getByText(
+        "Red n'a fait aucune étape pendant cette manche.",
+      ),
     ).toBeInTheDocument();
     expect(
-      within(terminal("blue")).getByText("Blue took no step in this round."),
+      within(terminal("blue")).getByText(
+        "Blue n'a fait aucune étape pendant cette manche.",
+      ),
     ).toBeInTheDocument();
   });
 });
@@ -592,26 +625,26 @@ describe("AgentCard, the state line", () => {
     connect();
 
     receive(opened(1));
-    expect(stateOf("blue")).toBe("Not started yet");
+    expect(stateOf("blue")).toBe("Pas encore démarré");
 
     receive(text(2, "blue", "All green.\n"));
-    expect(stateOf("blue")).toBe("Watching");
+    expect(stateOf("blue")).toBe("Surveille");
 
     receive(phase(3, "attack"), attack(4), phase(5, "in_progress"));
-    expect(stateOf("blue")).toBe("Watching");
+    expect(stateOf("blue")).toBe("Surveille");
 
     // A refused call is not a search.
     receive(toolCall(6, "call-6", "blue", true));
-    expect(stateOf("blue")).toBe("Watching");
+    expect(stateOf("blue")).toBe("Surveille");
 
     receive(toolCall(7, "call-7"), blueCall(8, "promql"));
-    expect(stateOf("blue")).toBe("Investigating · 2 searches");
+    expect(stateOf("blue")).toBe("Enquête · 2 recherches");
 
     receive(blueCall(9, "declare"));
-    expect(stateOf("blue")).toBe("Repairing");
+    expect(stateOf("blue")).toBe("Répare");
 
     receive(phase(10, "recovering"));
-    expect(stateOf("blue")).toBe("Waiting for green");
+    expect(stateOf("blue")).toBe("Attend le retour au vert");
   });
 
   it("follows Red from its turn to the result", async () => {
@@ -619,41 +652,41 @@ describe("AgentCard, the state line", () => {
     connect();
 
     receive(opened(1));
-    expect(stateOf("red")).toBe("Waiting for its turn");
+    expect(stateOf("red")).toBe("Attend son tour");
 
     receive(text(2, "red", "Reading the history."));
-    expect(stateOf("red")).toBe("Thinking…");
+    expect(stateOf("red")).toBe("Réfléchit…");
     const dot = cardOf("red").querySelector(`.${cardStyles.dot}`);
     expect(dot).toHaveClass(cardStyles.red, "ca-live");
 
     advance(WRITING_QUIET_MS);
     // What it wrote stays masked (see "AgentCard, Red's reasoning").
     expect(cardOf("red")).not.toHaveTextContent("Reading the history.");
-    expect(stateOf("red")).toBe("Waiting for its turn");
+    expect(stateOf("red")).toBe("Attend son tour");
     expect(dot).toHaveClass(cardStyles.muted);
     expect(dot).not.toHaveClass("ca-live");
 
     receive(phase(3, "attack"));
-    expect(stateOf("red")).toBe("Thinking…");
+    expect(stateOf("red")).toBe("Réfléchit…");
 
     receive(attack(4), phase(5, "in_progress"));
-    expect(stateOf("red")).toBe("Watching the impact");
+    expect(stateOf("red")).toBe("Observe l'impact");
 
     receive(phase(6, "recovering"));
-    expect(stateOf("red")).toBe("Waiting for the result");
+    expect(stateOf("red")).toBe("Attend le résultat");
   });
 
   it("ignores the connection to the referee during the sample round", async () => {
     renderApp("/live?demo=1");
-    await screen.findByRole("heading", { level: 1, name: "Live" });
+    await screen.findByRole("heading", { level: 1, name: "En direct" });
     await act(async () => {});
 
     act(() => FakeEventSource.latest.failWithHttpError());
 
-    expect(await screen.findByText("Round 07")).toBeInTheDocument();
-    expect(stateOf("red")).not.toBe("Disconnected");
-    expect(stateOf("blue")).not.toBe("Disconnected");
-    expect(stateOf("blue")).toBe("Watching");
+    expect(await screen.findByText("Manche 07")).toBeInTheDocument();
+    expect(stateOf("red")).not.toBe("Déconnecté");
+    expect(stateOf("blue")).not.toBe("Déconnecté");
+    expect(stateOf("blue")).toBe("Surveille");
   });
 });
 
@@ -673,25 +706,25 @@ describe("AgentCard, the numbers", () => {
       blueCall(8, "declare"),
     );
 
-    expect(stat("blue", "Input tokens")).toHaveTextContent("3,020");
-    expect(stat("blue", "Input tokens")).toHaveAttribute(
+    expect(stat("blue", "Tokens en entrée")).toHaveTextContent("3 020");
+    expect(stat("blue", "Tokens en entrée")).toHaveAttribute(
       "title",
-      "2,000 new, 20 written to the prompt cache, 1,000 read from it",
+      "2\u202f000 nouveaux, 20 écrits dans le cache de prompt, 1\u202f000 lus depuis ce cache",
     );
-    expect(stat("blue", "Output tokens")).toHaveTextContent("200");
-    expect(stat("blue", "Tool calls")).toHaveTextContent("4 · 1 refused");
+    expect(stat("blue", "Tokens en sortie")).toHaveTextContent("200");
+    expect(stat("blue", "Appels d'outils")).toHaveTextContent("4 · 1 refusé");
     expect(stat("blue", "Actions")).toHaveTextContent(/^1$/);
 
-    expect(stat("red", "Input tokens")).toHaveTextContent("1,510");
-    expect(stat("red", "Output tokens")).toHaveTextContent("100");
-    expect(stat("red", "Attacks")).toHaveTextContent(/^0$/);
-    expect(stat("red", "Thinking")).toHaveTextContent("2.0 s");
+    expect(stat("red", "Tokens en entrée")).toHaveTextContent("1 510");
+    expect(stat("red", "Tokens en sortie")).toHaveTextContent("100");
+    expect(stat("red", "Attaques")).toHaveTextContent(/^0$/);
+    expect(stat("red", "Réflexion")).toHaveTextContent("2,0 s");
 
     expect(card("red").getByText("claude-red")).toHaveTextContent(
-      "Model: claude-red",
+      "Modèle : claude-red",
     );
     expect(card("blue").getByText("claude-blue")).toHaveTextContent(
-      "Model: claude-blue",
+      "Modèle : claude-blue",
     );
     // No limit is shown: the stream does not say what they are.
     expect(cardOf("blue")).not.toHaveTextContent("/ 30");
@@ -715,8 +748,9 @@ describe("AgentCard, the numbers", () => {
     );
 
     expect(
-      screen.getByText("Tool calls", { selector: "dt" }).nextElementSibling,
-    ).toHaveTextContent("3 / 30 · 1 refused");
+      screen.getByText("Appels d'outils", { selector: "dt" })
+        .nextElementSibling,
+    ).toHaveTextContent("3 / 30 · 1 refusé");
     expect(
       screen.getByText("Actions", { selector: "dt" }).nextElementSibling,
     ).toHaveTextContent("1 / 4");
@@ -728,11 +762,11 @@ describe("AgentCard, the numbers", () => {
 
     receive(opened(1));
 
-    expect(stat("blue", "Input tokens")).toHaveTextContent(/^0$/);
-    expect(stat("blue", "Tool calls")).toHaveTextContent(/^0$/);
-    expect(stat("red", "Thinking")).toHaveTextContent("0.0 s");
-    expect(costOf("red")).toHaveTextContent(/^\$0\.00$/);
-    expect(costOf("blue")).toHaveTextContent(/^\$0\.00$/);
+    expect(stat("blue", "Tokens en entrée")).toHaveTextContent(/^0$/);
+    expect(stat("blue", "Appels d'outils")).toHaveTextContent(/^0$/);
+    expect(stat("red", "Réflexion")).toHaveTextContent("0,0 s");
+    expect(costOf("red")).toHaveTextContent(/^0,00\s\$$/);
+    expect(costOf("blue")).toHaveTextContent(/^0,00\s\$$/);
   });
 });
 
@@ -748,11 +782,11 @@ describe("AgentCard, the cost of the round", () => {
       pricedUsage(4, "blue", 170_000),
     );
 
-    expect(costOf("red")).toHaveTextContent(/^\$0\.12$/);
-    expect(costOf("blue")).toHaveTextContent(/^\$0\.42$/);
+    expect(costOf("red")).toHaveTextContent(/^0,12\s\$$/);
+    expect(costOf("blue")).toHaveTextContent(/^0,42\s\$$/);
     expect(costOf("blue")).toHaveClass("tabular-nums");
     for (const side of ["red", "blue"] as const) {
-      const badge = within(costTerm(side)).getByText("Estimate");
+      const badge = within(costTerm(side)).getByText("Estimation");
       expect(badge.className).toMatch(/amber/);
     }
   });
@@ -763,8 +797,10 @@ describe("AgentCard, the cost of the round", () => {
 
     receive(opened(1), pricedUsage(2, "red", 420_000));
 
-    expect(heard("red")).toBe("Red, estimated cost this round, $0.42");
-    expect(heard("blue")).toBe("Blue, estimated cost this round, $0.00");
+    expect(heard("red")).toBe("Red, coût estimé de cette manche, 0,42\u00a0$");
+    expect(heard("blue")).toBe(
+      "Blue, coût estimé de cette manche, 0,00\u00a0$",
+    );
   });
 
   it("moves with every call of its side, as the stream delivers them", async () => {
@@ -773,11 +809,11 @@ describe("AgentCard, the cost of the round", () => {
     receive(opened(1));
 
     receive(pricedUsage(2, "blue", 250_000));
-    expect(costOf("blue")).toHaveTextContent(/^\$0\.25$/);
+    expect(costOf("blue")).toHaveTextContent(/^0,25\s\$$/);
 
     receive(pricedUsage(3, "blue", 170_000), text(4, "blue", "Still slow."));
-    expect(costOf("blue")).toHaveTextContent(/^\$0\.42$/);
-    expect(costOf("red")).toHaveTextContent(/^\$0\.00$/);
+    expect(costOf("blue")).toHaveTextContent(/^0,42\s\$$/);
+    expect(costOf("red")).toHaveTextContent(/^0,00\s\$$/);
   });
 
   it("starts again from $0.00 in the next round, and counts late reports in their own", async () => {
@@ -790,18 +826,18 @@ describe("AgentCard, the cost of the round", () => {
       finished(4),
     );
     // The round is over: its cost stays until the next one opens.
-    expect(costOf("blue")).toHaveTextContent(/^\$0\.42$/);
+    expect(costOf("blue")).toHaveTextContent(/^0,42\s\$$/);
 
     receive(opened(5, ROUND_8, 8));
-    expect(costOf("red")).toHaveTextContent(/^\$0\.00$/);
-    expect(costOf("blue")).toHaveTextContent(/^\$0\.00$/);
+    expect(costOf("red")).toHaveTextContent(/^0,00\s\$$/);
+    expect(costOf("blue")).toHaveTextContent(/^0,00\s\$$/);
 
     // A call made for round 7, reported once round 8 is under way.
     receive(pricedUsage(6, "blue", 30_000, ROUND_7, { roundId: ROUND_8 }));
-    expect(costOf("blue")).toHaveTextContent(/^\$0\.00$/);
+    expect(costOf("blue")).toHaveTextContent(/^0,00\s\$$/);
 
     receive(pricedUsage(7, "blue", 9000, ROUND_8));
-    expect(costOf("blue")).toHaveTextContent(/^\$0\.01$/);
+    expect(costOf("blue")).toHaveTextContent(/^0,01\s\$$/);
   });
 
   it("rounds to the cent as every amount, and never shows a cost as $0.00", async () => {
@@ -813,11 +849,11 @@ describe("AgentCard, the cost of the round", () => {
       pricedUsage(2, "red", 4999),
       pricedUsage(3, "blue", 5000),
     );
-    expect(costOf("red")).toHaveTextContent(/^<\$0\.01$/);
-    expect(costOf("blue")).toHaveTextContent(/^\$0\.01$/);
+    expect(costOf("red")).toHaveTextContent(/^<0,01\s\$$/);
+    expect(costOf("blue")).toHaveTextContent(/^0,01\s\$$/);
 
     receive(pricedUsage(4, "blue", 1_234_560));
-    expect(costOf("blue")).toHaveTextContent(/^\$1\.24$/);
+    expect(costOf("blue")).toHaveTextContent(/^1,24\s\$$/);
   });
 
   it("shows Red's cost while its reasoning is masked: it is no secret", async () => {
@@ -831,7 +867,7 @@ describe("AgentCard, the cost of the round", () => {
       text(4, "red", "Choice: network_latency on notifier, 600 ms.\n"),
     );
 
-    expect(costOf("red")).toHaveTextContent(/^\$0\.12$/);
+    expect(costOf("red")).toHaveTextContent(/^0,12\s\$$/);
     expect(cardOf("red")).not.toHaveTextContent("network_latency");
   });
 
@@ -847,23 +883,25 @@ describe("AgentCard, the cost of the round", () => {
     act(() => {
       stop = playSampleMatch(liveStore);
     });
-    expect(costOf("red")).toHaveTextContent(/^\$0\.00$/);
-    expect(costOf("blue")).toHaveTextContent(/^\$0\.00$/);
+    expect(costOf("red")).toHaveTextContent(/^0,00\s\$$/);
+    expect(costOf("blue")).toHaveTextContent(/^0,00\s\$$/);
 
     // Blue's first call, one second in (demo/sampleRound.ts).
     advance(1000);
-    expect(costOf("blue")).toHaveTextContent(/^\$0\.01$/);
-    expect(costOf("red")).toHaveTextContent(/^\$0\.00$/);
+    expect(costOf("blue")).toHaveTextContent(/^0,01\s\$$/);
+    expect(costOf("red")).toHaveTextContent(/^0,00\s\$$/);
 
     // Every call of the round is in.
     advance(SAMPLE_ROUND_MS - 1000);
-    expect(costOf("red")).toHaveTextContent(/^\$0\.04$/);
-    expect(costOf("blue")).toHaveTextContent(/^\$0\.09$/);
-    expect(heard("blue")).toBe("Blue, estimated cost this round, $0.09");
+    expect(costOf("red")).toHaveTextContent(/^0,04\s\$$/);
+    expect(costOf("blue")).toHaveTextContent(/^0,09\s\$$/);
+    expect(heard("blue")).toBe(
+      "Blue, coût estimé de cette manche, 0,09\u00a0$",
+    );
 
     advance(SAMPLE_PAUSE_MS);
-    expect(costOf("red")).toHaveTextContent(/^\$0\.00$/);
-    expect(costOf("blue")).toHaveTextContent(/^\$0\.00$/);
+    expect(costOf("red")).toHaveTextContent(/^0,00\s\$$/);
+    expect(costOf("blue")).toHaveTextContent(/^0,00\s\$$/);
     act(() => stop());
   });
 });

@@ -60,8 +60,8 @@ impl AgentStopped {
                 "the referee client cannot send requests: check REFEREE_URL"
             }
             Self::Blue(BlueError::Model(_)) => {
-                "Blue's model cannot be used: check ANTHROPIC_API_KEY, BLUE_MODEL and the credits \
-                 of the key"
+                "Blue's model cannot be used: check ANTHROPIC_API_KEY, the model of the tournament \
+                 (BLUE_MODEL when it names none) and the credits of the key"
             }
             Self::Blue(BlueError::Prompt(_)) => {
                 "Blue's prompt cannot be rendered: check its variables"

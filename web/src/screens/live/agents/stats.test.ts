@@ -64,14 +64,14 @@ describe("agent card numbers", () => {
 
   it("write counts with thousands separators", () => {
     expect(formatCount(0)).toBe("0");
-    expect(formatCount(12345)).toBe("12,345");
-    expect(formatCount(1234567)).toBe("1,234,567");
+    expect(formatCount(12345)).toBe("12\u202f345");
+    expect(formatCount(1234567)).toBe("1\u202f234\u202f567");
   });
 
   it("write a duration in seconds under a minute, in minutes from there", () => {
-    expect(formatDuration(0)).toBe("0.0 s");
-    expect(formatDuration(3100)).toBe("3.1 s");
-    expect(formatDuration(59_940)).toBe("59.9 s");
+    expect(formatDuration(0)).toBe("0,0 s");
+    expect(formatDuration(3100)).toBe("3,1 s");
+    expect(formatDuration(59_940)).toBe("59,9 s");
     expect(formatDuration(59_960)).toBe("1 min 00 s");
     expect(formatDuration(65_000)).toBe("1 min 05 s");
     expect(formatDuration(754_000)).toBe("12 min 34 s");

@@ -116,9 +116,9 @@ describe("referenceOf", () => {
 describe("tabLabels", () => {
   it("labels the three matchups of the evaluation as the design does", () => {
     expect(tabLabels(evaluation.matchups)).toEqual([
-      "Red AI vs Blue AI",
-      "Blue AI vs runbook",
-      "Red AI vs random",
+      "Red IA contre Blue IA",
+      "Blue IA contre runbook",
+      "Red IA contre aléatoire",
     ]);
   });
 
@@ -131,10 +131,12 @@ describe("tabLabels", () => {
     });
 
     expect(tabLabels([randomVsRunbook])).toEqual([
-      "Random Red vs Blue runbook",
+      "Red aléatoire contre Blue runbook",
     ]);
     expect(tabLabels([named])).toEqual(["Baselines only"]);
-    expect(playersLabel(aiVsAi.tournament.config)).toBe("Red AI vs Blue AI");
+    expect(playersLabel(aiVsAi.tournament.config)).toBe(
+      "Red IA contre Blue IA",
+    );
   });
 
   it("falls back on the names when a shape appears twice, and numbers what still reads the same", () => {
@@ -159,11 +161,11 @@ describe("tabLabels", () => {
     expect(tabLabels([opus, haiku, aiVsRunbook])).toEqual([
       "Opus defends",
       "Haiku defends",
-      "Blue AI vs runbook",
+      "Blue IA contre runbook",
     ]);
     expect(tabLabels([aiVsAi, unnamed])).toEqual([
-      "Red AI vs Blue AI",
-      "Red AI vs Blue AI (2)",
+      "Red IA contre Blue IA",
+      "Red IA contre Blue IA (2)",
     ]);
   });
 });
@@ -173,8 +175,8 @@ describe("matchupTabs", () => {
     const tabs = matchupTabs(sampleResults);
 
     expect(tabs.map((tab) => [tab.id, tab.label, tab.running])).toEqual([
-      [SAMPLE_RUNBOOK, "Blue AI vs runbook", false],
-      [SAMPLE_AI, "Red AI vs Blue AI", true],
+      [SAMPLE_RUNBOOK, "Blue IA contre runbook", false],
+      [SAMPLE_AI, "Red IA contre Blue IA", true],
     ]);
   });
 
@@ -184,10 +186,10 @@ describe("matchupTabs", () => {
     );
 
     expect(tabs.map((tab) => tab.question)).toEqual([
-      "The main match: who gets the upper hand when both sides are AIs?",
-      "Does the AI on defence do better than a fixed-rule script?",
-      "Does the AI on attack do more damage than chance?",
-      "How did Blue hold up in this matchup?",
+      "Le match principal : qui prend le dessus quand les deux camps sont des IA ?",
+      "L'IA en défense fait-elle mieux qu'un script à règles fixes ?",
+      "L'IA en attaque fait-elle plus de dégâts que le hasard ?",
+      "Comment Blue a-t-il tenu dans cette confrontation ?",
     ]);
   });
 
@@ -195,7 +197,7 @@ describe("matchupTabs", () => {
     const tab = tabOf(matchupTabs(evaluation), IDS.runbook);
 
     expect(tab.comparison).toBe("defence");
-    expect(tab.a).toEqual({ label: "Blue AI", matchup: aiVsAi });
+    expect(tab.a).toEqual({ label: "Blue IA", matchup: aiVsAi });
     expect(tab.b).toEqual({ label: "Blue runbook", matchup: aiVsRunbook });
   });
 
@@ -203,8 +205,11 @@ describe("matchupTabs", () => {
     const tab = tabOf(matchupTabs(evaluation), IDS.random);
 
     expect(tab.comparison).toBe("attack");
-    expect(tab.a).toEqual({ label: "Against random Red", matchup: randomVsAi });
-    expect(tab.b).toEqual({ label: "Against Red AI", matchup: aiVsAi });
+    expect(tab.a).toEqual({
+      label: "Face au Red aléatoire",
+      matchup: randomVsAi,
+    });
+    expect(tab.b).toEqual({ label: "Face à Red IA", matchup: aiVsAi });
   });
 
   it("shows the main match and the matchups without reference alone", () => {
@@ -214,7 +219,7 @@ describe("matchupTabs", () => {
     const main = tabOf(matchupTabs(evaluation), IDS.ai);
 
     expect(main.comparison).toBe("single");
-    expect(main.a).toEqual({ label: "Blue AI", matchup: aiVsAi });
+    expect(main.a).toEqual({ label: "Blue IA", matchup: aiVsAi });
     expect(main.b).toBeNull();
     expect(main.unmatched).toBeNull();
     expect(
@@ -380,7 +385,7 @@ describe("statusesOf", () => {
       {
         id: SAMPLE_AI,
         status: "running",
-        label: "Red AI vs Blue AI",
+        label: "Red IA contre Blue IA",
         finished: 2,
         total: 20,
         reason: null,
@@ -403,7 +408,7 @@ describe("statusesOf", () => {
       {
         id: IDS.runbook,
         status: "stopped",
-        label: "Blue AI vs runbook",
+        label: "Blue IA contre runbook",
         finished: 7,
         total: 20,
         reason: "the target did not come back to green",

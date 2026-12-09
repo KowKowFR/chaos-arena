@@ -136,8 +136,8 @@ describe("roundMarkers", () => {
       diagnosis(75, "wrong", 1),
     ]);
 
-    expect(markerSentence(attack)).toBe("Attack applied at 00:08.");
-    expect(markerSentence(wrong)).toBe("Diagnosis 1 at 01:15: wrong.");
+    expect(markerSentence(attack)).toBe("Attaque appliquée à 00:08.");
+    expect(markerSentence(wrong)).toBe("Diagnostic 1 à 01:15 : faux.");
   });
 });
 
@@ -163,19 +163,19 @@ describe("describeChart", () => {
 
   it("says there is no round", () => {
     expect(describeChart(facts({ hasRound: false, originMs: null }))).toBe(
-      "No round in progress.",
+      "Aucune manche en cours.",
     );
   });
 
   it("says no sample was received yet", () => {
     expect(describeChart(facts())).toBe(
-      "No latency sample received yet. No attack yet. No diagnosis yet.",
+      "Aucune mesure de latence reçue pour l'instant. Pas encore d'attaque. Pas encore de diagnostic.",
     );
   });
 
   it("gives the latest value alone when there is nothing to compare it with", () => {
     expect(describeChart(facts({ points: series(120) }))).toBe(
-      "Latest p95: 120 ms. No attack yet. No diagnosis yet. Logarithmic scale from 1 ms to 10 s.",
+      "Dernier p95 : 120 ms. Pas encore d'attaque. Pas encore de diagnostic. Échelle logarithmique de 1 ms à 10 s.",
     );
   });
 
@@ -191,19 +191,19 @@ describe("describeChart", () => {
     );
 
     expect(description).toBe(
-      "Latest p95: 660 ms, rising from 120 ms 6 s earlier. " +
-        "Attack applied at 00:03. " +
-        "Diagnosis 1 at 00:30: partial. Diagnosis 2 at 00:56: correct. " +
-        "Logarithmic scale from 1 ms to 10 s.",
+      "Dernier p95 : 660 ms, en hausse par rapport aux 120 ms d'il y a 6 s. " +
+        "Attaque appliquée à 00:03. " +
+        "Diagnostic 1 à 00:30 : partiel. Diagnostic 2 à 00:56 : correct. " +
+        "Échelle logarithmique de 1 ms à 10 s.",
     );
   });
 
   it("says a value is steady, and falling when it comes back down", () => {
     expect(describeChart(facts({ points: series(120, 124) }))).toContain(
-      "Latest p95: 124 ms, steady over the last 2 s.",
+      "Dernier p95 : 124 ms, stable depuis 2 s.",
     );
     expect(describeChart(facts({ points: series(640, 300, 118) }))).toContain(
-      "Latest p95: 118 ms, falling from 640 ms 4 s earlier.",
+      "Dernier p95 : 118 ms, en baisse par rapport aux 640 ms d'il y a 4 s.",
     );
   });
 
@@ -211,7 +211,7 @@ describe("describeChart", () => {
     expect(
       describeChart(facts({ points: series(120, 640, null, null) })),
     ).toContain(
-      "The latest sample has no value: the gateway reported none. Last value: 640 ms at 00:02.",
+      "La dernière mesure n'a pas de valeur : la gateway n'en a remonté aucune. Dernière valeur : 640 ms à 00:02.",
     );
   });
 
@@ -220,21 +220,21 @@ describe("describeChart", () => {
 
     expect(describeChart(facts({ points }))).not.toContain("threshold");
     expect(describeChart(facts({ points, thresholdMs: 300 }))).toContain(
-      "Above the SLO threshold of 300 ms.",
+      "Au-dessus du seuil SLO de 300 ms.",
     );
     expect(
       describeChart(facts({ points: series(660, 120), thresholdMs: 300 })),
-    ).toContain("Within the SLO threshold of 300 ms.");
+    ).toContain("Sous le seuil SLO de 300 ms.");
   });
 
   it("says when the round is over and when the connection is lost", () => {
     const points = series(120);
 
     expect(describeChart(facts({ points, over: true }))).toContain(
-      "The round is over.",
+      "La manche est terminée.",
     );
     expect(describeChart(facts({ points, stale: true }))).toContain(
-      "No connection to the referee: this is the last state received.",
+      "Pas de connexion à l'arbitre : voici le dernier état reçu.",
     );
   });
 });

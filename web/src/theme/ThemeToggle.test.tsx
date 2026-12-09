@@ -19,7 +19,7 @@ describe("ThemeToggle", () => {
   it("is a button named after the dark theme, not pressed in light", () => {
     render(<ThemeToggle />);
 
-    const toggle = screen.getByRole("button", { name: "Dark theme" });
+    const toggle = screen.getByRole("button", { name: "Thème sombre" });
     expect(toggle).toHaveAttribute("type", "button");
     expect(toggle).toHaveAttribute("aria-pressed", "false");
   });
@@ -29,15 +29,14 @@ describe("ThemeToggle", () => {
 
     render(<ThemeToggle />);
 
-    expect(screen.getByRole("button", { name: "Dark theme" })).toHaveAttribute(
-      "aria-pressed",
-      "true",
-    );
+    expect(
+      screen.getByRole("button", { name: "Thème sombre" }),
+    ).toHaveAttribute("aria-pressed", "true");
   });
 
   it("flips the theme and persists the choice on each click", () => {
     render(<ThemeToggle />);
-    const toggle = screen.getByRole("button", { name: "Dark theme" });
+    const toggle = screen.getByRole("button", { name: "Thème sombre" });
 
     fireEvent.click(toggle);
     expect(toggle).toHaveAttribute("aria-pressed", "true");
@@ -54,7 +53,7 @@ describe("ThemeToggle", () => {
     const system = fakeSystemTheme("dark");
     const stopSync = initTheme();
     render(<ThemeToggle />);
-    const toggle = screen.getByRole("button", { name: "Dark theme" });
+    const toggle = screen.getByRole("button", { name: "Thème sombre" });
     expect(toggle).toHaveAttribute("aria-pressed", "true");
 
     act(() => system.change("light"));
@@ -70,7 +69,7 @@ describe("ThemeToggle", () => {
   it("labelled: names the theme the click leads to, without a pressed state", () => {
     render(<ThemeToggle labelled />);
 
-    const toggle = screen.getByRole("button", { name: "Dark mode" });
+    const toggle = screen.getByRole("button", { name: "Mode sombre" });
     expect(toggle).toHaveAttribute("type", "button");
     expect(toggle).not.toHaveAttribute("aria-pressed");
 
@@ -79,7 +78,7 @@ describe("ThemeToggle", () => {
     expect(root).toHaveClass("dark");
     expect(window.localStorage.getItem(THEME_STORAGE_KEY)).toBe("dark");
     expect(
-      screen.getByRole("button", { name: "Light mode" }),
+      screen.getByRole("button", { name: "Mode clair" }),
     ).toBeInTheDocument();
   });
 });

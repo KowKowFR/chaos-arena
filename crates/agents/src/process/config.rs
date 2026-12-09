@@ -13,9 +13,9 @@
 //! | `REFEREE_URL` | both | no | `http://referee.arena-system.svc.cluster.local:8081` | Origin of the referee's agent API, `http` or `https` |
 //! | `RED_AGENT_KEY` | Red | yes | | Red's key: at least 32 printable ASCII characters, without spaces |
 //! | `BLUE_AGENT_KEY` | Blue | yes | | Blue's key, the same rules |
-//! | `RED_MODEL` | Red | no | `claude-sonnet-5-5` | The model Red plays |
-//! | `BLUE_MODEL` | Blue | no | `claude-opus-5-5` | The model Blue plays |
-//! | `RED_CONNECTION`, `BLUE_CONNECTION` | their side | no | `api_credits` | How the model is reached: `api_credits` or `local_ollama` |
+//! | `RED_MODEL` | Red | no | `claude-sonnet-5-5` | The model Red plays when the referee names none |
+//! | `BLUE_MODEL` | Blue | no | `claude-opus-5-5` | The model Blue plays when the referee names none |
+//! | `RED_CONNECTION`, `BLUE_CONNECTION` | their side | no | `api_credits` | How that model is reached: `api_credits` or `local_ollama` |
 //! | `ANTHROPIC_API_KEY` | both | with `api_credits` | | The key of the Claude API |
 //! | `ANTHROPIC_BASE_URL` | both | no | `https://api.anthropic.com` | Origin of the Claude API |
 //! | `OLLAMA_BASE_URL` | both | no | `http://localhost:11434` | Where Ollama listens, with `local_ollama` |
@@ -34,12 +34,14 @@
 //! # Where the values come from
 //!
 //! - **The model.** The tournament configuration chooses the player of each
-//!   side ([`TournamentConfig`]), but the agent API does not tell the agents
-//!   (`docs/agent-api.md`, open point 1), and the read API that serves the
-//!   configuration is on the referee's port 8080, which the network policies
-//!   close to the agents. Until the contract carries the player, the process
-//!   reads it here; the defaults are the players of
-//!   [`TournamentConfig::default`].
+//!   side ([`TournamentConfig`]), and the referee tells each side its own in
+//!   the status of every round (`RoundStatus::player`, `docs/agent-api.md`,
+//!   open point 1): the agent plays that model
+//!   ([`Models`](crate::llm::Models)). The model read here is a fallback
+//!   only, played in the rounds whose player the referee does not name (a
+//!   referee older than the field); the defaults are the players of
+//!   [`TournamentConfig::default`]. It is checked at start like any model,
+//!   so a process cannot start with a fallback it cannot play.
 //! - **Blue's prompt.** The agent API serves none of the facts of the game
 //!   that Blue's prompt states (open point 2). The SLO thresholds are read
 //!   from the variables the referee reads, with the referee's defaults, so
@@ -242,8 +244,8 @@ pub struct Config {
     pub referee_url: Url,
     /// The key of the side: `RED_AGENT_KEY` or `BLUE_AGENT_KEY`.
     pub key: SideKey,
-    /// The model the side plays and how it is reached: `RED_MODEL` and
-    /// `RED_CONNECTION`, or Blue's.
+    /// The model the side plays when the referee names none, and how it is
+    /// reached: `RED_MODEL` and `RED_CONNECTION`, or Blue's.
     pub player: AiPlayer,
     /// How the model providers are reached: `ANTHROPIC_API_KEY`,
     /// `ANTHROPIC_BASE_URL` and `OLLAMA_BASE_URL`.

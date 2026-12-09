@@ -32,7 +32,7 @@ describe("stepStatement", () => {
   it("says that nothing was written before a step", () => {
     expect(stepStatement(callStep(10, "pods"), sheet)).toEqual({
       kind: "none",
-      text: "Nothing was written before this step.",
+      text: "Rien n'a été écrit avant cette étape.",
     });
     expect(
       stepStatement({ ...callStep(10, "pods"), reasoning: " \n " }, sheet),
@@ -42,24 +42,24 @@ describe("stepStatement", () => {
   it.each<[RoundOutcome, string]>([
     [
       "recovered",
-      "Blue's diagnosis was correct and the SLOs came back to green.",
+      "Le diagnostic de Blue était correct et les SLO sont revenus au vert.",
     ],
     [
       "open_timed_out",
-      "The target was not calm in time, so no attack was applied.",
+      "La cible n'a pas été calme à temps, donc aucune attaque n'a été appliquée.",
     ],
-    ["attack_timed_out", "Red applied no attack in time."],
+    ["attack_timed_out", "Red n'a appliqué aucune attaque à temps."],
     [
       "in_progress_timed_out",
-      "Time ran out before Blue gave a correct diagnosis.",
+      "Le temps s'est écoulé avant que Blue ne rende un diagnostic correct.",
     ],
     [
       "recovering_timed_out",
-      "Blue's diagnosis was correct, but the SLOs stayed red until the end.",
+      "Le diagnostic de Blue était correct, mais les SLO sont restés au rouge jusqu'à la fin.",
     ],
     [
       "stopped",
-      "The tournament was stopped while this round was played: the round ended there, without a winner, and its fault was removed.",
+      "Le tournoi a été arrêté pendant cette manche : elle s'est terminée là, sans vainqueur, et sa panne a été retirée.",
     ],
   ])("states the ruling of a round that ended %s", (outcome, ruling) => {
     expect(stepStatement(finishedStep(300, outcome), null)).toEqual({
@@ -73,7 +73,7 @@ describe("stepStatement", () => {
       stepStatement(finishedStep(364, "in_progress_timed_out"), sheet),
     ).toEqual({
       kind: "ruling",
-      text: "Time ran out before Blue gave a correct diagnosis. Red's answer sheet: Packet loss on notifier.",
+      text: "Le temps s'est écoulé avant que Blue ne rende un diagnostic correct. Le corrigé de Red : Perte de paquets sur notifier.",
     });
   });
 
@@ -81,7 +81,7 @@ describe("stepStatement", () => {
     const step = { ...finishedStep(300, "recovered"), outcome: "paused" };
 
     expect(stepStatement(step as never, { kind: "", target: "tasks" })).toEqual(
-      { kind: "ruling", text: "The round is over." },
+      { kind: "ruling", text: "La manche est terminée." },
     );
   });
 });

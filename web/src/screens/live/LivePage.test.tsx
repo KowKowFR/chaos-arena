@@ -32,7 +32,7 @@ import stripStyles from "./rounds/RoundsStrip.module.css";
  */
 async function openLive(path = "/live") {
   renderApp(path);
-  await screen.findByRole("heading", { level: 1, name: "Live" });
+  await screen.findByRole("heading", { level: 1, name: "En direct" });
   // The heading can be found before the effects of the screen have run:
   // let them open the stream.
   await act(async () => {});
@@ -91,7 +91,8 @@ function pastRound(
 /** The screen, without the sidebar around it. */
 const page = () => within(screen.getByRole("main"));
 const status = () => page().getByRole("status");
-const timeline = () => screen.getByRole("list", { name: "Round phases" });
+const timeline = () =>
+  screen.getByRole("list", { name: "Phases de la manche" });
 /** What each segment of the timeline says, in order. */
 const segments = () =>
   within(timeline())
@@ -101,8 +102,9 @@ const currentSegment = () =>
   within(timeline())
     .getAllByRole("listitem")
     .filter((item) => item.getAttribute("aria-current") === "step");
-const roundClock = () => screen.getByRole("timer", { name: "Round clock" });
-const strip = () => screen.getByRole("region", { name: /^Rounds/ });
+const roundClock = () =>
+  screen.getByRole("timer", { name: "Chrono de la manche" });
+const strip = () => screen.getByRole("region", { name: /^Manches/ });
 const cells = () =>
   within(strip())
     .getAllByRole("listitem")
@@ -110,15 +112,15 @@ const cells = () =>
 const card = (name: string) => within(screen.getByRole("region", { name }));
 
 /** The 3D arena, alone in the row above the agent cards. */
-const ARENA = "Arena · the rack takes the leader's color";
+const ARENA = "Arène · la baie prend la couleur du meneur";
 
 const BLOCKS = [
-  "Red · attack",
-  "Blue · defence",
-  "p95 latency · gateway",
-  "Service traffic map",
+  "Red · attaque",
+  "Blue · défense",
+  "Latence p95 · gateway",
+  "Carte du trafic des services",
   ARENA,
-  "Claude usage",
+  "Consommation Claude",
 ];
 
 beforeEach(() => {
@@ -136,34 +138,40 @@ describe("LivePage, before anything is received", () => {
     await openLive();
 
     expect(status()).toHaveTextContent(
-      "Connecting…Opening the stream of the referee.",
+      "Connexion…Ouverture du flux de l'arbitre.",
     );
-    expect(screen.getByText("No round yet")).toBeInTheDocument();
+    expect(
+      screen.getByText("Aucune manche pour l'instant"),
+    ).toBeInTheDocument();
     expect(roundClock()).toHaveTextContent("--:--");
-    expect(roundClock()).toHaveTextContent("not started");
-    expect(timeline()).toHaveAccessibleDescription("No round in progress.");
+    expect(roundClock()).toHaveTextContent("pas démarrée");
+    expect(timeline()).toHaveAccessibleDescription("Aucune manche en cours.");
     expect(segments()).toEqual([
-      "Calm, not reached yet",
-      "Attack, not reached yet",
-      "Detection, not reached yet",
-      "Repair, not reached yet",
-      "Back to green, not reached yet",
-      "Reveal, not reached yet",
+      "Calme, pas encore atteinte",
+      "Attaque, pas encore atteinte",
+      "Détection, pas encore atteinte",
+      "Réparation, pas encore atteinte",
+      "Retour au vert, pas encore atteinte",
+      "Révélation, pas encore atteinte",
     ]);
     expect(currentSegment()).toHaveLength(0);
-    expect(within(strip()).getByText("No round played yet.")).toBeVisible();
-    expect(within(strip()).queryByRole("listitem")).not.toBeInTheDocument();
-    expect(screen.queryByText("Red's answer sheet")).not.toBeInTheDocument();
-    expect(card("Red · attack").getByText("no score yet")).toBeInTheDocument();
     expect(
-      card("Blue · defence").getByText("no score yet"),
+      within(strip()).getByText("Aucune manche jouée pour l'instant."),
+    ).toBeVisible();
+    expect(within(strip()).queryByRole("listitem")).not.toBeInTheDocument();
+    expect(screen.queryByText("Le corrigé de Red")).not.toBeInTheDocument();
+    expect(
+      card("Red · attaque").getByText("pas encore de score"),
+    ).toBeInTheDocument();
+    expect(
+      card("Blue · défense").getByText("pas encore de score"),
     ).toBeInTheDocument();
     // Nothing of the mockup's sample round.
     const content = screen.getByRole("main").textContent;
-    for (const sample of ["Round 07", "538", "412", "/ 20", "of 10:00"]) {
+    for (const sample of ["Manche 07", "538", "412", "/ 20", "sur 10:00"]) {
       expect(content).not.toContain(sample);
     }
-    expect(page().queryByText("Sample data")).not.toBeInTheDocument();
+    expect(page().queryByText("Données d'exemple")).not.toBeInTheDocument();
   });
 
   it("waits for a round once connected", async () => {
@@ -172,9 +180,11 @@ describe("LivePage, before anything is received", () => {
     connect();
 
     expect(status()).toHaveTextContent(
-      "WaitingConnected. No round has been opened yet.",
+      "En attenteConnecté. Aucune manche n'a encore été ouverte.",
     );
-    expect(screen.getByText("No round yet")).toBeInTheDocument();
+    expect(
+      screen.getByText("Aucune manche pour l'instant"),
+    ).toBeInTheDocument();
   });
 
   it("says so when the referee cannot be reached", async () => {
@@ -183,7 +193,7 @@ describe("LivePage, before anything is received", () => {
     act(() => FakeEventSource.latest.failWithHttpError());
 
     expect(status()).toHaveTextContent(
-      /^Reconnecting…No connection to the referee\. Retrying\.$/,
+      /^Reconnexion…Pas de connexion à l'arbitre\. Nouvelle tentative en cours\.$/,
     );
     expect(roundClock()).toHaveTextContent("--:--");
   });
@@ -202,8 +212,8 @@ describe("LivePage, while a round is played", () => {
 
     receive(opened(1));
 
-    expect(screen.getByText("Round 07")).toBeInTheDocument();
-    expect(status()).toHaveTextContent(/^Live$/);
+    expect(screen.getByText("Manche 07")).toBeInTheDocument();
+    expect(status()).toHaveTextContent(/^En direct$/);
     expect(status().querySelector(".ca-live")).toHaveAttribute(
       "aria-hidden",
       "true",
@@ -216,20 +226,20 @@ describe("LivePage, while a round is played", () => {
 
     receive(opened(1));
     expect(timeline()).toHaveAccessibleDescription(
-      "Current phase: Calm, 1 of 6.",
+      "Phase en cours : Calme, 1 sur 6.",
     );
-    expect(segments()[0]).toBe("Calm, current phase");
+    expect(segments()[0]).toBe("Calme, phase en cours");
     expect(currentSegment()).toHaveLength(1);
     expect(currentSegment()[0]).toHaveClass(timelineStyles.current);
 
     receive(phase(2, "attack"));
     expect(timeline()).toHaveAccessibleDescription(
-      "Current phase: Attack, 2 of 6.",
+      "Phase en cours : Attaque, 2 sur 6.",
     );
     expect(segments().slice(0, 3)).toEqual([
-      "Calm, done",
-      "Attack, current phase",
-      "Detection, not reached yet",
+      "Calme, terminée",
+      "Attaque, phase en cours",
+      "Détection, pas encore atteinte",
     ]);
     expect(within(timeline()).getAllByRole("listitem")[0]).toHaveClass(
       timelineStyles.done,
@@ -237,26 +247,26 @@ describe("LivePage, while a round is played", () => {
 
     receive(attack(3), phase(4, "in_progress"));
     expect(timeline()).toHaveAccessibleDescription(
-      "Current phase: Detection, 3 of 6.",
+      "Phase en cours : Détection, 3 sur 6.",
     );
 
     receive(phase(20, "recovering"));
     expect(timeline()).toHaveAccessibleDescription(
-      "Current phase: Back to green, 5 of 6.",
+      "Phase en cours : Retour au vert, 5 sur 6.",
     );
-    expect(segments()[3]).toBe("Repair, done");
+    expect(segments()[3]).toBe("Réparation, terminée");
 
     receive(finished(30));
     expect(timeline()).toHaveAccessibleDescription(
-      "Current phase: Reveal, 6 of 6.",
+      "Phase en cours : Révélation, 6 sur 6.",
     );
     expect(segments()).toEqual([
-      "Calm, done",
-      "Attack, done",
-      "Detection, done",
-      "Repair, done",
-      "Back to green, done",
-      "Reveal, current phase",
+      "Calme, terminée",
+      "Attaque, terminée",
+      "Détection, terminée",
+      "Réparation, terminée",
+      "Retour au vert, terminée",
+      "Révélation, phase en cours",
     ]);
   });
 
@@ -268,17 +278,17 @@ describe("LivePage, while a round is played", () => {
     receive(toolCall(4, "call-4"), toolResult(5, "call-4"));
     receive(blueCall(6, "promql"), toolCall(7, "call-7", "blue", true));
     expect(timeline()).toHaveAccessibleDescription(
-      "Current phase: Detection, 3 of 6.",
+      "Phase en cours : Détection, 3 sur 6.",
     );
 
     receive(blueCall(8, "restart"));
     expect(timeline()).toHaveAccessibleDescription(
-      "Current phase: Repair, 4 of 6.",
+      "Phase en cours : Réparation, 4 sur 6.",
     );
     expect(segments().slice(2, 5)).toEqual([
-      "Detection, done",
-      "Repair, current phase",
-      "Back to green, not reached yet",
+      "Détection, terminée",
+      "Réparation, phase en cours",
+      "Retour au vert, pas encore atteinte",
     ]);
   });
 
@@ -290,7 +300,7 @@ describe("LivePage, while a round is played", () => {
     receive(blueCall(4, "declare"));
 
     expect(timeline()).toHaveAccessibleDescription(
-      "Current phase: Repair, 4 of 6.",
+      "Phase en cours : Réparation, 4 sur 6.",
     );
   });
 
@@ -300,7 +310,7 @@ describe("LivePage, while a round is played", () => {
 
     // Received one second after the round opened.
     receive(opened(1));
-    expect(roundClock()).toHaveTextContent("00:01elapsed");
+    expect(roundClock()).toHaveTextContent("00:01écoulé");
 
     advance(4000);
     expect(roundClock()).toHaveTextContent("00:05");
@@ -322,16 +332,16 @@ describe("LivePage, while a round is played", () => {
     connect();
 
     receive(opened(1), score(2, 20, 558));
-    expect(card("Red · attack").getByText("400")).toBeInTheDocument();
-    expect(card("Blue · defence").getByText("558")).toBeInTheDocument();
+    expect(card("Red · attaque").getByText("400")).toBeInTheDocument();
+    expect(card("Blue · défense").getByText("558")).toBeInTheDocument();
     expect(
-      card("Blue · defence").getByText("Blue, tournament score:"),
+      card("Blue · défense").getByText("Blue, score du tournoi :"),
     ).toBeInTheDocument();
 
     receive(score(3, 60, 598));
-    expect(card("Blue · defence").getByText("598")).toBeInTheDocument();
-    expect(card("Blue · defence").queryByText("558")).not.toBeInTheDocument();
-    expect(card("Red · attack").getByText("400")).toBeInTheDocument();
+    expect(card("Blue · défense").getByText("598")).toBeInTheDocument();
+    expect(card("Blue · défense").queryByText("558")).not.toBeInTheDocument();
+    expect(card("Red · attaque").getByText("400")).toBeInTheDocument();
   });
 
   it("keeps the round on screen and says so when the connection is lost", async () => {
@@ -341,14 +351,12 @@ describe("LivePage, while a round is played", () => {
 
     act(() => FakeEventSource.latest.drop());
 
-    expect(status()).toHaveTextContent("Reconnecting…");
-    expect(status()).toHaveTextContent(
-      "what you see is the last state received",
-    );
+    expect(status()).toHaveTextContent("Reconnexion…");
+    expect(status()).toHaveTextContent("vous voyez le dernier état reçu");
     expect(status().querySelector(".ca-live")).not.toBeInTheDocument();
-    expect(screen.getByText("Round 07")).toBeInTheDocument();
+    expect(screen.getByText("Manche 07")).toBeInTheDocument();
     expect(timeline()).toHaveAccessibleDescription(
-      "Current phase: Attack, 2 of 6.",
+      "Phase en cours : Attaque, 2 sur 6.",
     );
     // The round goes on at the referee: so does its clock.
     advance(3000);
@@ -367,7 +375,9 @@ describe("LivePage, when the round is over", () => {
     receive(finished(461));
 
     expect(roundClock()).toHaveTextContent("07:41");
-    expect(status()).toHaveTextContent("Round overWaiting for the next round.");
+    expect(status()).toHaveTextContent(
+      "Manche terminéeEn attente de la manche suivante.",
+    );
     advance(120_000);
     expect(roundClock()).toHaveTextContent("07:41");
   });
@@ -377,48 +387,48 @@ describe("LivePage, when the round is over", () => {
       "the calm",
       [],
       [
-        "Calm, done",
-        "Attack, skipped",
-        "Detection, skipped",
-        "Repair, skipped",
-        "Back to green, skipped",
-        "Reveal, current phase",
+        "Calme, terminée",
+        "Attaque, sautée",
+        "Détection, sautée",
+        "Réparation, sautée",
+        "Retour au vert, sautée",
+        "Révélation, phase en cours",
       ],
     ],
     [
       "Red's turn",
       [phase(2, "attack")],
       [
-        "Calm, done",
-        "Attack, done",
-        "Detection, skipped",
-        "Repair, skipped",
-        "Back to green, skipped",
-        "Reveal, current phase",
+        "Calme, terminée",
+        "Attaque, terminée",
+        "Détection, sautée",
+        "Réparation, sautée",
+        "Retour au vert, sautée",
+        "Révélation, phase en cours",
       ],
     ],
     [
       "Blue's investigation",
       [phase(2, "attack"), phase(3, "in_progress"), blueCall(4, "logs")],
       [
-        "Calm, done",
-        "Attack, done",
-        "Detection, done",
-        "Repair, skipped",
-        "Back to green, skipped",
-        "Reveal, current phase",
+        "Calme, terminée",
+        "Attaque, terminée",
+        "Détection, terminée",
+        "Réparation, sautée",
+        "Retour au vert, sautée",
+        "Révélation, phase en cours",
       ],
     ],
     [
       "Blue's repair",
       [phase(2, "attack"), phase(3, "in_progress"), blueCall(4, "rollback")],
       [
-        "Calm, done",
-        "Attack, done",
-        "Detection, done",
-        "Repair, done",
-        "Back to green, skipped",
-        "Reveal, current phase",
+        "Calme, terminée",
+        "Attaque, terminée",
+        "Détection, terminée",
+        "Réparation, terminée",
+        "Retour au vert, sautée",
+        "Révélation, phase en cours",
       ],
     ],
     [
@@ -430,12 +440,12 @@ describe("LivePage, when the round is over", () => {
         phase(5, "recovering"),
       ],
       [
-        "Calm, done",
-        "Attack, done",
-        "Detection, done",
-        "Repair, done",
-        "Back to green, done",
-        "Reveal, current phase",
+        "Calme, terminée",
+        "Attaque, terminée",
+        "Détection, terminée",
+        "Réparation, terminée",
+        "Retour au vert, terminée",
+        "Révélation, phase en cours",
       ],
     ],
   ])(
@@ -450,11 +460,11 @@ describe("LivePage, when the round is over", () => {
 
       expect(segments()).toEqual(expected);
       expect(timeline()).toHaveAccessibleDescription(
-        "Current phase: Reveal, 6 of 6.",
+        "Phase en cours : Révélation, 6 sur 6.",
       );
       const skipped = within(timeline())
         .getAllByRole("listitem")
-        .filter((item) => item.textContent.endsWith("skipped"));
+        .filter((item) => item.textContent.endsWith("sautée"));
       for (const item of skipped) {
         expect(item).toHaveClass(timelineStyles.skipped);
       }
@@ -477,10 +487,10 @@ describe("LivePage, when the round is over", () => {
       ),
     );
 
-    expect(screen.getByText("Round 08")).toBeInTheDocument();
-    expect(status()).toHaveTextContent(/^Live$/);
+    expect(screen.getByText("Manche 08")).toBeInTheDocument();
+    expect(status()).toHaveTextContent(/^En direct$/);
     expect(timeline()).toHaveAccessibleDescription(
-      "Current phase: Calm, 1 of 6.",
+      "Phase en cours : Calme, 1 sur 6.",
     );
     expect(roundClock()).toHaveTextContent("00:00");
     advance(2000);
@@ -501,21 +511,21 @@ describe("LivePage, the rounds strip", () => {
     );
 
     expect(cells()).toEqual([
-      "Round 1: won by Blue",
-      "Round 2: won by Red",
-      "Round 3: no winner",
-      "Round 4: in progress",
+      "Manche 1 : gagnée par Blue",
+      "Manche 2 : gagnée par Red",
+      "Manche 3 : sans vainqueur",
+      "Manche 4 : en cours",
     ]);
     const items = within(strip()).getAllByRole("listitem");
     expect(items[0]).toHaveClass(stripStyles.blue);
     expect(items[1]).toHaveClass(stripStyles.red);
-    expect(items[0]).toHaveAttribute("title", "Round 1: won by Blue");
+    expect(items[0]).toHaveAttribute("title", "Manche 1 : gagnée par Blue");
     // The round in flight pulses; the others do not.
     expect(items[3]).toHaveClass(stripStyles.playing, "ca-live");
     expect(items[3]).toHaveAttribute("aria-current", "step");
     expect(items[0]).not.toHaveClass("ca-live");
     expect(
-      within(strip()).getByRole("heading", { name: "Rounds · Blue 1, Red 1" }),
+      within(strip()).getByRole("heading", { name: "Manches · Blue 1, Red 1" }),
     ).toBeInTheDocument();
   });
 
@@ -527,11 +537,11 @@ describe("LivePage, the rounds strip", () => {
     receive(finished(2, ROUND_7, 1));
 
     const [cell] = within(strip()).getAllByRole("listitem");
-    expect(cell).toHaveTextContent("Round 1: won by Red");
+    expect(cell).toHaveTextContent("Manche 1 : gagnée par Red");
     expect(cell).toHaveClass(stripStyles.red);
     expect(cell).not.toHaveClass("ca-live");
     expect(
-      within(strip()).getByRole("heading", { name: "Rounds · Blue 0, Red 1" }),
+      within(strip()).getByRole("heading", { name: "Manches · Blue 0, Red 1" }),
     ).toBeInTheDocument();
   });
 
@@ -543,19 +553,19 @@ describe("LivePage, the rounds strip", () => {
     receive(opened(1));
 
     expect(cells()).toEqual([
-      "Round 1: result not loaded",
-      "Round 2: result not loaded",
-      "Round 3: result not loaded",
-      "Round 4: result not loaded",
-      "Round 5: result not loaded",
-      "Round 6: result not loaded",
-      "Round 7: in progress",
+      "Manche 1 : résultat non chargé",
+      "Manche 2 : résultat non chargé",
+      "Manche 3 : résultat non chargé",
+      "Manche 4 : résultat non chargé",
+      "Manche 5 : résultat non chargé",
+      "Manche 6 : résultat non chargé",
+      "Manche 7 : en cours",
     ]);
     expect(within(strip()).getAllByRole("listitem")[0]).toHaveClass(
       stripStyles.unknown,
     );
     expect(
-      within(strip()).getByRole("heading", { name: "Rounds" }),
+      within(strip()).getByRole("heading", { name: "Manches" }),
     ).toBeInTheDocument();
   });
 
@@ -586,7 +596,7 @@ describe("LivePage, Red's answer sheet", () => {
    */
   const SECRETS = [
     "network_latency",
-    "Network latency",
+    "Latence réseau",
     "Blue missed two network faults",
   ];
   /**
@@ -599,7 +609,7 @@ describe("LivePage, Red's answer sheet", () => {
   /** The page as HTML, without the service traffic map. */
   function withoutTrafficMap(): string {
     const label = screen
-      .getByRole("region", { name: "Service traffic map" })
+      .getByRole("region", { name: "Carte du trafic des services" })
       .getAttribute("aria-labelledby");
     const copy = document.body.cloneNode(true) as HTMLElement;
     const map = copy.querySelector(`[aria-labelledby="${label}"]`);
@@ -626,8 +636,8 @@ describe("LivePage, Red's answer sheet", () => {
     receive(opened(1), phase(2, "attack"), attack(3), phase(4, "in_progress"));
 
     const sheet = within(strip());
-    expect(sheet.getByText("Red's answer sheet")).toBeInTheDocument();
-    expect(sheet.getByText("hidden")).toHaveClass(stripStyles.masked);
+    expect(sheet.getByText("Le corrigé de Red")).toBeInTheDocument();
+    expect(sheet.getByText("masqué")).toHaveClass(stripStyles.masked);
     expectAttackHidden();
   });
 
@@ -636,15 +646,15 @@ describe("LivePage, Red's answer sheet", () => {
     connect();
     receive(opened(1), attack(2), phase(3, "in_progress"));
 
-    const reveal = within(strip()).getByRole("button", { name: "Reveal" });
+    const reveal = within(strip()).getByRole("button", { name: "Dévoiler" });
     expect(reveal).toBeDisabled();
     expect(
-      within(strip()).getByText("Revealed when the round is over."),
+      within(strip()).getByText("Dévoilé à la fin de la manche."),
     ).toBeInTheDocument();
 
     act(() => reveal.click());
 
-    expect(within(strip()).getByText("hidden")).toBeInTheDocument();
+    expect(within(strip()).getByText("masqué")).toBeInTheDocument();
     expectAttackHidden();
   });
 
@@ -652,15 +662,15 @@ describe("LivePage, Red's answer sheet", () => {
     await openLive();
     connect();
     receive(opened(1), attack(2), phase(3, "in_progress"));
-    const chip = within(strip()).getByText("hidden");
+    const chip = within(strip()).getByText("masqué");
 
     receive(finished(30));
 
     // The same element, so that the blur lifts instead of being replaced.
-    expect(chip).toHaveTextContent("Network latency · notifier");
+    expect(chip).toHaveTextContent("Latence réseau · notifier");
     expect(chip).not.toHaveClass(stripStyles.masked);
     expect(
-      within(strip()).queryByRole("button", { name: "Reveal" }),
+      within(strip()).queryByRole("button", { name: "Dévoiler" }),
     ).not.toBeInTheDocument();
   });
 
@@ -670,10 +680,10 @@ describe("LivePage, Red's answer sheet", () => {
 
     receive(opened(1), finished(2));
 
-    const chip = within(strip()).getByText("no attack recorded");
+    const chip = within(strip()).getByText("aucune attaque enregistrée");
     expect(chip).not.toHaveClass(stripStyles.masked);
     expect(
-      within(strip()).queryByRole("button", { name: "Reveal" }),
+      within(strip()).queryByRole("button", { name: "Dévoiler" }),
     ).not.toBeInTheDocument();
   });
 
@@ -682,14 +692,14 @@ describe("LivePage, Red's answer sheet", () => {
     connect();
     receive(opened(1), attack(2), finished(3));
     expect(
-      within(strip()).getByText("Network latency · notifier"),
+      within(strip()).getByText("Latence réseau · notifier"),
     ).toBeInTheDocument();
 
     receive(opened(4, ROUND_8, 8), attack(5, { roundId: ROUND_8 }));
 
-    expect(within(strip()).getByText("hidden")).toHaveClass(stripStyles.masked);
+    expect(within(strip()).getByText("masqué")).toHaveClass(stripStyles.masked);
     expect(
-      within(strip()).getByRole("button", { name: "Reveal" }),
+      within(strip()).getByRole("button", { name: "Dévoiler" }),
     ).toBeDisabled();
     expectAttackHidden();
   });
@@ -704,7 +714,7 @@ describe("LivePage, the blocks", () => {
       .map((region) => region.getAttribute("aria-labelledby"))
       .map((id) => document.getElementById(id ?? "")?.textContent);
 
-    expect(regions).toEqual([...BLOCKS, "Rounds"]);
+    expect(regions).toEqual([...BLOCKS, "Manches"]);
     for (const block of BLOCKS) {
       expect(
         card(block).getByRole("heading", { level: 2, name: block }),
@@ -718,11 +728,15 @@ describe("LivePage, the blocks", () => {
     const rowOf = (name: string) =>
       screen.getByRole("region", { name }).parentElement;
 
-    expect(rowOf("Red · attack")).toBe(rowOf("Blue · defence"));
-    expect(rowOf("p95 latency · gateway")).toBe(rowOf("Service traffic map"));
-    expect(rowOf(ARENA)).toBe(rowOf("Claude usage"));
-    expect(rowOf("Red · attack")).not.toBe(rowOf("Service traffic map"));
-    expect(rowOf("Service traffic map")).not.toBe(rowOf(ARENA));
+    expect(rowOf("Red · attaque")).toBe(rowOf("Blue · défense"));
+    expect(rowOf("Latence p95 · gateway")).toBe(
+      rowOf("Carte du trafic des services"),
+    );
+    expect(rowOf(ARENA)).toBe(rowOf("Consommation Claude"));
+    expect(rowOf("Red · attaque")).not.toBe(
+      rowOf("Carte du trafic des services"),
+    );
+    expect(rowOf("Carte du trafic des services")).not.toBe(rowOf(ARENA));
     // A block is the direct child of its row: the row sizes the card.
     for (const block of BLOCKS) {
       expect(rowOf(block)?.children).toHaveLength(2);
@@ -732,11 +746,11 @@ describe("LivePage, the blocks", () => {
   it("puts the agent cards, the main view, right under the header", async () => {
     await openLive();
 
-    const row = screen.getByRole("region", { name: "Red · attack" })
+    const row = screen.getByRole("region", { name: "Red · attaque" })
       .parentElement as HTMLElement;
 
     expect(row.previousElementSibling).toContainElement(
-      screen.getByRole("heading", { level: 1, name: "Live" }),
+      screen.getByRole("heading", { level: 1, name: "En direct" }),
     );
   });
 });
@@ -745,33 +759,33 @@ describe("LivePage, the sample round", () => {
   it("is off by default", async () => {
     await openLive();
 
-    expect(page().queryByText("Sample data")).not.toBeInTheDocument();
+    expect(page().queryByText("Données d'exemple")).not.toBeInTheDocument();
     expect(liveStore.getState().roundOrder).toEqual([]);
   });
 
   it("plays under a Sample data badge with ?demo=1", async () => {
     renderApp("/live?demo=1");
-    await screen.findByRole("heading", { level: 1, name: "Live" });
+    await screen.findByRole("heading", { level: 1, name: "En direct" });
     await act(async () => {});
 
-    expect(await screen.findByText("Round 07")).toBeInTheDocument();
-    expect(status()).toHaveTextContent("Live");
-    expect(status()).toHaveTextContent("Sample data");
+    expect(await screen.findByText("Manche 07")).toBeInTheDocument();
+    expect(status()).toHaveTextContent("En direct");
+    expect(status()).toHaveTextContent("Données d'exemple");
     expect(status()).toHaveTextContent(
-      "A sample round played in this browser, not by the referee.",
+      "Une manche d'exemple jouée dans ce navigateur, pas par l'arbitre.",
     );
     expect(cells().slice(-4)).toEqual([
-      "Round 4: won by Blue",
-      "Round 5: won by Red",
-      "Round 6: won by Blue",
-      "Round 7: in progress",
+      "Manche 4 : gagnée par Blue",
+      "Manche 5 : gagnée par Red",
+      "Manche 6 : gagnée par Blue",
+      "Manche 7 : en cours",
     ]);
   });
 
   it("ignores any other value of the parameter", async () => {
     await openLive("/live?demo=0");
 
-    expect(page().queryByText("Sample data")).not.toBeInTheDocument();
+    expect(page().queryByText("Données d'exemple")).not.toBeInTheDocument();
     expect(liveStore.getState().roundOrder).toEqual([]);
   });
 });

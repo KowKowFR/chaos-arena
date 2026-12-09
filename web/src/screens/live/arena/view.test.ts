@@ -123,7 +123,7 @@ describe("describeArena", () => {
 
   it("says who leads, how the rack looks, what each side does and the beacon", () => {
     expect(describe_({ active: { red: true, blue: false } })).toBe(
-      "Blue leads 538 to 412: the rack glows blue. Red is typing. Blue is resting. The service is healthy.",
+      "Blue mène 538 à 412 : la baie s'allume en bleu. Red tape au clavier. Blue se repose. Le service est sain.",
     );
     expect(
       describe_({
@@ -133,32 +133,32 @@ describe("describeArena", () => {
         started: { red: true, blue: true },
       }),
     ).toBe(
-      "Red leads 600 to 100: the rack glows red. Red is resting. Blue is typing. The attack has landed: a fault is active.",
+      "Red mène 600 à 100 : la baie s'allume en rouge. Red se repose. Blue tape au clavier. L'attaque a porté : une panne est active.",
     );
     expect(describe_({ phase: "recovering" })).toContain(
-      "The fault was found: the service is recovering.",
+      "La panne a été trouvée : le service se rétablit.",
     );
   });
 
   it("says when the round is over who cheers and who slumps", () => {
     expect(describe_({ phase: "finished", winner: "blue" })).toBe(
-      "Blue leads 538 to 412: the rack glows blue. Red slumps. Blue cheers. The service is healthy.",
+      "Blue mène 538 à 412 : la baie s'allume en bleu. Red s'effondre. Blue exulte. Le service est sain.",
     );
   });
 
   it("says when the sides are level, or have no score yet", () => {
     expect(describe_({ points: { red: 120, blue: 120 } })).toContain(
-      "Level at 120 points: the rack is neutral.",
+      "Égalité à 120 points : la baie est neutre.",
     );
     expect(describe_({ points: null })).toContain(
-      "No score yet: the rack is neutral.",
+      "Pas encore de score : la baie est neutre.",
     );
   });
 
   it("says only that there is no round, and the score, before the first one", () => {
     const view: ArenaView = arenaView(input({ round: null, points: null }));
     expect(describeArena(view)).toBe(
-      "No round in progress. No score yet: the rack is neutral.",
+      "Aucune manche en cours. Pas encore de score : la baie est neutre.",
     );
   });
 });

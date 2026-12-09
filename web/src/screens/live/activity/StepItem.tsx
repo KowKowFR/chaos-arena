@@ -60,7 +60,10 @@ function ScoreDelta({ delta }: { delta: Score }) {
   const moved = SIDES.filter((side) => delta[side] !== 0);
   return (
     <span className={styles.points}>
-      <VisuallyHidden>{t.pointsLabel}: </VisuallyHidden>
+      <VisuallyHidden>
+        {t.pointsLabel}
+        {messages.punctuation.colon}
+      </VisuallyHidden>
       {moved.map((side, index) => (
         <span key={side} className={styles[`${side}Points`]}>
           {index > 0 && <span aria-hidden="true"> · </span>}
@@ -75,7 +78,10 @@ function ScoreDelta({ delta }: { delta: Score }) {
 function Cost({ microUsd }: { microUsd: number }) {
   return (
     <span className={styles.cost} title={t.costLabel}>
-      <VisuallyHidden>{t.costLabel}: </VisuallyHidden>
+      <VisuallyHidden>
+        {t.costLabel}
+        {messages.punctuation.colon}
+      </VisuallyHidden>
       {formatUsd(microUsd)}
     </span>
   );
@@ -228,12 +234,18 @@ export const StepItem = memo(
         </div>
         {reason !== "" && declaration === null && (
           <p className={styles.reason}>
-            <VisuallyHidden>{t.reasonLabel}: </VisuallyHidden>
+            <VisuallyHidden>
+              {t.reasonLabel}
+              {messages.punctuation.colon}
+            </VisuallyHidden>
             <span className={styles.reasonText}>{reason}</span>
           </p>
         )}
         <p className={styles.commandLine}>
-          <VisuallyHidden>{t.commandLabel}: </VisuallyHidden>
+          <VisuallyHidden>
+            {t.commandLabel}
+            {messages.punctuation.colon}
+          </VisuallyHidden>
           <span className={styles.prompt} aria-hidden="true">
             $
           </span>
@@ -245,7 +257,10 @@ export const StepItem = memo(
           <DeclarationBlock declaration={declaration} reason={reason} />
         ) : (
           <div className={styles.result}>
-            <VisuallyHidden>{t.resultLabel}: </VisuallyHidden>
+            <VisuallyHidden>
+              {t.resultLabel}
+              {messages.punctuation.colon}
+            </VisuallyHidden>
             <Result outcome={step.outcome} onExpand={onExpand} />
           </div>
         )}

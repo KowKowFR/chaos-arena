@@ -63,15 +63,15 @@ describe("announcement", () => {
   });
 
   it("names the tool of a new call", () => {
-    expect(announcement([], [call(1, "promql")])).toBe("Blue called promql.");
+    expect(announcement([], [call(1, "promql")])).toBe("Blue a appelé promql.");
     expect(
       announcement([call(1, "promql")], [call(1, "promql"), call(3, "logs")]),
-    ).toBe("Blue called logs.");
+    ).toBe("Blue a appelé logs.");
   });
 
   it("says a refusal with its reason", () => {
     expect(announcement([], [call(1, "scale", "out_of_bounds")])).toBe(
-      "Blue's call to scale was refused: out of bounds.",
+      "L'appel de Blue à scale a été refusé : hors limites.",
     );
   });
 
@@ -79,7 +79,7 @@ describe("announcement", () => {
     const next = [call(1, "promql"), call(2, "pods"), call(3, "logs")];
 
     expect(announcement([], next)).toBe(
-      "3 new calls by Blue, the latest to logs.",
+      "3 nouveaux appels de Blue, le dernier à logs.",
     );
   });
 
@@ -94,7 +94,7 @@ describe("announcement", () => {
 
     expect(
       announcement([pending], [answered(pending, { is_error: true })]),
-    ).toBe("promql failed.");
+    ).toBe("promql a échoué.");
   });
 
   it("counts several failures received together", () => {
@@ -109,13 +109,13 @@ describe("announcement", () => {
           answered(second, { is_error: true }),
         ],
       ),
-    ).toBe("2 calls failed.");
+    ).toBe("2 appels ont échoué.");
   });
 
   it.each([
-    ["correct", 1, "Diagnosis graded correct, 1 attempt left."],
-    ["partial", 2, "Diagnosis graded partial, 2 attempts left."],
-    ["wrong", 0, "Diagnosis graded wrong, no attempt left."],
+    ["correct", 1, "Diagnostic noté correct, 1 tentative restante."],
+    ["partial", 2, "Diagnostic noté partiel, 2 tentatives restantes."],
+    ["wrong", 0, "Diagnostic noté faux, plus aucune tentative."],
   ] as const)("says a diagnosis graded %s", (outcome, left, sentence) => {
     const pending = call(1, "declare");
 
@@ -133,7 +133,7 @@ describe("announcement", () => {
     });
 
     expect(announcement([call(1, "logs")], [call(1, "logs"), declared])).toBe(
-      "Blue called declare. Diagnosis graded partial, 2 attempts left.",
+      "Blue a appelé declare. Diagnostic noté partiel, 2 tentatives restantes.",
     );
   });
 
@@ -141,7 +141,7 @@ describe("announcement", () => {
     const failed = answered(call(1, "promql"), { is_error: true });
 
     expect(announcement([failed], [failed, call(2, "logs")])).toBe(
-      "Blue called logs.",
+      "Blue a appelé logs.",
     );
   });
 

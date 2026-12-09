@@ -160,47 +160,52 @@ describe("modelCostLine", () => {
 
     expect(modelCostLine(opus)).toEqual({
       sides: "Blue",
-      total: "$0.22",
-      spoken: "Blue, estimated cost $0.22.",
+      total: "0,22\u00a0$",
+      spoken: "Blue, coût estimé 0,22\u00a0$.",
     });
     expect(modelCostLine(sonnet)).toEqual({
       sides: "Red",
-      total: "$0.05",
-      spoken: "Red, estimated cost $0.05.",
+      total: "0,05\u00a0$",
+      spoken: "Red, coût estimé 0,05\u00a0$.",
     });
   });
 
   it("splits the cost of a model both sides called", () => {
     expect(modelCostLine(priced("both", 50_250, 223_900))).toEqual({
-      sides: "Red $0.05 · Blue $0.22",
-      total: "$0.27",
-      spoken: "Red and Blue, estimated cost $0.27: Red $0.05, Blue $0.22.",
+      sides: "Red 0,05\u00a0$ · Blue 0,22\u00a0$",
+      total: "0,27\u00a0$",
+      spoken:
+        "Red et Blue, coût estimé 0,27\u00a0$ : Red 0,05\u00a0$, Blue 0,22\u00a0$.",
     });
   });
 
   it("rounds each amount to the cent on its own, half a cent up", () => {
     const halves = modelCostLine(priced("both", 15_000, 15_000));
     // $0.015 each is $0.02, and $0.03 in all: the parts are not summed.
-    expect(halves?.sides).toBe("Red $0.02 · Blue $0.02");
-    expect(halves?.total).toBe("$0.03");
+    expect(halves?.sides).toBe("Red 0,02\u00a0$ · Blue 0,02\u00a0$");
+    expect(halves?.total).toBe("0,03\u00a0$");
 
-    expect(modelCostLine(priced("blue", 0, 1_234_567))?.total).toBe("$1.23");
-    expect(modelCostLine(priced("blue", 0, 1_235_000))?.total).toBe("$1.24");
+    expect(modelCostLine(priced("blue", 0, 1_234_567))?.total).toBe(
+      "1,23\u00a0$",
+    );
+    expect(modelCostLine(priced("blue", 0, 1_235_000))?.total).toBe(
+      "1,24\u00a0$",
+    );
   });
 
   it("never writes a cost that is not zero as $0.00", () => {
     const slivers = modelCostLine(priced("both", 4000, 4000));
 
-    expect(slivers?.sides).toBe("Red <$0.01 · Blue <$0.01");
-    expect(slivers?.total).toBe("$0.01");
-    expect(modelCostLine(priced("red", 1, 0))?.total).toBe("<$0.01");
+    expect(slivers?.sides).toBe("Red <0,01\u00a0$ · Blue <0,01\u00a0$");
+    expect(slivers?.total).toBe("0,01\u00a0$");
+    expect(modelCostLine(priced("red", 1, 0))?.total).toBe("<0,01\u00a0$");
   });
 
   it("writes $0.00 for a model whose calls cost nothing, a local one", () => {
     expect(modelCostLine(priced("red", 0, 0))).toEqual({
       sides: "Red",
-      total: "$0.00",
-      spoken: "Red, estimated cost $0.00.",
+      total: "0,00\u00a0$",
+      spoken: "Red, coût estimé 0,00\u00a0$.",
     });
   });
 
@@ -222,16 +227,16 @@ describe("niceCeiling", () => {
 describe("efficiencyNote", () => {
   it("says the share of the counted rounds resolved, and nothing without one", () => {
     expect(efficiencyNote(efficiency("opus", 6, 5))).toBe(
-      "Resolves 83% of 6 rounds",
+      "Résout 83\u00a0% de 6 manches",
     );
     expect(efficiencyNote(efficiency("opus", 1, 1))).toBe(
-      "Resolves 100% of 1 round",
+      "Résout 100\u00a0% de 1 manche",
     );
     expect(efficiencyNote(efficiency("opus", 2, 0))).toBe(
-      "No round resolved out of 2",
+      "Aucune manche résolue sur 2",
     );
     expect(efficiencyNote(efficiency("opus", 0, 0))).toBe(
-      "No finished round counted yet",
+      "Aucune manche terminée comptée pour l'instant",
     );
   });
 });

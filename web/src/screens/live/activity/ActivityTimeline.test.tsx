@@ -33,7 +33,7 @@ import styles from "./Activity.module.css";
 
 async function openLive(path = "/live") {
   renderApp(path);
-  await screen.findByRole("heading", { level: 1, name: "Live" });
+  await screen.findByRole("heading", { level: 1, name: "En direct" });
   await act(async () => {});
   vi.useFakeTimers();
 }
@@ -94,13 +94,13 @@ function points(seq: number, red: number, blue: number): LiveEvent {
   });
 }
 
-const CARD = { red: "Red · attack", blue: "Blue · defence" } as const;
+const CARD = { red: "Red · attaque", blue: "Blue · défense" } as const;
 const card = (side: Side = "blue") =>
   within(screen.getByRole("region", { name: CARD[side] }));
 const block = card;
 const log = (side: Side = "blue") =>
   card(side).getByRole("log", {
-    name: `${side === "red" ? "Red" : "Blue"}'s steps, newest at the bottom`,
+    name: `Étapes de ${side === "red" ? "Red" : "Blue"}, les plus récentes en bas`,
   });
 const rows = (side: Side = "blue") =>
   within(log(side))
@@ -152,10 +152,10 @@ describe("Blue's activity, with nothing to list", () => {
     await openLive();
 
     expect(
-      block().getByRole("heading", { level: 3, name: "Activity" }),
+      block().getByRole("heading", { level: 3, name: "Activité" }),
     ).toBeInTheDocument();
-    expect(block().getByText("0 steps")).toBeInTheDocument();
-    expect(log()).toHaveTextContent(/^Waiting for a round\.$/);
+    expect(block().getByText("0 étape")).toBeInTheDocument();
+    expect(log()).toHaveTextContent(/^En attente d'une manche\.$/);
     expect(rows()).toHaveLength(0);
     expect(liveDot()).not.toBeInTheDocument();
   });
@@ -167,7 +167,7 @@ describe("Blue's activity, with nothing to list", () => {
     receive(opened(1));
 
     expect(
-      within(log()).getByText("Blue has not acted yet."),
+      within(log()).getByText("Blue n'a encore rien fait."),
     ).toBeInTheDocument();
     expect(rows()).toHaveLength(0);
     expect(liveDot()).toHaveAttribute("aria-hidden", "true");
@@ -180,7 +180,7 @@ describe("Blue's activity, with nothing to list", () => {
     receive(opened(1), finished(2));
 
     expect(log()).toHaveTextContent(
-      /^Blue took no step in this round\.Round over\.$/,
+      /^Blue n'a fait aucune étape pendant cette manche\.Manche terminée\.$/,
     );
     expect(liveDot()).not.toBeInTheDocument();
   });
@@ -193,7 +193,7 @@ describe("Blue's activity, with nothing to list", () => {
 
     expect(rows()).toHaveLength(0);
     expect(
-      within(log()).getByText("Blue has not acted yet."),
+      within(log()).getByText("Blue n'a encore rien fait."),
     ).toBeInTheDocument();
   });
 });
@@ -217,34 +217,34 @@ describe("Blue's activity, one step per call", () => {
       [
         "00:13",
         "promql",
-        "allowed",
+        "autorisé",
         "histogram_quantile(0.95, rate(x[30s]))",
         "gateway 660 ms · tasks 640 ms",
       ],
       [
         "00:18",
         "k8s",
-        "allowed",
+        "autorisé",
         "get pods -n arena",
         "5/5 Running · no restart",
       ],
       [
         "00:26",
         "logs",
-        "allowed",
+        "autorisé",
         "tasks --tail 50",
         "WARN timeout 2000 ms calling notifier (x14)",
       ],
     ]);
-    expect(block().getByText("3 steps")).toBeInTheDocument();
+    expect(block().getByText("3 étapes")).toBeInTheDocument();
     // The time of a step is the time of the event, on the round clock.
     expect(rows()[0].querySelector("time")).toHaveAttribute(
       "datetime",
       clock(13),
     );
     // Screen readers hear what each part is.
-    expect(rows()[0]).toHaveTextContent(/Command: \$histogram_quantile/);
-    expect(rows()[0]).toHaveTextContent(/Result: gateway 660 ms/);
+    expect(rows()[0]).toHaveTextContent(/Commande : \$histogram_quantile/);
+    expect(rows()[0]).toHaveTextContent(/Résultat : gateway 660 ms/);
   });
 
   it("colors the tag by kind and writes the kind in it", async () => {
@@ -268,7 +268,7 @@ describe("Blue's activity, one step per call", () => {
       "logs",
       "action",
       "declare",
-      "unknown",
+      "inconnu",
     ]);
     expect(tags[0]).toHaveClass(styles.promql);
     expect(tags[1]).toHaveClass(styles.k8s);
@@ -284,22 +284,22 @@ describe("Blue's activity, one step per call", () => {
     receive(opened(1), call(2, "pods"), call(3, "events"));
 
     expect(lines().map((line) => [line[2], line[4]])).toEqual([
-      ["running", "running…"],
-      ["running", "running…"],
+      ["en cours", "en cours…"],
+      ["en cours", "en cours…"],
     ]);
     const [first, second] = rows();
 
     // Results are joined by call id, in whatever order they arrive.
     receive(result(4, 3, "no abnormal event"));
     expect(lines().map((line) => line[4])).toEqual([
-      "running…",
+      "en cours…",
       "no abnormal event",
     ]);
 
     receive(result(5, 2, "5/5 Running"));
     expect(lines().map((line) => [line[2], line[4]])).toEqual([
-      ["allowed", "5/5 Running"],
-      ["allowed", "no abnormal event"],
+      ["autorisé", "5/5 Running"],
+      ["autorisé", "no abnormal event"],
     ]);
     // The steps are the same elements: a result fills its step in place.
     expect(rows()).toEqual([first, second]);
@@ -311,7 +311,7 @@ describe("Blue's activity, one step per call", () => {
 
     receive(opened(1), call(2, "events"), result(3, 2, "\n"));
 
-    expect(lines()[0][4]).toBe("(no output)");
+    expect(lines()[0][4]).toBe("(aucune sortie)");
   });
 
   it("marks a call that failed to run, in red", async () => {
@@ -327,7 +327,7 @@ describe("Blue's activity, one step per call", () => {
     );
 
     expect(lines()[0].slice(2)).toEqual([
-      "failed",
+      "échoué",
       "up",
       "prometheus unreachable",
     ]);
@@ -339,7 +339,7 @@ describe("Blue's activity, one step per call", () => {
     ).not.toBeNull();
     // An ordinary output is never colored, whatever it says.
     expect(resultOf(rows()[1]).querySelector(`.${styles.failure}`)).toBeNull();
-    expect(lines()[1][2]).toBe("allowed");
+    expect(lines()[1][2]).toBe("autorisé");
   });
 
   it("shows a refused call with the reason and the message of the referee", async () => {
@@ -362,17 +362,17 @@ describe("Blue's activity, one step per call", () => {
       [
         "00:02",
         "action",
-        "refused",
+        "refusé",
         "scale tasks --replicas 40",
-        "out of bounds: replicas must be between 1 and 5",
+        "hors limites : replicas must be between 1 and 5",
       ],
-      ["00:03", "k8s", "refused", "get pods -n arena", "call budget exhausted"],
+      ["00:03", "k8s", "refusé", "get pods -n arena", "budget d'appels épuisé"],
       [
         "00:04",
         "k8s",
-        "refused",
+        "refusé",
         "get pods -n arena",
-        "quota of the future: new rule",
+        "quota of the future : new rule",
       ],
     ]);
     const [refused] = rows();
@@ -382,7 +382,7 @@ describe("Blue's activity, one step per call", () => {
 
     // A refused call never gets a result: it does not wait for one.
     receive(finished(5));
-    expect(lines()[0][2]).toBe("refused");
+    expect(lines()[0][2]).toBe("refusé");
   });
 
   it("shows the time as unknown when the start of the round was missed", async () => {
@@ -393,13 +393,13 @@ describe("Blue's activity, one step per call", () => {
     receive(call(40, "pods"));
 
     const time = rows()[0].querySelector("time");
-    expect(time).toHaveTextContent("--:--time not known");
+    expect(time).toHaveTextContent("--:--heure inconnue");
     expect(time?.querySelector("[aria-hidden='true']")).toHaveTextContent(
       "--:--",
     );
     expect(
       within(log()).getByText(
-        "Part of this round was not received: steps may be missing here.",
+        "Une partie de cette manche n'a pas été reçue : des étapes peuvent manquer ici.",
       ),
     ).toBeInTheDocument();
   });
@@ -422,7 +422,7 @@ describe("Blue's activity, why and what it caused", () => {
       "The p95 is above 300 ms.\nWhich service is slow?",
     );
     expect(first.querySelector(`.${styles.reason}`)).toHaveTextContent(
-      /^Why: The p95/,
+      /^Pourquoi : The p95/,
     );
     // Two calls of the same turn: the second has no reason of its own.
     expect(second.querySelector(`.${styles.reason}`)).toBeNull();
@@ -436,17 +436,17 @@ describe("Blue's activity, why and what it caused", () => {
 
     const thought = within(log()).getByText("tasks is waiting.");
     expect(thought.closest("li")).toHaveTextContent(
-      /^Thinkingtasks is waiting\.$/,
+      /^Réflexiontasks is waiting\.$/,
     );
     expect(thought.closest("li")?.querySelector(".ca-caret")).not.toBeNull();
 
     // Once it calls a tool, the thought becomes the reason of that call.
     receive(call(4, "logs", { service: "tasks" }));
     expect(part(rows()[1], styles.reason)).toBe("tasks is waiting.");
-    expect(within(log()).queryByText("Thinking")).not.toBeInTheDocument();
+    expect(within(log()).queryByText("Réflexion")).not.toBeInTheDocument();
 
     receive(text(5, "blue", "Done."), finished(6));
-    expect(within(log()).getByText("Latest words")).toBeInTheDocument();
+    expect(within(log()).getByText("Derniers mots")).toBeInTheDocument();
   });
 
   it("shows the points a call moved and what the thinking behind it cost", async () => {
@@ -465,23 +465,23 @@ describe("Blue's activity, why and what it caused", () => {
     const [declared, pods] = rows();
     expect(part(declared, styles.points)).toBe("Blue +20 · Red +5");
     expect(declared.querySelector(`.${styles.points}`)).toHaveTextContent(
-      /^Points: Blue \+20/,
+      /^Points : Blue \+20/,
     );
-    expect(part(declared, styles.cost)).toBe("$0.04");
+    expect(part(declared, styles.cost)).toBe("0,04\u00a0$");
     expect(declared.querySelector(`.${styles.cost}`)).toHaveTextContent(
-      /^Model cost since the previous step, estimated: \$0\.04$/,
+      /^Coût du modèle depuis l'étape précédente, estimé : 0,04\s\$$/,
     );
     expect(pods.querySelector(`.${styles.points}`)).toBeNull();
     expect(pods.querySelector(`.${styles.cost}`)).toBeNull();
   });
 
-  it.each<[DiagnosisOutcome, number, string, string]>([
-    ["correct", 1, "1 attempt left", styles.allowed],
-    ["partial", 2, "2 attempts left", styles.partial],
-    ["wrong", 0, "no attempt left", styles.refused],
+  it.each<[DiagnosisOutcome, string, number, string, string]>([
+    ["correct", "correct", 1, "1 tentative restante", styles.allowed],
+    ["partial", "partiel", 2, "2 tentatives restantes", styles.partial],
+    ["wrong", "faux", 0, "plus aucune tentative", styles.refused],
   ])(
     "shows a declaration graded %s: the claim, the evidence and the grade",
-    async (outcome, left, attempts, tone) => {
+    async (outcome, grade, left, attempts, tone) => {
       await openLive();
       connect();
       const diagnosis = { service: "tasks", kind: "network_latency" } as const;
@@ -502,14 +502,14 @@ describe("Blue's activity, why and what it caused", () => {
           visible(term.nextElementSibling),
         ]);
       expect(facts()).toEqual([
-        ["Diagnosis declared", "Network latency on tasks"],
-        ["Evidence", "tasks waits on its calls: latency on tasks."],
-        ["Based on", "k8s get pods -n arenalogs tasks --tail 50"],
-        ["Grade", "awaiting the referee"],
+        ["Diagnostic déclaré", "Latence réseau sur tasks"],
+        ["Indices", "tasks waits on its calls: latency on tasks."],
+        ["D'après", "k8s get pods -n arenalogs tasks --tail 50"],
+        ["Note", "en attente de l'arbitre"],
       ]);
       expect(lines()[2].slice(1, 4)).toEqual([
         "declare",
-        "running",
+        "en cours",
         "declare(service=tasks, kind=network_latency)",
       ]);
 
@@ -525,8 +525,8 @@ describe("Blue's activity, why and what it caused", () => {
       );
 
       expect(facts()[3]).toEqual([
-        "Grade",
-        `${outcome} attempt ${3 - left} · ${attempts}`,
+        "Note",
+        `${grade} tentative ${3 - left} · ${attempts}`,
       ]);
       expect(declared.querySelector(`dd .${styles.pill}`)).toHaveClass(tone);
     },
@@ -561,7 +561,7 @@ describe("Blue's activity, why and what it caused", () => {
       "promql b",
       "promql c",
       "promql d",
-      "and 1 earlier observation",
+      "et 1 observation antérieure",
     ]);
   });
 });
@@ -614,9 +614,9 @@ describe("Blue's activity, outputs", () => {
     receive(opened(1), call(2, "pods"), result(3, 2, output));
 
     const shown = () => rows()[0].querySelector("samp");
-    const hiddenChars = (output.length - start.length).toLocaleString("en-US");
+    const hiddenChars = (output.length - start.length).toLocaleString("fr-FR");
     const more = within(rows()[0]).getByRole("button", {
-      name: `Show all (${hiddenChars} more characters)`,
+      name: `Tout afficher (${hiddenChars} caractères de plus)`,
     });
     expect(shown()).toHaveTextContent(`${start}…`, {
       normalizeWhitespace: false,
@@ -627,7 +627,9 @@ describe("Blue's activity, outputs", () => {
     act(() => more.click());
 
     expect(shown()).toHaveTextContent(output, { normalizeWhitespace: false });
-    const less = within(rows()[0]).getByRole("button", { name: "Show less" });
+    const less = within(rows()[0]).getByRole("button", {
+      name: "Afficher moins",
+    });
     expect(less).toHaveAttribute("aria-expanded", "true");
 
     act(() => less.click());
@@ -657,11 +659,11 @@ describe("Blue's activity, the state of the round", () => {
 
     // What was received stays; nothing claims to be live.
     expect(lines()).toEqual([
-      ["00:02", "k8s", "allowed", "get pods -n arena", "5/5 Running"],
+      ["00:02", "k8s", "autorisé", "get pods -n arena", "5/5 Running"],
     ]);
     expect(
       within(log()).getByText(
-        "Stream disconnected: nothing new is shown until it is back.",
+        "Flux déconnecté : rien de nouveau ne s'affiche tant qu'il n'est pas rétabli.",
       ),
     ).toBeInTheDocument();
     expect(liveDot()).not.toBeInTheDocument();
@@ -676,16 +678,16 @@ describe("Blue's activity, the state of the round", () => {
       result(3, 2, "5/5 Running"),
       call(4, "logs", { service: "tasks" }),
     );
-    expect(lines()[1][4]).toBe("running…");
+    expect(lines()[1][4]).toBe("en cours…");
 
     receive(finished(5));
 
     // The call the round ended on never got its result.
     expect(lines().map((line) => [line[2], line[4]])).toEqual([
-      ["allowed", "5/5 Running"],
-      ["no result", "no result received"],
+      ["autorisé", "5/5 Running"],
+      ["sans résultat", "aucun résultat reçu"],
     ]);
-    expect(within(log()).getByText("Round over.")).toBeInTheDocument();
+    expect(within(log()).getByText("Manche terminée.")).toBeInTheDocument();
     expect(liveDot()).not.toBeInTheDocument();
   });
 
@@ -705,7 +707,7 @@ describe("Blue's activity, the state of the round", () => {
 
     expect(rows()).toHaveLength(0);
     expect(
-      within(log()).getByText("Blue has not acted yet."),
+      within(log()).getByText("Blue n'a encore rien fait."),
     ).toBeInTheDocument();
   });
 
@@ -720,7 +722,7 @@ describe("Blue's activity, the state of the round", () => {
 
     expect(rows()).toHaveLength(MAX_TOOL_CALLS);
     expect(
-      within(log()).getByText("2 earlier steps are not shown."),
+      within(log()).getByText("2 étapes précédentes ne sont pas affichées."),
     ).toBeInTheDocument();
     expect(rows()[0].querySelector("time")).toHaveAttribute(
       "datetime",
@@ -730,13 +732,13 @@ describe("Blue's activity, the state of the round", () => {
 
   it("shows the sample round as live without a referee", async () => {
     renderApp("/live?demo=1");
-    await screen.findByRole("heading", { level: 1, name: "Live" });
-    await screen.findByText("Round 07");
+    await screen.findByRole("heading", { level: 1, name: "En direct" });
+    await screen.findByText("Manche 07");
 
     // The connection never opened: the sample round does not need it.
     expect(liveStore.getState().connection.status).not.toBe("open");
     expect(liveDot()).toBeInTheDocument();
-    expect(log()).not.toHaveTextContent("Stream disconnected");
+    expect(log()).not.toHaveTextContent("Flux déconnecté");
   });
 });
 
@@ -744,7 +746,7 @@ describe("Red's activity, sealed while the round is played", () => {
   const SECRETS = [
     "notifier",
     "network_latency",
-    "Network latency",
+    "Latence réseau",
     "Blue missed",
     "target is notifier",
     "pods-of-notifier",
@@ -778,24 +780,24 @@ describe("Red's activity, sealed while the round is played", () => {
         ),
       ),
     ).toEqual([
-      ["00:04", "Observing the cluster", "done"],
-      ["00:06", "Observing the cluster", "refused"],
-      ["00:07", "action", "Attack launched"],
-      ["00:08", "Observing the cluster", "running"],
+      ["00:04", "Observe le cluster", "terminé"],
+      ["00:06", "Observe le cluster", "refusé"],
+      ["00:07", "action", "Attaque lancée"],
+      ["00:08", "Observe le cluster", "en cours"],
     ]);
     expect(
       within(log("red")).getByText(
-        "Commands, reasons and results are revealed when the round is over.",
+        "Commandes, raisons et résultats sont révélés à la fin de la manche.",
       ),
     ).toBeInTheDocument();
     // Red is at work: a masked thought, not its words.
-    expect(within(log("red")).getByText("Thinking")).toBeInTheDocument();
+    expect(within(log("red")).getByText("Réflexion")).toBeInTheDocument();
     // The service names are on the traffic map anyway: the card is checked.
     const page = screen.getByRole("region", { name: CARD.red }).outerHTML;
     for (const secret of SECRETS) {
       expect(page).not.toContain(secret);
     }
-    expect(said("red")).toHaveTextContent(/^Red launched its attack\.$/);
+    expect(said("red")).toHaveTextContent(/^Red a lancé son attaque\.$/);
   });
 
   it("reveals the commands, reasons and attack when the round is over", async () => {
@@ -806,15 +808,15 @@ describe("Red's activity, sealed while the round is played", () => {
     receive(finished(9));
 
     expect(lines("red").map((line) => line.slice(1, 4))).toEqual([
-      ["logs", "allowed", "notifier"],
-      ["k8s", "refused", "get pods -n arena"],
+      ["logs", "autorisé", "notifier"],
+      ["k8s", "refusé", "get pods -n arena"],
       ["action", null, "type=network_latency target=notifier intensity=600"],
-      ["promql", "no result", "notifier"],
+      ["promql", "sans résultat", "notifier"],
     ]);
     expect(part(rows("red")[0], styles.reason)).toBe("My target is notifier.");
-    expect(part(rows("red")[0], styles.cost)).toBe("$0.01");
+    expect(part(rows("red")[0], styles.cost)).toBe("0,01\u00a0$");
     expect(rows("red")[2]).toHaveTextContent(
-      /Network latency · notifier.*Blue missed two network faults out of six\./,
+      /Latence réseau · notifier.*Blue missed two network faults out of six\./,
     );
     expect(rows("red")[2].querySelector(`.${styles.revealed}`)).not.toBeNull();
   });
@@ -857,7 +859,8 @@ describe("Blue's activity, scrolling", () => {
     };
   }
 
-  const jump = () => block().queryByRole("button", { name: /^Jump to latest/ });
+  const jump = () =>
+    block().queryByRole("button", { name: /^Aller au plus récent/ });
 
   async function openWithCalls() {
     await openLive();
@@ -896,7 +899,7 @@ describe("Blue's activity, scrolling", () => {
     const { geometry, scrollTo } = await openWithCalls();
 
     scrollTo(40);
-    expect(jump()).toHaveTextContent(/^Jump to latest$/);
+    expect(jump()).toHaveTextContent(/^Aller au plus récent$/);
 
     geometry.scrollHeight = 460;
     receive(call(4, "events"));
@@ -904,11 +907,11 @@ describe("Blue's activity, scrolling", () => {
     receive(result(5, 4, "no abnormal event"), call(6, "pods"));
 
     expect(geometry.scrollTop).toBe(40);
-    expect(jump()).toHaveTextContent(/^Jump to latest · 2 new$/);
+    expect(jump()).toHaveTextContent(/^Aller au plus récent · 2 nouveaux$/);
     // The reader keeps scrolling up there: still not moved.
     scrollTo(20);
     expect(geometry.scrollTop).toBe(20);
-    expect(jump()).toHaveTextContent(/^Jump to latest · 2 new$/);
+    expect(jump()).toHaveTextContent(/^Aller au plus récent · 2 nouveaux$/);
   });
 
   it("returns to the end with the button, and follows again", async () => {
@@ -951,14 +954,14 @@ describe("Blue's activity, scrolling", () => {
 
     act(() =>
       within(rows()[0])
-        .getByRole("button", { name: /^Show all/ })
+        .getByRole("button", { name: /^Tout afficher/ })
         .click(),
     );
     geometry.scrollHeight = 1400;
     receive(call(4, "events"));
 
     expect(geometry.scrollTop).toBe(178);
-    expect(jump()).toHaveTextContent(/^Jump to latest · 1 new$/);
+    expect(jump()).toHaveTextContent(/^Aller au plus récent · 1 nouveau$/);
   });
 
   it("follows the next round from its start, wherever the reader was", async () => {
@@ -1005,10 +1008,10 @@ describe("Blue's activity, for a screen reader", () => {
     expect(said()).toHaveTextContent(/^$/);
 
     receive(call(2, "promql", { query: "up" }));
-    expect(said()).toHaveTextContent(/^Blue called promql\.$/);
+    expect(said()).toHaveTextContent(/^Blue a appelé promql\.$/);
 
     receive(result(3, 2, "x".repeat(2000)));
-    expect(said()).toHaveTextContent(/^Blue called promql\.$/);
+    expect(said()).toHaveTextContent(/^Blue a appelé promql\.$/);
 
     receive(
       call(
@@ -1019,7 +1022,7 @@ describe("Blue's activity, for a screen reader", () => {
       ),
     );
     expect(said()).toHaveTextContent(
-      /^Blue's call to scale was refused: out of bounds\.$/,
+      /^L'appel de Blue à scale a été refusé : hors limites\.$/,
     );
   });
 
@@ -1029,7 +1032,7 @@ describe("Blue's activity, for a screen reader", () => {
     receive(opened(1), call(2, "promql", { query: "up" }));
 
     receive(result(3, 2, "prometheus unreachable", { is_error: true }));
-    expect(said()).toHaveTextContent(/^promql failed\.$/);
+    expect(said()).toHaveTextContent(/^promql a échoué\.$/);
 
     const diagnosis = { service: "tasks", kind: "packet_loss" } as const;
     receive(
@@ -1044,7 +1047,7 @@ describe("Blue's activity, for a screen reader", () => {
       }),
     );
     expect(said()).toHaveTextContent(
-      /^Blue called declare\. Diagnosis graded partial, 2 attempts left\.$/,
+      /^Blue a appelé declare\. Diagnostic noté partiel, 2 tentatives restantes\.$/,
     );
   });
 
@@ -1057,7 +1060,7 @@ describe("Blue's activity, for a screen reader", () => {
     receive(call(3, "pods"));
 
     // A new node: a live region only announces what changes.
-    expect(said()).toHaveTextContent(/^Blue called pods\.$/);
+    expect(said()).toHaveTextContent(/^Blue a appelé pods\.$/);
     expect(said()?.firstElementChild).not.toBe(first);
   });
 

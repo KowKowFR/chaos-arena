@@ -29,11 +29,11 @@ describe("routes, when a screen fails", () => {
     expect(
       await screen.findByRole("heading", {
         level: 1,
-        name: "Something went wrong",
+        name: "Une erreur est survenue",
       }),
     ).toBeInTheDocument();
     expect(
-      screen.getByRole("button", { name: "Reload the page" }),
+      screen.getByRole("button", { name: "Recharger la page" }),
     ).toBeInTheDocument();
   });
 });

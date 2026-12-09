@@ -39,18 +39,18 @@ describe("formatCompact", () => {
   it("keeps two significant digits from a thousand, as the donut of the mockup", () => {
     expect(formatCompact(0)).toBe("0");
     expect(formatCompact(999)).toBe("999");
-    expect(formatCompact(61_400)).toBe("61K");
-    expect(formatCompact(1_284_000)).toBe("1.3M");
-    expect(formatCompact(2_600_000)).toBe("2.6M");
+    expect(formatCompact(61_400)).toBe("61\u00a0k");
+    expect(formatCompact(1_284_000)).toBe("1,3\u00a0M");
+    expect(formatCompact(2_600_000)).toBe("2,6\u00a0M");
   });
 });
 
 describe("dates and times", () => {
   it("writes the UTC day, month and time of an instant", () => {
     // 23:30 UTC is already the next day in some time zones, never here.
-    expect(formatDay("2026-12-07T23:30:00Z")).toBe("Dec 7");
-    expect(formatLongDay("2027-01-01T00:00:00Z")).toBe("January 1");
-    expect(formatMonth("2026-12-01T00:00:00Z")).toBe("December");
+    expect(formatDay("2026-12-07T23:30:00Z")).toBe("7 déc.");
+    expect(formatLongDay("2027-01-01T00:00:00Z")).toBe("1 janvier");
+    expect(formatMonth("2026-12-01T00:00:00Z")).toBe("décembre");
     expect(formatTime("2026-12-07T15:06:35Z")).toBe("15:06:35 UTC");
   });
 
@@ -69,7 +69,7 @@ describe("dates and times", () => {
 
 describe("tournamentName", () => {
   it("is the name of the tournament, or the day it was created", () => {
-    const unnamed = (day: string) => `tournament of ${day}`;
+    const unnamed = (day: string) => `tournoi du ${day}`;
 
     expect(tournamentName(tournament, unnamed)).toBe(
       tournament.config.name ?? "",
@@ -79,7 +79,7 @@ describe("tournamentName", () => {
         { ...tournament, config: { ...tournament.config, name: null } },
         unnamed,
       ),
-    ).toBe("tournament of Dec 7");
+    ).toBe("tournoi du 7 déc.");
   });
 });
 
@@ -90,9 +90,9 @@ describe("percentages", () => {
     expect(wholePercent(1, 1000)).toBeNull();
     expect(wholePercent(5, 0)).toBe(0);
 
-    expect(formatPercent(0.618, 1)).toBe("62%");
-    expect(formatPercent(0.001, 1)).toBe("<1%");
-    expect(formatPercent(0, 1)).toBe("0%");
-    expect(formatPercent(112, 100)).toBe("112%");
+    expect(formatPercent(0.618, 1)).toBe("62\u00a0%");
+    expect(formatPercent(0.001, 1)).toBe("<1 %");
+    expect(formatPercent(0, 1)).toBe("0\u00a0%");
+    expect(formatPercent(112, 100)).toBe("112\u00a0%");
   });
 });

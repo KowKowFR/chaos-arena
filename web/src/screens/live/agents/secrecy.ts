@@ -19,6 +19,7 @@
 import { toolTag } from "../../../format/command.ts";
 import {
   selectAgentText,
+  selectAgentUsage,
   selectPhase,
   selectSinceCall,
   selectToolCalls,
@@ -51,12 +52,17 @@ export const selectShownText =
  * Whether `side` wrote something in round `id` that is sealed. That it wrote
  * is no secret, its state line says so ("Thinking…"); what or how much it
  * wrote is not told here.
+ *
+ * The referee holds Red's text until the round is finished, so during the
+ * round the screen receives none of it. A model call of the side
+ * (`llm.usage`, public) tells that it wrote all the same.
  */
 export const selectHasSealedText =
   (id: RoundId | null, side: Side): Selector<boolean> =>
   (state) =>
     selectReasoningSealed(id, side)(state) &&
-    selectAgentText(id, side)(state) !== "";
+    (selectAgentText(id, side)(state) !== "" ||
+      (selectAgentUsage(id, side)(state)?.calls ?? 0) > 0);
 
 const NO_CALLS: readonly ToolCallLive[] = [];
 

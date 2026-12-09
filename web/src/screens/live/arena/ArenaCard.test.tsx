@@ -141,7 +141,7 @@ function phase(seq: number, name: Phase): LiveEvent {
   return event(seq, { type: "round.phase", data: { phase: name } });
 }
 
-const region = () => screen.getByRole("region", { name: /^Arena/ });
+const region = () => screen.getByRole("region", { name: /^Arène/ });
 const scene = () => within(region()).queryByRole("img");
 const toggle = () => within(region()).getByRole("button");
 /** The stage created last. */
@@ -199,7 +199,7 @@ describe("ArenaCard, the scene", () => {
     await sceneCreated();
 
     expect(scene()).toHaveAccessibleName(
-      "Blue leads 558 to 400: the rack glows blue. Red is typing. Blue is resting. The service is healthy.",
+      "Blue mène 558 à 400 : la baie s'allume en bleu. Red tape au clavier. Blue se repose. Le service est sain.",
     );
   });
 
@@ -229,7 +229,7 @@ describe("ArenaCard, the scene", () => {
     const SECRETS = [
       "SECRET-PLAN",
       "network_latency",
-      "Network latency",
+      "Latence réseau",
       "notifier",
       "Blue missed two network faults",
       "600",
@@ -359,12 +359,12 @@ describe("ArenaCard, hiding the arena", () => {
     const user = userEvent.setup();
     renderArena();
     await sceneCreated();
-    expect(toggle()).toHaveAccessibleName("Hide the arena");
+    expect(toggle()).toHaveAccessibleName("Masquer l'arène");
     expect(toggle()).toHaveAttribute("aria-expanded", "true");
 
     await user.click(toggle());
 
-    expect(toggle()).toHaveAccessibleName("Show the arena");
+    expect(toggle()).toHaveAccessibleName("Afficher l'arène");
     expect(toggle()).toHaveAttribute("aria-expanded", "false");
     expect(scene()).not.toBeInTheDocument();
     expect(stage().dispose).toHaveBeenCalledOnce();
@@ -406,10 +406,10 @@ describe("ArenaCard, without 3D", () => {
 
     expect(
       within(region()).getByText(
-        "Still picture: 3D is not available in this browser.",
+        "Image fixe : la 3D n'est pas disponible dans ce navigateur.",
       ),
     ).toBeInTheDocument();
-    expect(scene()).toHaveAccessibleName(/^Blue leads 558 to 400/);
+    expect(scene()).toHaveAccessibleName(/^Blue mène 558 à 400/);
     await act(async () => {});
     expect(mocks.stages).toHaveLength(0);
   });
@@ -421,7 +421,7 @@ describe("ArenaCard, without 3D", () => {
 
     expect(
       await within(region()).findByText(
-        "Still picture: 3D is not available in this browser.",
+        "Image fixe : la 3D n'est pas disponible dans ce navigateur.",
       ),
     ).toBeInTheDocument();
     expect(scene()).toBeInTheDocument();
@@ -436,7 +436,7 @@ describe("ArenaCard, without 3D", () => {
 
     expect(
       within(region()).getByText(
-        "Still picture: 3D is not available in this browser.",
+        "Image fixe : la 3D n'est pas disponible dans ce navigateur.",
       ),
     ).toBeInTheDocument();
     expect(stage().dispose).toHaveBeenCalledOnce();
