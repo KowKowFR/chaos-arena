@@ -35,7 +35,7 @@ use ts_rs::{Config, TypeVisitor, TS};
 use crate::read_api::samples as read_api_samples;
 use crate::read_api::{
     Actor, Connection, Contender, ErrorBody, ErrorCode, ModelSpeed, RoundOutcome, RoundSummary,
-    TournamentStatus, UsageBucket, UsagePeriod, UsageQuery,
+    SloColour, TournamentStatus, UsageBucket, UsagePeriod, UsageQuery,
 };
 use crate::testing::{round_id, timestamp, tool_call_id, tournament_id};
 use crate::{
@@ -403,6 +403,16 @@ fn read_api(bindings: &mut Bindings) {
     // `GET /api/rounds/{id}/log`.
     bindings.add(samples::lost_round_steps().map(|step| step.detail));
     bindings.add(samples::lost_round_steps());
+    bindings.add(SloColour::ALL);
+    let [finished_log, _] = samples::round_logs();
+    bindings.add(
+        finished_log
+            .markers
+            .iter()
+            .map(|marker| marker.detail.clone())
+            .take(3),
+    );
+    bindings.add(finished_log.markers.clone());
     bindings.add(samples::round_logs());
 
     // `GET /api/usage`.
@@ -778,6 +788,7 @@ fn every_public_wire_type_is_exported_once() {
             "HeadToHead",
             "JsonValue",
             "LlmUsage",
+            "MarkerDetail",
             "MatchupResults",
             "ModelCatalogue",
             "ModelEfficiency",
@@ -792,6 +803,7 @@ fn every_public_wire_type_is_exported_once() {
             "Round",
             "RoundId",
             "RoundLog",
+            "RoundMarker",
             "RoundOutcome",
             "RoundPlayers",
             "RoundStep",
@@ -801,6 +813,7 @@ fn every_public_wire_type_is_exported_once() {
             "ScoreUpdate",
             "Service",
             "Side",
+            "SloColour",
             "SloSample",
             "StepDetail",
             "ToolCall",

@@ -11,11 +11,11 @@ use serde_json::json;
 
 use super::{
     tokens_per_resolved_round, AiPlayer, BluePlayer, Connection, ConnectionInfo, CreditBalance,
-    CreditBudget, HeadToHead, MatchupResults, ModelCatalogue, ModelEfficiency, ModelInfo,
-    ModelSpeed, ModelUsage, RedPlayer, RoundLog, RoundOutcome, RoundPlayers, RoundStep,
-    RoundSummary, StepDetail, Tournament, TournamentConfig, TournamentResults, UsageBucket,
-    UsageBySide, UsageCall, UsageOverview, UsagePeriod, UsagePoint, UsageReport, UsageSeries,
-    UsageTotals,
+    CreditBudget, HeadToHead, MarkerDetail, MatchupResults, ModelCatalogue, ModelEfficiency,
+    ModelInfo, ModelSpeed, ModelUsage, RedPlayer, RoundLog, RoundMarker, RoundOutcome,
+    RoundPlayers, RoundStep, RoundSummary, SloColour, StepDetail, Tournament, TournamentConfig,
+    TournamentResults, UsageBucket, UsageBySide, UsageCall, UsageOverview, UsagePeriod, UsagePoint,
+    UsageReport, UsageSeries, UsageTotals,
 };
 use crate::testing::{round_id, timestamp, tool_call_id, tournament_id};
 use crate::{
@@ -675,11 +675,57 @@ pub(crate) fn round_logs() -> [RoundLog; 2] {
     );
     let (second_at, second_call) = blue_call("15:06:40", ToolName::Pods, json!({}));
 
+    let mut lost_steps: Vec<RoundStep> = lost_round_steps().into();
+    for (step, model_ms) in lost_steps.iter_mut().zip([
+        Some(6_200),
+        Some(4_100),
+        Some(3_800),
+        Some(5_300),
+        Some(7_900),
+        None,
+    ]) {
+        step.model_ms = model_ms;
+    }
+    let lost_opened_at = lost_round().round.opened_at;
+    let marker = |time, detail| RoundMarker {
+        at: at(time),
+        offset_ms: u64::try_from((at(time) - lost_opened_at).num_milliseconds()).unwrap(),
+        detail,
+    };
+
     [
         RoundLog {
             summary: lost_round(),
             max_round_duration_ms: 600_000,
-            steps: lost_round_steps().into(),
+            steps: lost_steps,
+            markers: vec![
+                marker(
+                    "14:52:58",
+                    MarkerDetail::Phase {
+                        phase: Phase::Attack,
+                    },
+                ),
+                marker(
+                    "14:53:04",
+                    MarkerDetail::Phase {
+                        phase: Phase::InProgress,
+                    },
+                ),
+                marker(
+                    "14:53:30",
+                    MarkerDetail::Slo {
+                        colour: SloColour::Red,
+                        gateway_error_rate_permille: Some(41),
+                        gateway_latency_p95_ms: Some(660),
+                    },
+                ),
+                marker(
+                    "14:58:04",
+                    MarkerDetail::Phase {
+                        phase: Phase::Finished,
+                    },
+                ),
+            ],
             analysis: Some(
                 "Blue saw the errors of tasks and blamed it twice. The fault was on the \
                  link to notifier: the logs showed outgoing timeouts, not internal errors.\n\n\
@@ -715,6 +761,15 @@ pub(crate) fn round_logs() -> [RoundLog; 2] {
                     },
                 ),
             ],
+            markers: vec![RoundMarker {
+                at: at("15:06:05"),
+                offset_ms: u64::try_from((at("15:06:05") - opened_at).num_milliseconds()).unwrap(),
+                detail: MarkerDetail::Slo {
+                    colour: SloColour::Red,
+                    gateway_error_rate_permille: Some(0),
+                    gateway_latency_p95_ms: Some(640),
+                },
+            }],
             analysis: None,
         },
     ]

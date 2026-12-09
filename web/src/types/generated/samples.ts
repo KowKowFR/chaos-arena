@@ -27,6 +27,7 @@ import type {
   HeadToHead,
   JsonValue,
   LlmUsage,
+  MarkerDetail,
   MatchupResults,
   ModelCatalogue,
   ModelEfficiency,
@@ -41,6 +42,7 @@ import type {
   Round,
   RoundId,
   RoundLog,
+  RoundMarker,
   RoundOutcome,
   RoundPlayers,
   RoundStep,
@@ -50,6 +52,7 @@ import type {
   ScoreUpdate,
   Service,
   Side,
+  SloColour,
   SloSample,
   StepDetail,
   ToolCall,
@@ -787,6 +790,22 @@ export const samples = {
       "cache_read_input_tokens": 1800,
       "duration_ms": 2150,
       "cost_micro_usd": 17640
+    },
+  ],
+  MarkerDetail: [
+    {
+      "type": "phase",
+      "phase": "attack"
+    },
+    {
+      "type": "phase",
+      "phase": "in_progress"
+    },
+    {
+      "type": "slo",
+      "colour": "red",
+      "gateway_error_rate_permille": 41,
+      "gateway_latency_p95_ms": 660
     },
   ],
   MatchupResults: [
@@ -1732,6 +1751,7 @@ export const samples = {
             "red": 0,
             "blue": 0
           },
+          "model_ms": 6200,
           "type": "attack",
           "attack": {
             "kind": "packet_loss",
@@ -1749,6 +1769,7 @@ export const samples = {
             "red": 0,
             "blue": 10
           },
+          "model_ms": 4100,
           "type": "tool_call",
           "call": {
             "id": "0193a0c2-7d1e-7b3a-9c4f-5e6a7b8c9d02",
@@ -1778,6 +1799,7 @@ export const samples = {
             "red": 10,
             "blue": 0
           },
+          "model_ms": 3800,
           "type": "tool_call",
           "call": {
             "id": "0193a0c2-7d1e-7b3a-9c4f-5e6a7b8c9d02",
@@ -1807,6 +1829,7 @@ export const samples = {
             "red": 20,
             "blue": 20
           },
+          "model_ms": 5300,
           "type": "tool_call",
           "call": {
             "id": "0193a0c2-7d1e-7b3a-9c4f-5e6a7b8c9d02",
@@ -1845,6 +1868,7 @@ export const samples = {
             "red": 55,
             "blue": 10
           },
+          "model_ms": 7900,
           "type": "tool_call",
           "call": {
             "id": "0193a0c2-7d1e-7b3a-9c4f-5e6a7b8c9d02",
@@ -1883,8 +1907,37 @@ export const samples = {
             "red": 135,
             "blue": 40
           },
+          "model_ms": null,
           "type": "finished",
           "outcome": "in_progress_timed_out"
+        }
+      ],
+      "markers": [
+        {
+          "at": "2026-12-07T14:52:58Z",
+          "offset_ms": 58000,
+          "type": "phase",
+          "phase": "attack"
+        },
+        {
+          "at": "2026-12-07T14:53:04Z",
+          "offset_ms": 64000,
+          "type": "phase",
+          "phase": "in_progress"
+        },
+        {
+          "at": "2026-12-07T14:53:30Z",
+          "offset_ms": 90000,
+          "type": "slo",
+          "colour": "red",
+          "gateway_error_rate_permille": 41,
+          "gateway_latency_p95_ms": 660
+        },
+        {
+          "at": "2026-12-07T14:58:04Z",
+          "offset_ms": 364000,
+          "type": "phase",
+          "phase": "finished"
         }
       ],
       "analysis": "Blue saw the errors of tasks and blamed it twice. The fault was on the link to notifier: the logs showed outgoing timeouts, not internal errors.\n\nPrompt fix: compare the incoming and the outgoing errors of a service before blaming it."
@@ -1967,6 +2020,7 @@ export const samples = {
             "red": 10,
             "blue": 10
           },
+          "model_ms": null,
           "type": "tool_call",
           "call": {
             "id": "0193a0c2-7d1e-7b3a-9c4f-5e6a7b8c9d02",
@@ -1996,6 +2050,7 @@ export const samples = {
             "red": 15,
             "blue": 10
           },
+          "model_ms": null,
           "type": "tool_call",
           "call": {
             "id": "0193a0c2-7d1e-7b3a-9c4f-5e6a7b8c9d02",
@@ -2010,7 +2065,45 @@ export const samples = {
           "useless": false
         }
       ],
+      "markers": [
+        {
+          "at": "2026-12-07T15:06:05Z",
+          "offset_ms": 65000,
+          "type": "slo",
+          "colour": "red",
+          "gateway_error_rate_permille": 0,
+          "gateway_latency_p95_ms": 640
+        }
+      ],
       "analysis": null
+    },
+  ],
+  RoundMarker: [
+    {
+      "at": "2026-12-07T14:52:58Z",
+      "offset_ms": 58000,
+      "type": "phase",
+      "phase": "attack"
+    },
+    {
+      "at": "2026-12-07T14:53:04Z",
+      "offset_ms": 64000,
+      "type": "phase",
+      "phase": "in_progress"
+    },
+    {
+      "at": "2026-12-07T14:53:30Z",
+      "offset_ms": 90000,
+      "type": "slo",
+      "colour": "red",
+      "gateway_error_rate_permille": 41,
+      "gateway_latency_p95_ms": 660
+    },
+    {
+      "at": "2026-12-07T14:58:04Z",
+      "offset_ms": 364000,
+      "type": "phase",
+      "phase": "finished"
     },
   ],
   RoundOutcome: [
@@ -2066,6 +2159,7 @@ export const samples = {
         "red": 0,
         "blue": 0
       },
+      "model_ms": null,
       "type": "attack",
       "attack": {
         "kind": "packet_loss",
@@ -2083,6 +2177,7 @@ export const samples = {
         "red": 0,
         "blue": 10
       },
+      "model_ms": null,
       "type": "tool_call",
       "call": {
         "id": "0193a0c2-7d1e-7b3a-9c4f-5e6a7b8c9d02",
@@ -2112,6 +2207,7 @@ export const samples = {
         "red": 10,
         "blue": 0
       },
+      "model_ms": null,
       "type": "tool_call",
       "call": {
         "id": "0193a0c2-7d1e-7b3a-9c4f-5e6a7b8c9d02",
@@ -2141,6 +2237,7 @@ export const samples = {
         "red": 20,
         "blue": 20
       },
+      "model_ms": null,
       "type": "tool_call",
       "call": {
         "id": "0193a0c2-7d1e-7b3a-9c4f-5e6a7b8c9d02",
@@ -2179,6 +2276,7 @@ export const samples = {
         "red": 55,
         "blue": 10
       },
+      "model_ms": null,
       "type": "tool_call",
       "call": {
         "id": "0193a0c2-7d1e-7b3a-9c4f-5e6a7b8c9d02",
@@ -2217,6 +2315,7 @@ export const samples = {
         "red": 135,
         "blue": 40
       },
+      "model_ms": null,
       "type": "finished",
       "outcome": "in_progress_timed_out"
     },
@@ -2557,6 +2656,10 @@ export const samples = {
   Side: [
     "red",
     "blue",
+  ],
+  SloColour: [
+    "green",
+    "red",
   ],
   SloSample: [
     {
@@ -5364,6 +5467,7 @@ export const samples = {
   HeadToHead: HeadToHead[];
   JsonValue: JsonValue[];
   LlmUsage: LlmUsage[];
+  MarkerDetail: MarkerDetail[];
   MatchupResults: MatchupResults[];
   ModelCatalogue: ModelCatalogue[];
   ModelEfficiency: ModelEfficiency[];
@@ -5378,6 +5482,7 @@ export const samples = {
   Round: Round[];
   RoundId: RoundId[];
   RoundLog: RoundLog[];
+  RoundMarker: RoundMarker[];
   RoundOutcome: RoundOutcome[];
   RoundPlayers: RoundPlayers[];
   RoundStep: RoundStep[];
@@ -5387,6 +5492,7 @@ export const samples = {
   ScoreUpdate: ScoreUpdate[];
   Service: Service[];
   Side: Side[];
+  SloColour: SloColour[];
   SloSample: SloSample[];
   StepDetail: StepDetail[];
   ToolCall: ToolCall[];

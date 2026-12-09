@@ -1078,6 +1078,69 @@
           }
         }
       },
+      "MarkerDetail": {
+        "oneOf": [
+          {
+            "type": "object",
+            "description": "The round entered `phase`.",
+            "required": [
+              "phase",
+              "type"
+            ],
+            "properties": {
+              "phase": {
+                "$ref": "#/components/schemas/Phase",
+                "description": "The phase entered."
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "phase"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "The SLOs turned `colour`.",
+            "required": [
+              "colour",
+              "type"
+            ],
+            "properties": {
+              "colour": {
+                "$ref": "#/components/schemas/SloColour",
+                "description": "Their new colour."
+              },
+              "gateway_error_rate_permille": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "format": "int32",
+                "description": "The gateway error rate of the sample, in thousandths (`41` is\n4.1 %), rounded; `null` when the sample had none.",
+                "minimum": 0
+              },
+              "gateway_latency_p95_ms": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "format": "int64",
+                "description": "The gateway p95 latency of the sample, in whole milliseconds;\n`null` when the sample had none.",
+                "minimum": 0
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "slo"
+                ]
+              }
+            }
+          }
+        ],
+        "description": "What a marker of a replay records.\n\nIn JSON the variant is named by `type`, next to its fields:\n\n| `type` | Fields | The marker is |\n| --- | --- | --- |\n| `phase` | `phase` | the round entering a phase: `attack` when Red's turn begins, `in_progress` when the fault is applied, `recovering` when a correct diagnosis made the referee lift the fault, `finished` |\n| `slo` | `colour`, `gateway_error_rate_permille`, `gateway_latency_p95_ms` | the SLOs changing colour after the round was opened |\n\nMore kinds of marker can be added later: a reader must skip a `type` it\ndoes not know."
+      },
       "MatchupResults": {
         "type": "object",
         "description": "The results of one tournament: one tab of the Results screen.\n\nEverything but `tournament` follows from `rounds`\n(`MatchupResults::new`), so the numbers of a tab cannot disagree with\nits list of rounds.\n\nA tournament holds at most 20 rounds and eight kinds of fault: nothing\nhere is paginated.",
@@ -1537,6 +1600,13 @@
             },
             "description": "The steps, in the order they happened."
           },
+          "markers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RoundMarker"
+            },
+            "description": "The phases the round entered and the changes of colour of its SLOs,\nin the order they happened: what the timeline shows between the\nsteps. They reveal nothing of Red and are served while the round is\nplayed too."
+          },
           "analysis": {
             "type": [
               "string",
@@ -1545,6 +1615,35 @@
             "description": "What went wrong and how to fix it, in plain text; paragraphs are\nseparated by a blank line. `null` until an analysis has been recorded\nfor the round, which nothing does on its own."
           }
         }
+      },
+      "RoundMarker": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/MarkerDetail",
+            "description": "What happened."
+          },
+          {
+            "type": "object",
+            "required": [
+              "at",
+              "offset_ms"
+            ],
+            "properties": {
+              "at": {
+                "type": "string",
+                "format": "date-time",
+                "description": "When it happened."
+              },
+              "offset_ms": {
+                "type": "integer",
+                "format": "int64",
+                "description": "The same instant on the round clock.",
+                "minimum": 0
+              }
+            }
+          }
+        ],
+        "description": "Something the referee saw happen in a round that is not a step of a\nside: the timeline of a replay places it between the steps.\n\n```json\n{ \"at\": \"2026-12-07T14:52:30Z\", \"offset_ms\": 30000, \"type\": \"slo\", \"colour\": \"red\",\n  \"gateway_error_rate_permille\": 99, \"gateway_latency_p95_ms\": 2246 }\n```"
       },
       "RoundOutcome": {
         "type": "string",
@@ -1614,6 +1713,15 @@
               "score": {
                 "$ref": "#/components/schemas/Score",
                 "description": "The points of both sides in the round right after this step: the\n\"points at this step\" bars. Points also move between steps, with\ntime, so the difference between two steps is not the price of the\nlater one."
+              },
+              "model_ms": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "format": "int64",
+                "description": "How long the actor's model worked on its way to this step: the sum of\nthe durations of its model calls since its previous step, in\nmilliseconds. `0` for the second and later calls of a batch the model\nasked for at once; `null` for the referee and for a side whose\nplayer reported no model call in the round (a baseline).",
+                "minimum": 0
               }
             }
           }
@@ -1775,6 +1883,14 @@
         "enum": [
           "red",
           "blue"
+        ]
+      },
+      "SloColour": {
+        "type": "string",
+        "description": "The colour of the SLOs, as the referee judges a sample with the\nthresholds of the tournament.\n\nIn JSON: `\"green\"` or `\"red\"`.",
+        "enum": [
+          "green",
+          "red"
         ]
       },
       "StepDetail": {

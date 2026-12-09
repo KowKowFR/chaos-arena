@@ -15,8 +15,12 @@
 //! then, each dated when its text began. A step gets the text its side began
 //! to write after its previous step, up to its own instant.
 //!
-//! The other events (the opening and the phases, the SLO samples, the
-//! scores, the usage) are not steps.
+//! The other events are not steps. Two of them make the markers of the log
+//! ([`markers`]): the phases the round entered after it was opened
+//! (`round.phase`), and the SLO samples at which the colour of the SLOs
+//! changed, judged with the thresholds of the tournament (`slo.sample`). The
+//! usage of the model calls (`llm.usage`) gives each step of a side its
+//! `model_ms` ([`model_times`]).
 //!
 //! The score of a step is the score of the round right after it: the
 //! scoring of the round's events with the rules of its tournament, after
@@ -33,7 +37,9 @@
 
 use std::collections::{BTreeSet, HashMap};
 
-use common::read_api::{Actor, RoundLog, RoundOutcome, RoundStep, StepDetail};
+use common::read_api::{
+    Actor, MarkerDetail, RoundLog, RoundMarker, RoundOutcome, RoundStep, SloColour, StepDetail,
+};
 use common::{Event, EventPayload, Phase, Round, RoundId, Score, Side, Timestamp, ToolCallId};
 use sqlx::PgPool;
 
@@ -41,6 +47,7 @@ use super::rounds::{self, RoundRecord};
 use super::{snapshot, stored_records, ReadError};
 use crate::db::read_api::RoundScope;
 use crate::db::{events, tool_calls, tournaments, DbError};
+use crate::engine::{SloHealth, SloThresholds};
 use crate::scoring::RoundScore;
 
 /// The steps of `round` from its events, in the order they happened.
@@ -136,7 +143,116 @@ pub fn steps(
         }
     }
     reasoning(&mut steps, &events);
+    model_times(&mut steps, &events);
     steps
+}
+
+/// Gives each step of a side the time its model worked since the side's
+/// previous step: the sum of the `duration_ms` of the `llm.usage` events of
+/// the side reported after its previous step, up to the instant of the step.
+/// A side that reported no model call in the round keeps `None`, and so does
+/// the referee.
+fn model_times(steps: &mut [RoundStep], events: &[&Event]) {
+    let mut usage: HashMap<Side, Vec<(Timestamp, u64)>> = HashMap::new();
+    for event in events {
+        if let EventPayload::LlmUsage(call) = &event.payload {
+            usage
+                .entry(call.side)
+                .or_default()
+                .push((event.at, call.duration_ms));
+        }
+    }
+
+    let mut previous: HashMap<Side, Timestamp> = HashMap::new();
+    for step in steps {
+        let side = match step.actor {
+            Actor::Red => Side::Red,
+            Actor::Blue => Side::Blue,
+            Actor::Referee => continue,
+        };
+        let Some(calls) = usage.get(&side) else {
+            continue;
+        };
+        let since = previous.get(&side).copied();
+        let total = calls
+            .iter()
+            .filter(|&&(at, _)| since.is_none_or(|since| at > since) && at <= step.at)
+            .map(|&(_, ms)| ms)
+            .fold(0u64, u64::saturating_add);
+        step.model_ms = Some(total);
+        previous.insert(side, step.at);
+    }
+}
+
+/// The markers of `round` from its events, in the order they happened: each
+/// phase it entered after it was opened, and each SLO sample at which the
+/// SLOs changed colour, judged with `thresholds`. The colour before the
+/// first sample is the colour of that sample, so the first marker of the
+/// SLOs is a change, never the opening colour. A sample that is no reading
+/// changes nothing.
+#[must_use]
+pub fn markers(round: &Round, events: &[Event], thresholds: &SloThresholds) -> Vec<RoundMarker> {
+    let mut events: Vec<&Event> = events
+        .iter()
+        .filter(|event| event.round_id == round.id)
+        .collect();
+    events.sort_by_key(|event| event.seq);
+
+    let offset = |event_at: Timestamp| {
+        u64::try_from((event_at - round.opened_at).num_milliseconds()).unwrap_or(0)
+    };
+    let mut markers = Vec::new();
+    let mut colour: Option<SloColour> = None;
+    let mut phases: BTreeSet<Phase> = BTreeSet::new();
+
+    for event in events {
+        let detail = match &event.payload {
+            EventPayload::RoundPhase(change)
+                if change.phase != Phase::Open && phases.insert(change.phase) =>
+            {
+                MarkerDetail::Phase {
+                    phase: change.phase,
+                }
+            }
+            EventPayload::SloSample(sample) => {
+                let now = match thresholds.health(sample) {
+                    SloHealth::Green => SloColour::Green,
+                    SloHealth::Red => SloColour::Red,
+                    SloHealth::NoReading => continue,
+                };
+                let before = colour.replace(now);
+                if before.is_none_or(|before| before == now) {
+                    continue;
+                }
+                MarkerDetail::Slo {
+                    colour: now,
+                    gateway_error_rate_permille: sample
+                        .gateway_error_rate
+                        .and_then(|rate| rounded(rate * 1000.0))
+                        .and_then(|permille| u32::try_from(permille).ok()),
+                    gateway_latency_p95_ms: sample.gateway_latency_p95_ms.and_then(rounded),
+                }
+            }
+            _ => continue,
+        };
+        markers.push(RoundMarker {
+            at: event.at,
+            offset_ms: offset(event.at),
+            detail,
+        });
+    }
+    markers
+}
+
+/// A measure rounded to a whole number; `None` when it is not a finite,
+/// non-negative number.
+fn rounded(value: f64) -> Option<u64> {
+    if !value.is_finite() || value < 0.0 {
+        return None;
+    }
+    // A measure of the SLOs is far below `u64::MAX`: the cast cannot wrap.
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    Some(value.round() as u64)
 }
 
 /// Gives each step of a side the text its side began to write after the
@@ -229,6 +345,9 @@ pub async fn log(db: &PgPool, id: RoundId) -> Result<RoundLog, ReadError> {
         .await?
         .ok_or(ReadError::TournamentNotFound(tournament_id))?;
     let rules = tournaments::find_scoring(&mut *tx, tournament_id).await?;
+    let thresholds = rules
+        .as_ref()
+        .map_or_else(SloThresholds::default, |rules| rules.thresholds);
     let events = events::list_for_round(&mut *tx, id).await?;
     let scored = rounds::score(&events, rules.as_ref());
 
@@ -253,6 +372,7 @@ pub async fn log(db: &PgPool, id: RoundId) -> Result<RoundLog, ReadError> {
         &events,
         scored.as_ref(),
         &useless,
+        &thresholds,
     ))
 }
 
@@ -264,6 +384,7 @@ pub fn round_log(
     events: &[Event],
     scored: Option<&RoundScore>,
     useless: &BTreeSet<ToolCallId>,
+    thresholds: &SloThresholds,
 ) -> RoundLog {
     let steps = steps(
         &record.round,
@@ -277,6 +398,7 @@ pub fn round_log(
         summary: record.summary(),
         max_round_duration_ms,
         steps,
+        markers: markers(&record.round, events, thresholds),
         analysis: None,
     }
     .redacted()
@@ -295,7 +417,8 @@ pub(crate) mod tests {
     use serde_json::json;
     use sqlx::types::Uuid;
 
-    use super::{round_log, steps};
+    use super::{markers, round_log, steps};
+    use crate::engine::SloThresholds;
     use crate::read_api::rounds::tests::{at, attack, attacked, graded, round};
     use crate::read_api::rounds::RoundRecord;
 
@@ -448,6 +571,7 @@ pub(crate) mod tests {
                 &lost_round(&finished.round),
                 None,
                 &useless,
+                &SloThresholds::default(),
             ),
             round_log(
                 &running,
@@ -455,6 +579,7 @@ pub(crate) mod tests {
                 &lost_round(&running.round),
                 None,
                 &useless,
+                &SloThresholds::default(),
             ),
         ]
     }
@@ -645,7 +770,14 @@ pub(crate) mod tests {
             .collect();
         let useless = BTreeSet::from([call_id(2)]);
 
-        let log = round_log(&record, 600_000, &events, None, &useless);
+        let log = round_log(
+            &record,
+            600_000,
+            &events,
+            None,
+            &useless,
+            &SloThresholds::default(),
+        );
 
         assert!(log.keeps_the_secret());
         assert_eq!(log.max_round_duration_ms, 600_000);
@@ -670,7 +802,14 @@ pub(crate) mod tests {
         let record = lost();
         let events = lost_round(&record.round);
 
-        let log = round_log(&record, 600_000, &events, None, &BTreeSet::new());
+        let log = round_log(
+            &record,
+            600_000,
+            &events,
+            None,
+            &BTreeSet::new(),
+            &SloThresholds::default(),
+        );
 
         assert_eq!(log.steps.len(), 6);
         assert_eq!(log.steps[0].actor, Actor::Red);
@@ -694,5 +833,153 @@ pub(crate) mod tests {
         }
         assert!(steps.windows(2).all(|pair| pair[0].at <= pair[1].at));
         assert_eq!(steps[0].detail, StepDetail::Attack { attack: attack() });
+    }
+
+    fn slo(error_rate: Option<f64>, latency_ms: Option<f64>) -> EventPayload {
+        EventPayload::SloSample(common::SloSample {
+            gateway_error_rate: error_rate,
+            gateway_latency_p95_ms: latency_ms,
+            service_latency_p95_ms: std::collections::BTreeMap::new(),
+        })
+    }
+
+    fn usage(round: RoundId, side: Side, duration_ms: u64) -> EventPayload {
+        EventPayload::LlmUsage(common::LlmUsage {
+            round_id: round,
+            side,
+            model: "claude-haiku-5-5".to_owned(),
+            input_tokens: 1,
+            output_tokens: 1,
+            cache_creation_input_tokens: 0,
+            cache_read_input_tokens: 0,
+            duration_ms,
+            cost_micro_usd: 1,
+        })
+    }
+
+    #[test]
+    fn markers_are_the_phases_entered_and_the_changes_of_colour() {
+        let finished = round(1, Phase::Finished, None);
+        let events = events(
+            finished.id,
+            vec![
+                (0, phase(Phase::Open)),
+                (1, slo(Some(0.0), Some(70.0))),
+                (10, phase(Phase::Attack)),
+                (14, phase(Phase::InProgress)),
+                (16, slo(Some(0.0), Some(80.0))),
+                (18, slo(Some(0.0985), Some(2_245.6))),
+                (20, slo(None, None)),
+                (22, slo(Some(0.2), Some(2_400.0))),
+                (30, phase(Phase::Recovering)),
+                (40, slo(Some(0.0), Some(69.4))),
+                (52, phase(Phase::Finished)),
+                (52, phase(Phase::Finished)),
+            ],
+        );
+
+        let markers = markers(&finished, &events, &SloThresholds::default());
+        let json = serde_json::to_value(&markers).unwrap();
+
+        assert_eq!(
+            json,
+            json!([
+                { "at": "2026-12-07T14:45:10Z", "offset_ms": 10_000, "type": "phase", "phase": "attack" },
+                { "at": "2026-12-07T14:45:14Z", "offset_ms": 14_000, "type": "phase", "phase": "in_progress" },
+                {
+                    "at": "2026-12-07T14:45:18Z", "offset_ms": 18_000, "type": "slo", "colour": "red",
+                    "gateway_error_rate_permille": 99, "gateway_latency_p95_ms": 2_246
+                },
+                { "at": "2026-12-07T14:45:30Z", "offset_ms": 30_000, "type": "phase", "phase": "recovering" },
+                {
+                    "at": "2026-12-07T14:45:40Z", "offset_ms": 40_000, "type": "slo", "colour": "green",
+                    "gateway_error_rate_permille": 0, "gateway_latency_p95_ms": 69
+                },
+                { "at": "2026-12-07T14:45:52Z", "offset_ms": 52_000, "type": "phase", "phase": "finished" },
+            ])
+        );
+    }
+
+    #[test]
+    fn a_step_gets_the_model_time_of_its_side_since_its_previous_step() {
+        let finished = round(1, Phase::Finished, None);
+        let id = finished.id;
+        let events = events(
+            id,
+            vec![
+                (10, phase(Phase::Attack)),
+                (12, usage(id, Side::Red, 3_000)),
+                (13, usage(id, Side::Red, 2_000)),
+                (14, EventPayload::RedAttack(attack())),
+                (14, phase(Phase::InProgress)),
+                (16, usage(id, Side::Blue, 1_500)),
+                (
+                    17,
+                    EventPayload::ToolCall(call(
+                        1,
+                        Side::Blue,
+                        ToolName::Pods,
+                        ToolVerdict::Allowed,
+                    )),
+                ),
+                (
+                    17,
+                    EventPayload::ToolCall(call(
+                        2,
+                        Side::Blue,
+                        ToolName::Logs,
+                        ToolVerdict::Allowed,
+                    )),
+                ),
+                (20, usage(id, Side::Blue, 2_500)),
+                (
+                    21,
+                    EventPayload::ToolCall(call(
+                        3,
+                        Side::Blue,
+                        ToolName::Declare,
+                        ToolVerdict::Allowed,
+                    )),
+                ),
+                (25, usage(id, Side::Blue, 900)),
+                (40, phase(Phase::Finished)),
+            ],
+        );
+
+        let steps = steps(
+            &finished,
+            Some(RoundOutcome::Recovered),
+            &events,
+            |_| Score::default(),
+            |_| false,
+        );
+        let times: Vec<(Actor, Option<u64>)> = steps
+            .iter()
+            .map(|step| (step.actor, step.model_ms))
+            .collect();
+
+        assert_eq!(
+            times,
+            [
+                (Actor::Red, Some(5_000)),
+                (Actor::Blue, Some(1_500)),
+                (Actor::Blue, Some(0)),
+                (Actor::Blue, Some(2_500)),
+                (Actor::Referee, None),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_side_without_model_calls_has_no_model_time() {
+        let finished = round(1, Phase::Finished, None);
+        let steps = steps(
+            &finished,
+            Some(RoundOutcome::Recovered),
+            &lost_round(&finished),
+            |_| Score::default(),
+            |_| false,
+        );
+        assert!(steps.iter().all(|step| step.model_ms.is_none()));
     }
 }
