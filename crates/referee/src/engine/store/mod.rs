@@ -10,8 +10,8 @@
 //! its configuration and its scoring rules, each round with its phase, when
 //! it entered it and its score, the answer sheet, the faults that may still
 //! be in the cluster, every tool call and diagnosis, the usage of every model
-//! call, the answer given to every idempotency key, and what the scoring
-//! decided about each finished round.
+//! call, the answer given to every idempotency key, what the scoring decided
+//! about each finished round, and which round the operator stopped.
 
 mod memory;
 mod pg;
@@ -198,6 +198,17 @@ pub trait GameStore: Send + Sync {
     /// Finishes a round: its `finished_at`, `winner` and `score` are final,
     /// and the facts of its scoring are recorded with them.
     async fn finish_round(&self, round: &Round, facts: &RoundFacts) -> Result<(), StoreError>;
+    /// Stops the tournament of `round` while the round is played: the round
+    /// is finished as [`finish_round`](Self::finish_round) does, marked as
+    /// stopped (it has no winner), and its tournament ends at the end of the
+    /// round with `reason`, in one change. A conflict when the round is
+    /// finished, has a winner, or its tournament has ended.
+    async fn stop_round(
+        &self,
+        round: &Round,
+        facts: &RoundFacts,
+        reason: &str,
+    ) -> Result<(), StoreError>;
 
     // Faults.
 

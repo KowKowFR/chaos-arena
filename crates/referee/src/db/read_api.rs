@@ -24,7 +24,7 @@ use sqlx::{PgExecutor, Row};
 
 use super::{diagnoses, from_stored, parse_name, to_bigint, DbError};
 use crate::read_api::rounds::{RoundRecord, ScoringFacts};
-use crate::read_api::usage::{BucketTokens, CallGroup};
+use crate::read_api::usage::{BucketTokens, CallGroup, SideCost};
 
 /// A set of rounds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -110,10 +110,10 @@ pub async fn count_tournaments_created(
 }
 
 /// The rounds of `scope` in the order they were opened. A finished round
-/// comes with Red's attack, the instant it was applied and the facts the
-/// scoring stored with its end (migration `0003`); a round being played
-/// with none of them. The diagnoses ([`diagnoses`]) and the usage are left
-/// empty.
+/// comes with Red's attack, the instant it was applied, the facts the
+/// scoring stored with its end (migration `0003`) and whether it was
+/// stopped (migration `0005`); a round being played with none of them. The
+/// diagnoses ([`diagnoses`]) and the usage are left empty.
 ///
 /// The attack was applied when the round entered `in_progress`: the instant
 /// of its `red.attack` or `round.phase` event, the first of the two, which
@@ -130,7 +130,7 @@ pub async fn rounds(
         ($where:literal) => {
             concat!(
                 "SELECT r.id, r.tournament_id, r.number, r.phase, r.red_score, r.blue_score, \
-                        r.winner, r.opened_at, r.finished_at, \
+                        r.winner, r.opened_at, r.finished_at, r.stopped, \
                         a.kind, a.target, a.intensity, a.justification, \
                         CASE WHEN a.round_id IS NOT NULL THEN COALESCE( \
                             (SELECT min(e.at) FROM events e \
@@ -256,6 +256,41 @@ pub async fn call_groups(
     };
     let rows = query.fetch_all(db).await?;
     rows.iter().map(call_group_from_row).collect()
+}
+
+/// The cost of the calls the referee received from `since` on, added up by
+/// round and side, each with whether its round is finished, in a stable
+/// order. A sum beyond the largest `bigint` is capped at it.
+pub async fn costs_since(
+    db: impl PgExecutor<'_>,
+    since: Timestamp,
+) -> Result<Vec<SideCost>, DbError> {
+    let rows = sqlx::query(
+        "SELECT c.round_id, r.tournament_id, c.side, r.phase = 'finished' AS finished, \
+                LEAST(sum(c.cost_micro_usd), 9223372036854775807)::bigint AS cost_micro_usd \
+         FROM llm_calls c JOIN rounds r ON r.id = c.round_id \
+         WHERE c.created_at >= $1 \
+         GROUP BY c.round_id, r.tournament_id, c.side, r.phase \
+         ORDER BY c.round_id, c.side",
+    )
+    .bind(since)
+    .fetch_all(db)
+    .await?;
+
+    rows.iter()
+        .map(|row| {
+            Ok(SideCost {
+                round: RoundId(row.try_get::<Uuid, _>("round_id")?),
+                tournament: TournamentId(row.try_get::<Uuid, _>("tournament_id")?),
+                side: parse_name("llm_calls.side", row.try_get("side")?)?,
+                finished: row.try_get("finished")?,
+                cost_micro_usd: from_stored(
+                    "cost_micro_usd",
+                    row.try_get::<i64, _>("cost_micro_usd")?,
+                )?,
+            })
+        })
+        .collect()
 }
 
 /// The tokens of the calls of `scope`, by side and by bucket: the bucket of
@@ -412,6 +447,7 @@ fn record_from_row(row: &PgRow) -> Result<RoundRecord, DbError> {
 
     Ok(RoundRecord {
         attack,
+        stopped: row.try_get("stopped")?,
         attacked_at,
         scoring: ScoringFacts {
             detection_ms,

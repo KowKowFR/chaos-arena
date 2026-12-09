@@ -9,6 +9,7 @@ export {
   useCreateTournament,
   useModels,
   useRoundLog,
+  useStopTournament,
   useTournamentResults,
   useUsage,
   modelsQuery,

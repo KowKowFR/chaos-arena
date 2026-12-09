@@ -32,9 +32,10 @@ pub(super) fn router() -> Router<AppState> {
 /// Everything the Usage screen shows for one period, and what the usage
 /// card of the Live screen needs: the totals of the period by side, the
 /// grand totals of the round, the tournament and the month, the token chart,
-/// the usage by model, Blue's efficiency, the monthly credits, the latest
-/// calls and the rounds of the period. `last_seq` says which events of the
-/// live stream the report already counts.
+/// the usage by model, Blue's efficiency, the credits of the month and the
+/// prepaid balance, the latest calls and the rounds of the period.
+/// `last_seq` says which events of the live stream the report already
+/// counts.
 #[utoipa::path(
     get,
     path = "/api/usage",
@@ -66,7 +67,13 @@ pub(super) async fn report(
     let query = parse(raw.as_deref())
         .map_err(|message| ReadApiError::new(ErrorCode::InvalidRequest, message))?;
 
-    let report = usage::report(&state.db, query, Clock::system().now()).await?;
+    let report = usage::report(
+        &state.db,
+        query,
+        Clock::system().now(),
+        state.config.api_credits,
+    )
+    .await?;
     Ok(Json(report))
 }
 

@@ -68,7 +68,11 @@
 //!   and nothing about the attack, which Blue never receives. The system
 //!   prompt ([`crate::blue_prompt`]) is rendered once, when the agent is
 //!   built, and the tool definitions ([`blue_tools`]) are built once: both
-//!   are the same bytes on every request of every round.
+//!   are the same bytes on every request of every round, so that the first
+//!   request of a round can read them from the prompt cache. What changes
+//!   from one request to the next (the budget, the time left) is in the
+//!   messages, after them. See
+//!   [`ClaudeOptions::prompt_cache`](crate::llm::ClaudeOptions::prompt_cache).
 //! - **Every tool call goes to the referee's tools endpoint**, `declare`
 //!   included, exactly as the model wrote it: the referee is the one that
 //!   records and refuses an unknown tool or malformed arguments, and the
@@ -102,6 +106,7 @@
 //! | The referee reports the declarations spent | `AttemptsExhausted` | The same |
 //! | The deadline of the phase passes | `TimedOut` | Cancels the model call or the request in flight, sends nothing more |
 //! | The referee answers `round_finished`, to a call or to text | `RoundFinished` | Sends nothing more for the round |
+//! | Before a model call that is not the first of the round, the referee's status shows the round finished: the operator stopped the tournament, or the round ended while a tool ran | `RoundFinished` | Asks the model nothing more, sends nothing more |
 //! | The referee answers `wrong_phase` | `PhaseChanged` | Sends no more calls |
 //! | The model ends its turn without a `correct` declaration | | Reminds it once that the round is on and that only `declare` counts |
 //! | It ends its turn again | `GaveUp` | Stops |

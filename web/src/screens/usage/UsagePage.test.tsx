@@ -21,6 +21,7 @@ import {
 import { renderApp } from "../../test/renderApp.tsx";
 import { samples } from "../../types/generated/samples.ts";
 import type {
+  CreditBalance,
   CreditBudget,
   RoundSummary,
   UsageReport,
@@ -685,6 +686,119 @@ describe("UsagePage, the budget", () => {
   });
 });
 
+describe("UsagePage, the prepaid credits", () => {
+  beforeEach(() => {
+    fakeReducedMotion(true);
+  });
+
+  // The budget of a referee told $200 of credits from December 8, from the
+  // samples of the Rust serializer: seen eight hours in, six rounds
+  // finished on the credits.
+  const [, , prepaid] = samples.CreditBudget as CreditBudget[];
+  const [seen, fresh] = samples.CreditBalance as CreditBalance[];
+
+  function withBalance(balance: Partial<CreditBalance>): UsageReport {
+    const report = sample("tournament");
+    report.budget = { ...prepaid, balance: { ...seen, ...balance } };
+    return report;
+  }
+
+  /** The figure at the right of the row labelled `label`. */
+  function row(label: string): HTMLElement | null {
+    return region("Budget").getByText(label).nextElementSibling as HTMLElement;
+  }
+
+  it("shows what is used of the amount, what is left and how long it lasts", async () => {
+    await openReport(referee(withBalance({})));
+
+    const budget = region("Budget");
+    expect(
+      budget.getByRole("img", { name: "<1% of the API credits used" }),
+    ).toBeInTheDocument();
+    expect(budget.getByText("API credits")).toBeVisible();
+    expect(budget.getByText("$0.61 used of $200 since Dec 8")).toBeVisible();
+    expect(budget.getByText("$199.39 left")).toBeVisible();
+    expect(row("Spending")).toHaveTextContent("$1.83 a day");
+    expect(row("Rounds left at the average")).toHaveTextContent("about 2,215");
+    expect(
+      budget.getByText(
+        "$0.09 a round on average, over the 6 rounds finished on the credits since Dec 8.",
+      ),
+    ).toBeVisible();
+    // An estimate: the badge, and where the real balance is.
+    expect(budget.getByText("Estimate")).toBeVisible();
+    expect(
+      budget.getByText(
+        "Estimated from the agents' own costs: the bill is the one in the Claude Console.",
+      ),
+    ).toBeVisible();
+    // None of the month: the credits do not reset.
+    expect(budget.queryByText(/this month/)).not.toBeInTheDocument();
+    expect(budget.queryByText(/Resets on/)).not.toBeInTheDocument();
+    expect(budget.queryByText(/not configured/)).not.toBeInTheDocument();
+    expect(budget.queryByText(/used up/)).not.toBeInTheDocument();
+  });
+
+  it("counts no rounds left before a round is finished on the credits", async () => {
+    await openReport(referee(withBalance(fresh)));
+
+    const budget = region("Budget");
+    expect(budget.getByText("$0.00 used of $200 since Dec 8")).toBeVisible();
+    expect(budget.getByText("$200.00 left")).toBeVisible();
+    expect(row("Spending")).toHaveTextContent("–");
+    expect(row("Rounds left at the average")).toHaveTextContent("–");
+    expect(
+      budget.getByText(
+        "No round finished on the credits yet, so no average to count the rounds left with.",
+      ),
+    ).toBeVisible();
+    expect(
+      budget.getByRole("img", { name: "0% of the API credits used" }),
+    ).toBeInTheDocument();
+  });
+
+  it("speaks of the one round when the average is over a single round", async () => {
+    await openReport(
+      referee(
+        withBalance({
+          rounds_finished: 1,
+          used_per_round_micro_usd: 120_000,
+          rounds_left: 1661,
+        }),
+      ),
+    );
+
+    expect(
+      region("Budget").getByText(
+        "$0.12 for the one round finished on the credits since Dec 8.",
+      ),
+    ).toBeVisible();
+    expect(row("Rounds left at the average")).toHaveTextContent("about 1,661");
+  });
+
+  it("says when the credits are used up", async () => {
+    await openReport(
+      referee(
+        withBalance({
+          used_micro_usd: 212_500_000,
+          left_micro_usd: 0,
+          rounds_left: 0,
+        }),
+      ),
+    );
+
+    const budget = region("Budget");
+    expect(budget.getByText("$0.00 left")).toBeVisible();
+    expect(
+      budget.getByText("By this estimate, the credits are used up."),
+    ).toBeVisible();
+    expect(
+      budget.getByRole("img", { name: "106% of the API credits used" }),
+    ).toBeInTheDocument();
+    expect(row("Rounds left at the average")).toHaveTextContent("about 0");
+  });
+});
+
 describe("UsagePage, Blue efficiency by model", () => {
   beforeEach(() => {
     fakeReducedMotion(true);
@@ -911,6 +1025,26 @@ describe("UsagePage, the per-round table", () => {
     const row = region(/^Per-round detail/).getAllByRole("row")[1];
     expect(within(row).getByText("no attack")).toBeVisible();
     expect(within(row).getByText("no winner")).toBeVisible();
+  });
+
+  it("says when a round was stopped, rather than that it had no winner", async () => {
+    const report = sample("round");
+    const [summary] = report.rounds;
+    const stopped: RoundSummary = {
+      ...summary,
+      round: {
+        ...summary.round,
+        phase: "finished",
+        finished_at: summary.round.opened_at,
+      },
+      outcome: "stopped",
+    };
+    report.rounds = [stopped];
+    await openReport(referee(report));
+
+    const row = region(/^Per-round detail/).getAllByRole("row")[1];
+    expect(within(row).getByText("stopped")).toBeVisible();
+    expect(within(row).queryByText("no winner")).not.toBeInTheDocument();
   });
 
   it("says when there is no round", async () => {

@@ -1,18 +1,19 @@
 /*
  * Live screen (design/DESIGN.md §6.4, design/reference/03-live.dc.html).
  *
- * LAYOUT. Five rows, 14 px apart. From 1280 px up, rows 2 to 4 hold two
+ * LAYOUT. Six rows, 14 px apart. From 1280 px up, rows 3 to 5 hold two
  * blocks; below, every block takes the full width, in this order:
  *
  *   row 1  header                                      header/      done
- *   row 2  Red agent card      | Blue agent card       agents/      #82
- *   row 3  Blue's searches     | service traffic map   searches/    #83
+ *   row 2  the 3D arena, across the screen             arena/       #185
+ *   row 3  Red agent card      | Blue agent card       agents/      #82
+ *   row 4  Blue's searches     | service traffic map   searches/    #83
  *                                                       traffic/     #84
- *   row 4  latency chart       | Claude usage card     latency/     #85
+ *   row 5  latency chart       | Claude usage card     latency/     #85
  *                                                       usage/       #85
- *   row 5  rounds strip and Red's answer sheet         rounds/      done
+ *   row 6  rounds strip and Red's answer sheet         rounds/      done
  *
- * Row 2 is two equal columns; rows 3 and 4 are a wide block and a 380 px
+ * Row 3 is two equal columns; rows 4 and 5 are a wide block and a 380 px
  * side block. The grid is in LivePage.module.css and nothing in a block
  * depends on it: the root element of a block is its card, which fills the
  * cell it is given.
@@ -48,7 +49,9 @@
  */
 import { useSearchParams } from "react-router";
 import { AgentCard } from "./agents/AgentCard.tsx";
+import { ArenaCard } from "./arena/ArenaCard.tsx";
 import { useSampleMatch } from "./demo/useSampleMatch.ts";
+import { useLatestTournament } from "./header/latestTournament.ts";
 import { LiveHeader } from "./header/LiveHeader.tsx";
 import { LatencyChart } from "./latency/LatencyChart.tsx";
 import styles from "./LivePage.module.css";
@@ -65,10 +68,15 @@ export function LivePage() {
   const [searchParams] = useSearchParams();
   const sample = searchParams.get(DEMO_PARAM) === "1";
   useSampleMatch(sample);
+  const tournament = useLatestTournament();
 
   return (
     <div className={styles.page}>
-      <LiveHeader sample={sample} />
+      <LiveHeader sample={sample} tournament={tournament} />
+
+      <div className={`ca-up ${styles.delay1}`}>
+        <ArenaCard />
+      </div>
 
       <div className={`ca-up ${styles.delay1} ${styles.pair}`}>
         <AgentCard side="red" />

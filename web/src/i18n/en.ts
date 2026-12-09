@@ -103,6 +103,10 @@ export const en = {
         title: "A tournament is already running",
         text: "The referee plays one tournament at a time. Wait for the current one to end, or follow it on the Live screen.",
       },
+      tournament_not_running: {
+        title: "This tournament is not running",
+        text: "It has played its last round: there is nothing left to stop.",
+      },
       series_full: {
         title: "This series is full",
         text: "The series already holds as many tournaments as it can. Pick another series.",
@@ -467,6 +471,26 @@ export const en = {
         badge: "Round over",
         hint: "Waiting for the next round.",
       },
+      // The latest tournament was stopped, by the operator or the referee.
+      stopped: {
+        badge: "Stopped",
+        hint: "The tournament was stopped: no other round will start.",
+        because: (reason: string) =>
+          `The tournament was stopped: ${reason}. No other round will start.`,
+      },
+    },
+    // Header: stopping the running tournament
+    // (src/screens/live/header/StopTournament.tsx).
+    stop: {
+      button: "Stop the tournament",
+      confirm: {
+        title: "Stop the tournament?",
+        text: "The round being played ends now as stopped and its fault is removed from the cluster. No other round starts, and a stopped tournament cannot be resumed.",
+        cancel: "Keep playing",
+        confirm: "Stop now",
+        busy: "Stopping…",
+      },
+      done: "The tournament is stopped.",
     },
     // Shown with ?demo=1, when the screen plays its sample round.
     sample: {
@@ -975,6 +999,51 @@ export const en = {
           "No connection to the referee: these are the last totals received.",
       },
     },
+
+    // The 3D arena above the agent cards (src/screens/live/arena).
+    arena: {
+      title: "Arena",
+      role: "the rack takes the leader's color",
+      // The button that hides or shows the scene. The hidden end completes
+      // what a screen reader hears: "Hide the arena".
+      hide: "Hide",
+      show: "Show",
+      target: " the arena",
+      // Under the still picture shown where 3D is not available, or failed.
+      still: "Still picture: 3D is not available in this browser.",
+      sides: {
+        red: "Red",
+        blue: "Blue",
+      },
+      colors: {
+        red: "red",
+        blue: "blue",
+      },
+      // Text alternative of the scene: sentences put one after the other.
+      // Activity only: never what a side wrote or which fault Red chose.
+      summary: {
+        noRound: "No round in progress.",
+        noScore: "No score yet: the rack is neutral.",
+        level: (points: number) =>
+          `Level at ${points} points: the rack is neutral.`,
+        leads: (leader: string, ahead: number, behind: number, color: string) =>
+          `${leader} leads ${ahead} to ${behind}: the rack glows ${color}.`,
+        // Keyed by pose (src/screens/live/arena/pose.ts).
+        poses: {
+          idle: (side: string) => `${side} is resting.`,
+          typing: (side: string) => `${side} is typing.`,
+          cheer: (side: string) => `${side} cheers.`,
+          slump: (side: string) => `${side} slumps.`,
+        },
+        // The beacon on the rack, keyed by health (src/screens/live/arena/view.ts).
+        health: {
+          none: "",
+          healthy: "The service is healthy.",
+          fault: "The attack has landed: a fault is active.",
+          recovering: "The fault was found: the service is recovering.",
+        },
+      },
+    },
   },
 
   // --- Results (src/screens/results) ---
@@ -1264,6 +1333,7 @@ export const en = {
       won: "How Blue won this round",
       forfeit: "Why Red forfeited this round",
       noWinner: "Why this round had no winner",
+      stopped: "This round was stopped",
       running: "This round is still being played",
     },
     winner: {
@@ -1383,6 +1453,8 @@ export const en = {
           "Time ran out before Blue gave a correct diagnosis.",
         recovering_timed_out:
           "Blue's diagnosis was correct, but the SLOs stayed red until the end.",
+        stopped:
+          "The tournament was stopped while this round was played: the round ended there, without a winner, and its fault was removed.",
       },
       over: "The round is over.",
       answerSheet: (fault: string, target: string) =>
@@ -1481,6 +1553,7 @@ export const en = {
       attack_timed_out: "No attack in time",
       in_progress_timed_out: "No correct diagnosis in time",
       recovering_timed_out: "SLOs stayed red",
+      stopped: "Stopped",
     },
   },
 
@@ -1600,7 +1673,8 @@ export const en = {
       empty: "No model call in this period yet.",
     },
 
-    // The monthly API credits.
+    // The API credits: the prepaid balance when the referee is told one
+    // (`budget.balance`), otherwise the month.
     budget: {
       title: "Budget",
       credits: "API credits this month",
@@ -1617,6 +1691,29 @@ export const en = {
       overPace:
         "At this pace, the allowance runs out before the end of the month.",
       noRollover: "Credits do not roll over.",
+
+      // Prepaid credits: an amount bought once, counted from a day, which
+      // does not reset.
+      prepaid: {
+        credits: "API credits",
+        usedOf: (used: string, amount: string, day: string) =>
+          `${used} used of ${amount} since ${day}`,
+        left: (left: string) => `${left} left`,
+        gauge: (percent: string) => `${percent} of the API credits used`,
+        pace: "Spending",
+        perDay: (amount: string) => `${amount} a day`,
+        roundsLeft: "Rounds left at the average",
+        about: (rounds: string) => `about ${rounds}`,
+        // Under the rounds left: the average they are counted with.
+        average: (cost: string, rounds: number, day: string) =>
+          rounds === 1
+            ? `${cost} for the one round finished on the credits since ${day}.`
+            : `${cost} a round on average, over the ${rounds} rounds finished on the credits since ${day}.`,
+        noAverage:
+          "No round finished on the credits yet, so no average to count the rounds left with.",
+        usedUp: "By this estimate, the credits are used up.",
+        bill: "Estimated from the agents' own costs: the bill is the one in the Claude Console.",
+      },
     },
 
     // "Blue efficiency by model".
@@ -1674,6 +1771,7 @@ export const en = {
         blue: "Blue",
         playing: "in progress",
         none: "no winner",
+        stopped: "stopped",
       },
       empty: "No round played yet.",
     },

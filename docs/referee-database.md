@@ -102,7 +102,10 @@ Written by the round engine on `POST /api/tournaments`
 (`tournaments::create`: the configuration as the engine runs it, every
 default and the seed of a random Red filled in, so that it reads back as a
 `TournamentConfig`), and ended by it (`tournaments::end`: finished, or stopped
-with the reason, for instance when green is not reached between two rounds).
+with the reason, for instance when green is not reached between two rounds,
+or `stopped by the operator` on `POST /api/tournaments/{id}/stop`; a stop in
+the middle of a round ends the tournament in the transaction that finishes
+the round).
 Read by the engine at startup to resume (`tournaments::running`, newest
 first: the referee runs one at a time and stops any older one it finds), by
 M3-15, and by M6-01: an interrupted tournament is one with `ended_at IS NULL`,
@@ -124,6 +127,7 @@ series (`config->>'series'`).
 | `phase_since` | `timestamptz` not null | When the round entered its current phase (migration `0002`). |
 | `detected_at` | `timestamptz` | When the scoring counts the fault as detected: the first time Blue named the attacked service. Written with the end of the round; null before, and when Blue never did (migration `0003`). |
 | `attack_effective` | `boolean` | Whether the attack breached the SLOs long enough to count. Written with the end of the round; null before, and for a round without an attack (migration `0003`). |
+| `stopped` | `boolean` not null | Whether the round ended because the operator stopped its tournament while it was played: the outcome `stopped` of the read API, which nothing else stored tells apart from a timeout. Default `false`; set in the transaction that finishes the round and ends its tournament (`rounds::mark_stopped`, migration `0005`). |
 
 - `rounds_tournament_number_key`: unique `(tournament_id, number)`. Also the
   index for "the rounds of a tournament in order" and "its last round".
@@ -136,6 +140,7 @@ series (`config->>'series'`).
 - `rounds_detected_at_check`, `rounds_attack_effective_check`: the facts of
   the scoring only on a finished round, and no detection before the
   opening.
+- `rounds_stopped_check`: a stopped round is finished and has no winner.
 
 Written by the round engine with the state machine (M3-03): `rounds::insert`
 opens a round (its `phase_since` is its opening, or its end when it is stored

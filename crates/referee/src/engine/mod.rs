@@ -47,6 +47,39 @@
 //!    the next round (1), or the end of the tournament after its last round:
 //!    `finished`, or `stopped` with the reason when it gave up.
 //!
+//! # Stopping a tournament
+//!
+//! The operator stops the running tournament with
+//! `POST /api/tournaments/{id}/stop` ([`Engine::stop_tournament`]). The
+//! tournament is recorded `stopped`, with the reason
+//! [`Tournament::OPERATOR_STOP_REASON`], at the instant of the stop, and no
+//! other round opens; what else happens depends on where it stands:
+//!
+//! - **A round is played**, in any phase: it ends at once through the state
+//!   machine ([`Input::Stop`](crate::round::Input::Stop)), with the outcome
+//!   `stopped` and no winner, dated at the stop. It is scored like any end
+//!   (no end-of-round points: see [`scoring`]), and its end, its mark of a
+//!   stopped round and the end of the tournament are recorded in one change
+//!   ([`GameStore::stop_round`]); then `round.phase` to `finished`,
+//!   `score.updated` and `round.finished` are published, as for any end.
+//!   The agents' requests get `round_finished` from then on. The round is
+//!   then cleaned up like any other (its running tool calls first, then its
+//!   fault, retried, then the sweep), and that is the last thing the
+//!   tournament does.
+//! - **Between two rounds**, while the next one waits for green: the end is
+//!   recorded and the wait is over. While the fault of a finished round is
+//!   being removed, the end is recorded and the cleanup goes on to its end.
+//! - **After its last round**, while that round is cleaned up or the end of
+//!   the tournament is recorded, there is nothing left to stop:
+//!   [`StopError::Ending`].
+//!
+//! The answer is the tournament as recorded. A tournament that is already
+//! stopped is answered as it is, so a repeated stop is harmless; a finished
+//! one is [`StopError::Finished`]. Since the end is recorded before
+//! anything is answered, a referee that restarts never resumes a stopped
+//! tournament, and the sweep at startup removes a fault whose cleanup it
+//! did not finish.
+//!
 //! Every round is scored ([`Scoring`], see [`scoring`]): live after each SLO
 //! sample and each diagnosis (`score.updated` when the score changes), and
 //! finally when it ends, before the end is published (`round.phase` to
@@ -262,6 +295,13 @@ pub enum CreateError {
     /// `tournament_running`.
     #[error("tournament {0} is running: a tournament can only be created once it has ended")]
     TournamentRunning(TournamentId),
+    /// `tournament_running`: the tournament was stopped, and the cleanup of
+    /// its last round is not over.
+    #[error(
+        "tournament {0} was stopped and the fault of its last round is being removed: try \
+         again in a moment"
+    )]
+    Stopping(TournamentId),
     /// `series_full`.
     #[error("the series `{series}` already holds {max} tournaments")]
     SeriesFull {
@@ -274,6 +314,26 @@ pub enum CreateError {
     #[error("{}", problems(.0))]
     InvalidConfig(Vec<ConfigError>),
     /// `internal`: the cause is logged, never sent.
+    #[error("internal server error")]
+    Internal(#[source] Box<dyn std::error::Error + Send + Sync>),
+}
+
+/// Why a tournament was not stopped.
+#[derive(Debug, Error)]
+pub enum StopError {
+    /// `tournament_not_found`.
+    #[error("no tournament has the id {0}")]
+    NotFound(TournamentId),
+    /// `tournament_not_running`: it played every round.
+    #[error("tournament {0} is finished: every round was played, there is nothing to stop")]
+    Finished(TournamentId),
+    /// `tournament_not_running`: it played its last round and ends once
+    /// that round is cleaned up.
+    #[error(
+        "tournament {0} has played its last round and is ending: there is nothing left to stop"
+    )]
+    Ending(TournamentId),
+    /// `internal`: nothing was changed; the cause is logged, never sent.
     #[error("internal server error")]
     Internal(#[source] Box<dyn std::error::Error + Send + Sync>),
 }
@@ -369,6 +429,21 @@ impl Engine {
         self.ask(|reply| Command::CreateTournament { config, reply })
             .await
             .unwrap_or_else(|| Err(CreateError::Internal(stopped())))
+    }
+
+    /// Stops the tournament `id`: see the module documentation. The answer
+    /// is the tournament, `stopped`, as recorded.
+    ///
+    /// # Errors
+    ///
+    /// See [`StopError`].
+    pub async fn stop_tournament(&self, id: TournamentId) -> Result<Tournament, StopError> {
+        self.ask(|reply| Command::Stop {
+            tournament: id,
+            reply,
+        })
+        .await
+        .unwrap_or_else(|| Err(StopError::Internal(stopped())))
     }
 
     /// What the engine shows now.

@@ -15,6 +15,7 @@
  * | `round_not_found` | 404 | The round id of the path or of the query is unknown |
  * | `method_not_allowed` | 405 | The route does not accept the method |
  * | `tournament_running` | 409 | A tournament cannot be created while another one is running |
+ * | `tournament_not_running` | 409 | The tournament to stop has played its last round: it is finished, or ending |
  * | `series_full` | 409 | The series of the configuration already holds its maximum of tournaments |
  * | `invalid_config` | 422 | The body is a configuration, but it breaks a rule; the message names the rule |
  * | `internal` | 500 | The referee failed; the cause is logged, never sent |
@@ -27,4 +28,4 @@
  * with the `Other` variant directly: they map known names to their variant,
  * so `Other` never holds one of them.
  */
-export type ErrorCode = "invalid_request" | "not_found" | "tournament_not_found" | "round_not_found" | "method_not_allowed" | "tournament_running" | "series_full" | "invalid_config" | "internal" | string;
+export type ErrorCode = "invalid_request" | "not_found" | "tournament_not_found" | "round_not_found" | "method_not_allowed" | "tournament_running" | "tournament_not_running" | "series_full" | "invalid_config" | "internal" | string;

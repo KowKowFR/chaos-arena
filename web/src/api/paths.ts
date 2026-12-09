@@ -91,6 +91,10 @@ export const apiPaths = {
   results: (tournamentId: TournamentId): string =>
     `${API_BASE}/tournaments/${encodeURIComponent(tournamentId)}/results`,
 
+  /** `POST`: stops `tournamentId` while it runs. */
+  stop: (tournamentId: TournamentId): string =>
+    `${API_BASE}/tournaments/${encodeURIComponent(tournamentId)}/stop`,
+
   /** `GET`: the log of `roundId`. */
   log: (roundId: RoundId): string =>
     `${API_BASE}/rounds/${encodeURIComponent(roundId)}/log`,

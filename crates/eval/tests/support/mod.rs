@@ -443,6 +443,7 @@ pub fn budget(used_micro_usd: u64) -> CreditBudget {
         used_micro_usd,
         included_micro_usd: Some(100_000_000),
         projected_micro_usd: None,
+        balance: None,
     }
 }
 

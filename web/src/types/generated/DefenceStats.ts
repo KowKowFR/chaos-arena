@@ -6,11 +6,12 @@
  *
  * # Which rounds count
  *
- * Only rounds that are **finished** and in which **an attack was applied**
- * (see [`RoundOutcome::had_attack`](super::RoundOutcome::had_attack)).
- * A round that is still being played counts for nothing, so the statistics
- * never give away the fault of the current round. `rounds` is that number,
- * and the denominator of every rate below.
+ * Only rounds that are **finished**, in which **an attack was applied**,
+ * and that were **played to their end** (see
+ * [`RoundOutcome::counts`](super::RoundOutcome::counts)). A round that is
+ * still being played counts for nothing, so the statistics never give away
+ * the fault of the current round; neither does a round that was stopped.
+ * `rounds` is that number, and the denominator of every rate below.
  *
  * # Rates
  *

@@ -13,7 +13,14 @@ import type {
 import { ApiProvider } from "./ApiProvider.tsx";
 import { createApiQueryClient } from "./client.ts";
 import type { ApiError } from "./error.ts";
-import { answer, fakeApi, type Endpoint, type FakeApi } from "./fakeApi.ts";
+import {
+  answer,
+  fakeApi,
+  stoppedByTheOperator,
+  type Endpoint,
+  type FakeApi,
+} from "./fakeApi.ts";
+import { apiKeys } from "./keys.ts";
 import {
   CATALOGUE_STALE_MS,
   LIVE_POLL_MS,
@@ -24,6 +31,7 @@ import {
   useCreateTournament,
   useModels,
   useRoundLog,
+  useStopTournament,
   useTournamentResults,
   useUsage,
 } from "./queries.ts";
@@ -445,6 +453,117 @@ describe("useCreateTournament", () => {
     await waitFor(() => expect(api.requestsTo("results")).toHaveLength(2));
     await waitFor(() => expect(api.requestsTo("usage")).toHaveLength(2));
     expect(api.requestsTo("models")).toHaveLength(1);
+  });
+});
+
+describe("useStopTournament", () => {
+  it("posts the stop of the tournament, without a body, and returns it stopped", async () => {
+    const api = fakeApi({
+      stopTournament: answer.json(stoppedByTheOperator),
+    });
+    const { result } = renderHook(() => useStopTournament(), apiWrapper(api));
+
+    const tournament = await act(() => result.current.mutateAsync(TOURNAMENT));
+
+    expect(tournament).toEqual(stoppedByTheOperator);
+    expect(api.requests).toEqual([
+      expect.objectContaining({
+        endpoint: "stopTournament",
+        method: "POST",
+        id: TOURNAMENT,
+        body: undefined,
+        url: `/api/tournaments/${TOURNAMENT}/stop`,
+      }),
+    ]);
+  });
+
+  it("never sends a stop twice by itself, even when no answer came back", async () => {
+    const api = fakeApi({ stopTournament: answer.unreachable() });
+    const { result } = renderHook(() => useStopTournament(), apiWrapper(api));
+
+    act(() => result.current.mutate(TOURNAMENT));
+
+    await waitFor(() => expect(result.current.isError).toBe(true));
+    expect(result.current.error?.kind).toBe("unreachable");
+    expect(api.requests).toHaveLength(1);
+  });
+
+  it("reports a tournament that is not running with its code and the referee's words", async () => {
+    const api = fakeApi({
+      stopTournament: answer.refereeError("tournament_not_running", {
+        message: "the tournament is finished",
+      }),
+    });
+    const { result } = renderHook(() => useStopTournament(), apiWrapper(api));
+
+    act(() => result.current.mutate(TOURNAMENT));
+
+    await waitFor(() => expect(result.current.isError).toBe(true));
+    expect(result.current.error).toMatchObject({
+      kind: "rejected",
+      status: 409,
+      code: "tournament_not_running",
+      refereeMessage: "the tournament is finished",
+    });
+  });
+
+  it("shows the stopped tournament at once in the cached reports and results, then refreshes them", async () => {
+    const refreshed = answer.held();
+    const api = fakeApi({
+      stopTournament: answer.json(stoppedByTheOperator),
+      results: [answer.json(runningResults), refreshed],
+      usage: [answer.json(runningReport), refreshed],
+      log: answer.json(playedLog),
+    });
+    const { queryClient, wrapper } = apiWrapper(api);
+    renderHook(() => useTournamentResults(TOURNAMENT), { wrapper });
+    renderHook(() => useUsage({ period: "tournament" }), { wrapper });
+    renderHook(() => useRoundLog(ROUND), { wrapper });
+    const { result } = renderHook(() => useStopTournament(), { wrapper });
+    await waitFor(() => expect(api.requests).toHaveLength(3));
+
+    await act(() => result.current.mutateAsync(TOURNAMENT));
+
+    const report = queryClient.getQueryData<UsageReport>(
+      apiKeys.usage({ period: "tournament" }),
+    );
+    expect(report?.tournament).toEqual(stoppedByTheOperator);
+    const results = queryClient.getQueryData<TournamentResults>(
+      apiKeys.results(TOURNAMENT),
+    );
+    const matchupOf = (data: TournamentResults | undefined, id: string) =>
+      data?.matchups.find((matchup) => matchup.tournament.id === id);
+    expect(matchupOf(results, TOURNAMENT)?.tournament).toEqual(
+      stoppedByTheOperator,
+    );
+    // The other matchups of the series are left as they were.
+    const others = (data: TournamentResults | undefined) =>
+      data?.matchups.filter((matchup) => matchup.tournament.id !== TOURNAMENT);
+    expect(others(results)).not.toHaveLength(0);
+    expect(others(results)).toEqual(others(runningResults));
+    await waitFor(() => expect(api.requestsTo("results")).toHaveLength(2));
+    await waitFor(() => expect(api.requestsTo("usage")).toHaveLength(2));
+    await waitFor(() => expect(api.requestsTo("log")).toHaveLength(2));
+  });
+
+  it("leaves the reports of another tournament as they were", async () => {
+    const other = { ...stoppedByTheOperator, id: "another-tournament" };
+    const api = fakeApi({
+      stopTournament: answer.json(other),
+      usage: answer.json(runningReport),
+    });
+    const { queryClient, wrapper } = apiWrapper(api);
+    renderHook(() => useUsage({ period: "tournament" }), { wrapper });
+    const { result } = renderHook(() => useStopTournament(), { wrapper });
+    await waitFor(() => expect(api.requestsTo("usage")).toHaveLength(1));
+
+    await act(() => result.current.mutateAsync("another-tournament"));
+
+    expect(
+      queryClient.getQueryData<UsageReport>(
+        apiKeys.usage({ period: "tournament" }),
+      )?.tournament,
+    ).toEqual(runningReport.tournament);
   });
 });
 

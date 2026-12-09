@@ -19,8 +19,8 @@ use super::*;
 use crate::blue_prompt::{BluePromptInput, BluePromptVersion};
 use crate::llm::fake::{FakeLlm, RecordedRequest, ScriptedTurn};
 use crate::llm::{
-    CallUsage, ContentBlock, LiveSink, LlmErrorKind, Message, Role, TextKind, TokenUsage,
-    Truncation, Turn, TurnRequest,
+    CallUsage, ClaudeLlm, ClaudeModel, ContentBlock, LiveSink, LlmErrorKind, Message, Role,
+    TextKind, TokenUsage, Truncation, Turn, TurnRequest,
 };
 use crate::referee_client::fake::{FakeClient, FakeReferee, Request, Rule, Rules};
 use crate::referee_client::new_idempotency_key;
@@ -245,13 +245,14 @@ impl Llm for BadKey {
 }
 
 /// A referee client that changes the round right before tool call number
-/// `at` reaches it, as a timeout or the other side would, or loses the
-/// answer to the first call.
+/// `at` reaches it, as a timeout or the other side would, or right after it
+/// answered it, or loses the answer to the first call.
 struct Meddling {
     fake: FakeReferee,
     inner: FakeClient,
     at: usize,
     change: fn(&FakeReferee),
+    after_answer: bool,
     lose_first_answer: bool,
     calls: AtomicUsize,
     lost: AtomicBool,
@@ -264,9 +265,19 @@ impl Meddling {
             inner: fake.client(Side::Blue),
             at,
             change,
+            after_answer: false,
             lose_first_answer: false,
             calls: AtomicUsize::new(0),
             lost: AtomicBool::new(false),
+        }
+    }
+
+    /// Changes the round once tool call number `at` is answered: what an
+    /// operator who stops the tournament while the tool runs does.
+    fn changing_after(fake: &FakeReferee, at: usize, change: fn(&FakeReferee)) -> Self {
+        Self {
+            after_answer: true,
+            ..Self::changing_at(fake, at, change)
         }
     }
 
@@ -308,10 +319,13 @@ impl Referee for Meddling {
         request: &ToolRequest,
     ) -> Result<ToolResponse, RefereeError> {
         let number = self.calls.fetch_add(1, Ordering::SeqCst) + 1;
-        if number == self.at {
+        if number == self.at && !self.after_answer {
             (self.change)(&self.fake);
         }
         let answer = self.inner.call_tool(round, key, request).await;
+        if number == self.at && self.after_answer {
+            (self.change)(&self.fake);
+        }
         if self.lose_first_answer && !self.lost.swap(true, Ordering::SeqCst) {
             return Err(RefereeError::Transport {
                 source: "the answer was lost".into(),
@@ -892,6 +906,62 @@ async fn a_round_that_finishes_in_the_middle_of_the_calls_ends_everything() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_round_stopped_while_a_tool_ran_gets_no_other_model_call() {
+    let table = Table::new(Rules::default());
+    table
+        .referee
+        .start_round_with_fault(fault(FaultKind::ScaleToZero, Service::Notifier));
+    table.model.script([
+        ScriptedTurn::tool_call("pods", json!({})).reasoning("Which pods run?"),
+        declare("notifier", "scale_to_zero"),
+    ]);
+    // The operator stops the tournament while `pods` runs: its answer
+    // still comes back.
+    let referee = Meddling::changing_after(&table.referee, 1, FakeReferee::finish_round);
+    let mut blue = table.blue_with(table.model.clone(), referee, config());
+
+    let summary = table.play(&mut blue).await;
+
+    assert_eq!(summary.end, RoundEnd::RoundFinished);
+    assert_eq!((summary.turns, summary.calls.allowed), (1, 1));
+    // The model was asked once: the answer of `pods` never reached it.
+    assert_eq!(table.model.requests().len(), 1);
+    assert_eq!(table.model.remaining(), 1);
+    assert_eq!(table.tool_requests().len(), 1);
+    assert_eq!(table.referee.usages().len(), 1);
+    table.assert_fair();
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_round_that_goes_on_after_a_tool_asks_the_model_again() {
+    let table = Table::new(Rules::default());
+    table
+        .referee
+        .start_round_with_fault(fault(FaultKind::ScaleToZero, Service::Notifier));
+    table.model.script([
+        ScriptedTurn::tool_call("pods", json!({})),
+        declare("notifier", "scale_to_zero"),
+        ScriptedTurn::answer("Solved."),
+    ]);
+    let mut blue = table.blue(config());
+
+    let summary = table.play(&mut blue).await;
+
+    assert_eq!(summary.end, RoundEnd::Solved);
+    assert_eq!(table.model.requests().len(), 3);
+    // One look at the round before each model call but the first.
+    let looks = table
+        .referee
+        .requests()
+        .iter()
+        .filter(|recorded| matches!(&recorded.request, Request::CurrentRound { after: None, .. }))
+        .count();
+    assert!(looks >= 2, "{looks}");
+    table.assert_fair();
+    table.model.assert_script_finished();
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_phase_that_changes_in_the_middle_of_the_calls_ends_them() {
     let table = Table::new(Rules::default());
     table
@@ -1364,6 +1434,184 @@ async fn an_agent_restarted_in_the_middle_of_a_round_goes_on_with_what_is_left()
         table.referee.text(Side::Blue),
         "Before the restart.\nStarting over.\nScaled to zero."
     );
+    table.assert_fair();
+}
+
+// Prompt caching.
+
+/// The body the Claude adapter sends for a request, with the default
+/// options of Blue's model, and where its history lies in it.
+struct ClaudeBody {
+    text: String,
+    /// From the `[` that opens `messages` to the `]` that closes it, that
+    /// one excluded.
+    history: std::ops::Range<usize>,
+}
+
+impl ClaudeBody {
+    fn of(requests: &[RecordedRequest]) -> Vec<Self> {
+        let client =
+            ::claude::Client::new(::claude::DEFAULT_BASE_URL, "sk-ant-test-0123456789").unwrap();
+        let llm = ClaudeLlm::new(client, ClaudeModel::Opus55);
+        requests
+            .iter()
+            .map(|request| {
+                let request = llm.messages_request(TurnRequest {
+                    system: &request.system,
+                    tools: &request.tools,
+                    messages: &request.messages,
+                });
+                let text = serde_json::to_string(&request).unwrap();
+                let history = serde_json::to_string(&request.messages).unwrap();
+                let start =
+                    text.find(&format!("\"messages\":{history}")).unwrap() + "\"messages\":".len();
+                Self {
+                    history: start..start + history.len() - 1,
+                    text,
+                }
+            })
+            .collect()
+    }
+
+    /// The bytes of everything but the history.
+    fn without_history(&self) -> String {
+        format!(
+            "{}{}",
+            &self.text[..self.history.start],
+            &self.text[self.history.end..]
+        )
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn every_request_of_every_round_starts_with_the_same_cached_prefix() {
+    let table = Table::new(Rules::default());
+    table
+        .referee
+        .set_tool_output(ToolName::Pods, "gateway 1/1 Running");
+    table.model.script([
+        ScriptedTurn::tool_call("pods", json!({})).reasoning("Which pods run?"),
+        declare("notifier", "scale_to_zero").reasoning("No notifier pod."),
+        ScriptedTurn::answer("Scaled to zero."),
+        declare("tasks", "packet_loss"),
+        ScriptedTurn::answer("Packet loss on tasks."),
+    ]);
+    let mut blue = table.blue(config());
+
+    table
+        .referee
+        .start_round_with_fault(fault(FaultKind::ScaleToZero, Service::Notifier));
+    table.play(&mut blue).await;
+    table.referee.finish_round();
+    table
+        .referee
+        .start_round_with_fault(fault(FaultKind::PacketLoss, Service::Tasks));
+    table.play(&mut blue).await;
+
+    let requests = table.model.requests();
+    assert_eq!(requests.len(), 5);
+    let bodies = ClaudeBody::of(&requests);
+    for body in &bodies {
+        // A breakpoint after the system prompt, which the tools precede, and
+        // the automatic one at the end; nothing inside the history.
+        let value: Value = serde_json::from_str(&body.text).unwrap();
+        assert_eq!(
+            value["system"][0]["cache_control"],
+            json!({"type": "ephemeral"})
+        );
+        assert_eq!(value["cache_control"], json!({"type": "ephemeral"}));
+        assert_eq!(body.text.matches("\"cache_control\"").count(), 2);
+    }
+    // The tools, the system prompt and the settings are the same bytes in
+    // both rounds: the second round starts on what the first one cached.
+    for body in &bodies[1..] {
+        assert_eq!(body.without_history(), bodies[0].without_history());
+    }
+    // In a round, each request starts with the bytes of the one before, up
+    // to the end of its history.
+    for (round, range) in [(1, 0..3), (2, 3..5)] {
+        for pair in bodies[range].windows(2) {
+            let (earlier, later) = (&pair[0], &pair[1]);
+            assert!(
+                later.text.starts_with(&earlier.text[..earlier.history.end]),
+                "round {round}"
+            );
+            assert!(later.history.len() > earlier.history.len());
+        }
+    }
+    table.assert_fair();
+    table.model.assert_script_finished();
+}
+
+#[tokio::test(start_paused = true)]
+async fn what_each_call_wrote_to_and_read_from_the_cache_reaches_its_usage_record() {
+    let table = Table::new(Rules::default());
+    table
+        .referee
+        .start_round_with_fault(fault(FaultKind::ScaleToZero, Service::Notifier));
+    // The first call writes the prompt, the next ones read it and write
+    // what the previous turn added.
+    let tokens = |input, cache_creation_input_tokens, cache_read_input_tokens| TokenUsage {
+        input_tokens: input,
+        output_tokens: 100,
+        cache_creation_input_tokens,
+        cache_read_input_tokens,
+    };
+    let calls = [
+        tokens(3, 6_650, 0),
+        tokens(3, 820, 6_650),
+        tokens(3, 410, 7_470),
+    ];
+    table.model.script([
+        ScriptedTurn::tool_call("pods", json!({})).tokens(calls[0]),
+        declare("notifier", "scale_to_zero").tokens(calls[1]),
+        ScriptedTurn::answer("Scaled to zero.").tokens(calls[2]),
+    ]);
+    let mut blue = table.blue(config());
+
+    let summary = table.play(&mut blue).await;
+
+    let usages = table.referee.usages();
+    let recorded: Vec<_> = usages
+        .iter()
+        .map(|usage| {
+            (
+                usage.input_tokens,
+                usage.output_tokens,
+                usage.cache_creation_input_tokens,
+                usage.cache_read_input_tokens,
+            )
+        })
+        .collect();
+    assert_eq!(
+        recorded,
+        [
+            (3, 100, 6_650, 0),
+            (3, 100, 820, 6_650),
+            (3, 100, 410, 7_470)
+        ]
+    );
+    // Priced at Opus 5.5's rates: $4 input, $20 output, $5 cache write and
+    // $0.20 cache read per million tokens.
+    let costs: Vec<_> = usages.iter().map(|usage| usage.cost_micro_usd).collect();
+    assert_eq!(
+        costs,
+        [
+            12 + 2_000 + 33_250,
+            12 + 2_000 + 4_100 + 1_330,
+            12 + 2_000 + 2_050 + 1_494,
+        ]
+    );
+    assert_eq!(
+        summary.tokens,
+        TokenUsage {
+            input_tokens: 9,
+            output_tokens: 300,
+            cache_creation_input_tokens: 7_880,
+            cache_read_input_tokens: 14_120,
+        }
+    );
+    assert_eq!(summary.cost_micro_usd, costs.iter().sum::<u64>());
     table.assert_fair();
 }
 

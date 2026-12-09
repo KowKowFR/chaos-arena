@@ -10,6 +10,7 @@ What the referee serves, in `crates/referee/src/routes/api/`, with the logic in 
 | --- | --- |
 | `GET /api/models` | served: the static catalogue of `crates/referee/src/models.rs` |
 | `POST /api/tournaments` | served by the round engine |
+| `POST /api/tournaments/{id}/stop` | served by the round engine |
 | `GET /api/tournaments/{id}/results` | served |
 | `GET /api/rounds/{id}/log` | served |
 | `GET /api/usage` | served |
@@ -20,6 +21,7 @@ What the referee serves, in `crates/referee/src/routes/api/`, with the logic in 
 | --- | --- | --- | --- | --- |
 | `GET /api/models` | none | none | `ModelCatalogue` | 200 |
 | `POST /api/tournaments` | none | `TournamentConfig` | `Tournament` | 201 |
+| `POST /api/tournaments/{id}/stop` | `id`: tournament id | none | `Tournament` | 200 |
 | `GET /api/tournaments/{id}/results` | `id`: tournament id | none | `TournamentResults` | 200 |
 | `GET /api/rounds/{id}/log` | `id`: round id | none | `RoundLog` | 200 |
 | `GET /api/usage` | query `UsageQuery`: `period`, `round_id`, `tournament_id` | none | `UsageReport` | 200 |
@@ -72,10 +74,11 @@ Every error is an `ErrorBody`:
 | --- | --- | --- | --- |
 | `invalid_request` | 400 | Malformed JSON, a body that is not a configuration (a missing player, an unknown fault kind, a baseline on the wrong side), a malformed id in the path, a missing, unknown or inconsistent query parameter | all |
 | `not_found` | 404 | No route matches the path | all |
-| `tournament_not_found` | 404 | Unknown tournament id | results, usage |
+| `tournament_not_found` | 404 | Unknown tournament id | stop, results, usage |
 | `round_not_found` | 404 | Unknown round id | log, usage |
 | `method_not_allowed` | 405 | The route does not accept the method | all |
-| `tournament_running` | 409 | A tournament cannot be created while another one is running | create |
+| `tournament_running` | 409 | A tournament cannot be created while another one is running, or while the last round of a stopped one is being cleaned up | create |
+| `tournament_not_running` | 409 | The tournament to stop has played its last round: it is finished, or ends once that round is cleaned up | stop |
 | `series_full` | 409 | The series already holds 8 tournaments | create |
 | `invalid_config` | 422 | The body is a configuration but breaks a rule; the message names it | create |
 | `internal` | 500 | The referee failed; the cause is logged, never sent | all |
@@ -178,7 +181,39 @@ Response (201):
 }
 ```
 
-`status` is `running`, `finished` (every round was played) or `stopped` (the referee gave up before the last round; it does not resume, and `stop_reason` says why). It always agrees with `ended_at` and `stop_reason`, which are what the database stores: no end is `running`, an end with a reason is `stopped`, an end without one is `finished` (`Tournament::new`). The runner waits for a status that is not `running` by polling the results.
+`status` is `running`, `finished` (every round was played) or `stopped` (the operator stopped it, or the referee gave up, before the last round; it does not resume, and `stop_reason` says why). It always agrees with `ended_at` and `stop_reason`, which are what the database stores: no end is `running`, an end with a reason is `stopped`, an end without one is `finished` (`Tournament::new`). The runner waits for a status that is not `running` by polling the results.
+
+## `POST /api/tournaments/{id}/stop`
+
+Stops the running tournament: the Stop button of the Live screen. No body; the response is the `Tournament`, `200`:
+
+```json
+{
+  "id": "0193a0c2-7d1e-7b3a-9c4f-5e6a7b8c9d00",
+  "config": { "...": "..." },
+  "status": "stopped",
+  "created_at": "2026-12-08T09:12:00Z",
+  "ended_at": "2026-12-08T10:41:27.418Z",
+  "stop_reason": "stopped by the operator"
+}
+```
+
+The tournament is recorded `stopped`, with the reason `stopped by the operator` (`Tournament::OPERATOR_STOP_REASON`) and `ended_at` the instant of the stop, before the answer is sent, and no other round opens. What else happens depends on where it stands:
+
+| The tournament | The stop |
+| --- | --- |
+| plays a round, in any phase | The round ends at once with the outcome `stopped`, no winner, `finished_at` the instant of the stop. Its end, its mark of a stopped round (`rounds.stopped`) and the end of the tournament are one transaction. The stream gets the events of any end, in the same order: `round.phase` to `finished`, `score.updated` with the final score, `round.finished`. The round is then cleaned up like any other: its running tool calls end, its fault is removed (retried for 3 minutes, then left to the sweep), and that is the last thing the tournament does |
+| waits for green before its next round | The wait ends; nothing is published |
+| removes the fault of a round that ended | The cleanup goes on to its end; no other round follows |
+| played its last round (it is cleaned up, or the end is being recorded) | Nothing: `409 tournament_not_running` |
+
+- **Repeated calls are harmless.** A tournament that is already `stopped`, by the operator or by the referee, is answered as it is, `200`, and nothing changes: a stop sent again after a lost answer gets the same body. A `finished` tournament is `409 tournament_not_running`.
+- **A restart of the referee** never resumes a stopped tournament: the end is recorded first. A fault whose cleanup did not finish is removed by the sweep at startup.
+- **The scoring** of a stopped round keeps the points earned until the stop and adds none for its end (`docs/scoring.md`). The round counts in no statistic, and in `rounds_won.none`.
+- **The agents** get `round_finished` from the stop on and make no other model call for the round (`docs/agent-api.md`, "When the operator stops the tournament").
+- While the last round of a stopped tournament is cleaned up, which takes a moment, a creation gets `409 tournament_running`.
+
+Errors: `invalid_request` (malformed id), `tournament_not_found`, `tournament_not_running`, `internal` (nothing changed: the stop can be sent again).
 
 ## `GET /api/tournaments/{id}/results`
 
@@ -228,7 +263,7 @@ The tabs of the Results screen, the rounds strip of the Live screen and the expo
 }
 ```
 
-`outcome` is how the round ended, one value per way the round state machine reaches `finished`: `recovered`, `open_timed_out`, `attack_timed_out`, `in_progress_timed_out`, `recovering_timed_out`.
+`outcome` is how the round ended, one value per way the round state machine reaches `finished`: `recovered`, `open_timed_out`, `attack_timed_out`, `in_progress_timed_out`, `recovering_timed_out`, and `stopped` for a round the operator stopped (no winner, whatever phase it was in; its attack is served like any finished round's, when it had one).
 
 How the referee computes the results (`crates/referee/src/read_api/results.rs`), in one snapshot of the database:
 
@@ -329,7 +364,7 @@ Everything the Usage screen shows for one period, and what the usage card of the
   },
   "by_model": [{ "model": "claude-opus-5-5", "usage": { "red": { "...": "..." }, "blue": { "...": "..." }, "total": { "...": "..." } } }],
   "blue_efficiency": [{ "model": "claude-opus-5-5", "rounds": 2, "resolved": 1, "tokens": 37710, "tokens_per_resolved_round": 37710 }],
-  "budget": { "period_start": "2026-12-01T00:00:00Z", "period_end": "2027-01-01T00:00:00Z", "used_micro_usd": 307650, "included_micro_usd": 100000000, "projected_micro_usd": 1438514 },
+  "budget": { "period_start": "2026-12-01T00:00:00Z", "period_end": "2027-01-01T00:00:00Z", "used_micro_usd": 307650, "included_micro_usd": null, "projected_micro_usd": 1438514, "balance": { "since": "2026-12-07T00:00:00Z", "amount_micro_usd": 200000000, "used_micro_usd": 307650, "...": "..." } },
   "recent_calls": [{ "seq": 314, "at": "2026-12-07T15:06:35Z", "usage": { "round_id": "...", "side": "blue", "model": "claude-opus-5-5", "...": "..." } }],
   "rounds": [{ "round": { "...": "..." }, "outcome": null, "attack": null, "...": "..." }]
 }
@@ -344,7 +379,7 @@ Everything the Usage screen shows for one period, and what the usage card of the
 | `rounds` | the round | the rounds of the tournament | the rounds of `tournament` |
 | `overview.round` | the round | the latest round of the tournament | the latest round of `tournament` |
 
-- `overview` carries the grand totals of the three periods whatever the period asked, so the Live card makes one request. `budget` and `overview.month` always describe the current month.
+- `overview` carries the grand totals of the three periods whatever the period asked, so the Live card makes one request. `overview.month` and the month fields of `budget` always describe the current month, and `budget.balance` the prepaid credits, whatever the period too ([The credits](#the-credits)).
 - `last_seq` is the `seq` of the last event of the live stream the report counts. The stream has one sequence for all rounds, without gaps and in commit order, so a client that follows it adds the `llm.usage` events with a greater `seq`, and nothing twice.
 - `by_model` has one entry per model that answered a call, largest `total_tokens` first, then by id. The share of a model in the donut is its `usage.total.total_tokens` over `totals.total.total_tokens`; the sides that used it are the ones with calls.
 - `recent_calls` holds the latest calls of the period, newest first, at most 20. Older calls are not served.
@@ -355,12 +390,55 @@ How the referee computes the report (`crates/referee/src/read_api/usage.rs`):
 - The query string is read strictly: besides a missing or unknown `period` and a malformed or misplaced id, a parameter given twice and a parameter that is not one of the three are an `invalid_request`, so that a misspelled `round_id` is not silently read as "the latest round".
 - Everything is read in one snapshot of the database. The calls are the rows of `llm_calls`, added up by the database: the totals, `by_model`, the series, the usage of each round, `overview` and the credits all add the same rows. `recent_calls` and `last_seq` come from the `llm.usage` events of the stream, which carry the `seq`.
 - A call belongs to the bucket of its arrival, as the contract says. The `time` series goes from the opening of the round to the slice of `generated_at`, or of `finished_at` for a finished round, 60 slices at most; the `day` series from the 1st of the month to the day of `generated_at`.
-- `used_micro_usd` adds the costs of the calls received in the month from a side its tournament plays on `api_credits`; a baseline, a `claude -p` session and Ollama use no credits. `included_micro_usd` is `null`: the referee is not told the amount yet (open point 21).
+- `used_micro_usd` adds the costs of the calls received in the month from a side its tournament plays on `api_credits`; a baseline, a `claude -p` session and Ollama use no credits. `included_micro_usd` is `null`: the referee has no setting for a monthly allowance (open point 21).
+- `balance`, when the referee is told prepaid credits, adds the costs of the calls received since `API_CREDITS_SINCE` by the same rule, whatever the month, in the same snapshot. The finished rounds among the rounds of those calls give the average cost of a round, from the cost of those calls only: a round played without the credits does not lower it, and a round that began before the credits counts what it used since.
 - `blue_efficiency` has one entry per model Blue plays in `tournament` or in a round of the period, even without a counted round; the models with calls in the order of `by_model`, then the others by id. A round counts for the model its tournament gives Blue; a round of the runbook counts for no model, but in `blue_tokens_per_resolved_round`.
 - The rounds of `rounds` are summarised as in the results: stored facts for a finished round, live values for the round being played.
 - The usage endpoint stores a call, then publishes its `llm.usage` event. A call stored a moment before the report is read and published a moment after is counted by the report and arrives on the stream with a `seq` greater than `last_seq`: a client that follows the stream counts it twice until its next report. The window is the time between the two writes.
 
 Errors: `invalid_request` (missing or unknown `period`, malformed or misplaced id, a parameter given twice or unknown), `round_not_found`, `tournament_not_found`.
+
+### The credits
+
+`budget` is the budget card of the Usage screen. It has two parts, whatever the period of the report.
+
+**The month.** `period_start` and `period_end` bound the current calendar month in UTC. `used_micro_usd` is what the calls of players on `api_credits` cost in it, and `projected_micro_usd` that amount at the same pace at the end of the month. `included_micro_usd` is the allowance of a plan that would include credits every month: the referee has no setting for one, so it is `null`.
+
+**The prepaid balance.** `balance` holds the credits the project bought: an amount that does not reset each month, counted from an instant. The referee is told both by two variables, both or neither (`crates/referee/src/config.rs`, `.env.example`), and refuses to start on a value it cannot read:
+
+| Variable | Meaning | Deployed |
+| --- | --- | --- |
+| `API_CREDITS_USD` | The amount in US dollars, digits with six decimals at most, greater than 0 and at most 1000000 | `200` |
+| `API_CREDITS_SINCE` | The instant from which the calls count against it, in RFC 3339 | `2026-12-08T00:00:00Z` |
+
+Without them `balance` is `null` and the report is the one served before they existed: the card shows the month alone.
+
+```json
+{
+  "since": "2026-12-08T00:00:00Z",
+  "amount_micro_usd": 200000000,
+  "used_micro_usd": 610000,
+  "left_micro_usd": 199390000,
+  "used_per_day_micro_usd": 1830000,
+  "rounds_finished": 6,
+  "used_per_round_micro_usd": 90000,
+  "rounds_left": 2215
+}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `since`, `amount_micro_usd` | The two variables |
+| `used_micro_usd` | The cost of the calls received since `since` from a side its tournament plays on `api_credits` |
+| `left_micro_usd` | `amount_micro_usd` minus `used_micro_usd`, 0 once the estimate reaches the amount |
+| `used_per_day_micro_usd` | The pace: what is used per day on average since `since` |
+| `rounds_finished` | The finished rounds with calls counted in `used_micro_usd` |
+| `used_per_round_micro_usd` | Their average cost: what those calls cost, divided by `rounds_finished` |
+| `rounds_left` | How many rounds `left_micro_usd` pays for at that average |
+
+[Derived numbers](#derived-numbers) defines each one and its empty case. Every amount is an estimate: the agents price their own calls (open point 23), and the bill is the one the Claude Console shows.
+
+**Why the month stays.** The balance is added next to the month rather than in its place. `overview.month` and the `day` series of `period=month` describe the month that `budget` bounds, and the screens read it there: the Usage screen titles its month chart and counts the calls of the live stream in the month with `period_start` and `period_end`, the Live card reads `used_micro_usd` and `included_micro_usd`. A balance that never resets has no month to give them. So the month keeps its fields and their meaning, a client that does not know `balance` keeps working, and without the two variables nothing changes.
 
 ## Secrecy
 
@@ -383,7 +461,7 @@ Red's reasoning is held back from both. It names the attack in Red's own words, 
 
 ## Derived numbers
 
-Who computes what, and from what. "Counted rounds" always means: finished rounds in which an attack was applied (outcome `recovered`, `in_progress_timed_out` or `recovering_timed_out`).
+Who computes what, and from what. "Counted rounds" always means: finished rounds in which an attack was applied and that were played to their end (outcome `recovered`, `in_progress_timed_out` or `recovering_timed_out`). A `stopped` round is not counted, whatever it had reached.
 
 | Number | Field | Definition | Empty case |
 | --- | --- | --- | --- |
@@ -406,6 +484,11 @@ Who computes what, and from what. "Counted rounds" always means: finished rounds
 | Both sides | `UsageBySide.total` | `red` + `blue`, field by field | zeros |
 | Credits used | `CreditBudget.used_micro_usd` | sum of `cost_micro_usd` of the calls received in the month from players on `api_credits` | 0 |
 | End-of-month projection | `projected_micro_usd` | `used × (period_end − period_start) / (now − period_start)`, rounded down (`CreditBudget::project`) | `null` when `now` is not after `period_start` |
+| Prepaid credits used | `CreditBalance.used_micro_usd` | sum of `cost_micro_usd` of the calls received since `since` from players on `api_credits` | 0 |
+| Prepaid credits left | `left_micro_usd` | `amount − used`, 0 once `used` reaches `amount` | `amount` |
+| Spending per day | `used_per_day_micro_usd` | `used × 1 day / (now − since)`, rounded down (`CreditBalance::per_day`) | `null` when `now` is not after `since` |
+| Average cost of a round | `used_per_round_micro_usd` | the cost of the calls counted in `used` of the `rounds_finished` finished rounds, divided by `rounds_finished`, rounded down (`CreditBalance::per_round`) | `null` when `rounds_finished` = 0 |
+| Rounds left | `rounds_left` | `left × rounds_finished / their cost`, rounded down: `left` over the exact average (`CreditBalance::rounds_left`) | `null` when `rounds_finished` or their cost is 0 |
 | Advantage | not sent | between two sets of rounds A and B: compare `A.resolved × B.rounds` with `B.resolved × A.rounds`; greater wins, equal is a tie (`DefenceStats::compare_resolution`) | either `rounds` = 0: no advantage |
 | Estimated duration | not sent | `config.rounds × round_duration_estimate_ms` (`ModelCatalogue::estimate`) | `null` when the estimate is `null` |
 | Estimated credits | not sent | `config.rounds ×` (Red's share + Blue's share); the share of a side is the `round_cost_as_<side>_micro_usd` of its model when it is an AI player on `api_credits`, else 0 | `null` when a needed cost is `null` or its model unknown; 0 means "no credits consumed" |
@@ -450,7 +533,7 @@ Each of these needs a decision. The contract models them so that the decision ch
 7. **Tournament or series.** In this contract a tournament is one matchup, as `TournamentId` already says, and `series` groups the matchups compared on the Results screen. The mockup calls the group a tournament ("Tournament #04 · 3 matchups · 60 rounds"). The alternative is a tournament that holds several matchups, which changes `POST /api/tournaments` and the database schema.
 8. **No list of tournaments.** M3-15 has no endpoint that lists tournaments or names the current one. The UI learns an id from the response of the creation, from the live stream (`Round.tournament_id`) or from `GET /api/usage` (`tournament`). A history page, a link to an older tournament and a runner that lost its id after a crash all need a `GET /api/tournaments`.
 9. **Human numbering.** The mockups show "Tournament #04". The contract has `name` (free text) and `created_at`, no sequence number.
-10. **One tournament at a time.** A creation while a tournament runs is refused (`tournament_running`); the runner plays the three matchups one after the other. Queueing is the alternative. There is no endpoint to stop a tournament.
+10. **One tournament at a time.** A creation while a tournament runs is refused (`tournament_running`); the runner plays the three matchups one after the other. Queueing is the alternative. Stopping is settled: `POST /api/tournaments/{id}/stop` stops the running tournament, with the reason `stopped by the operator`, and a repeated stop is harmless (see above). The reason is fixed; an operator's own reason would be a body for that request.
 11. **Creation is not idempotent.** A retried `POST` creates a second tournament or gets `tournament_running`. The agent API uses an idempotency key; the read API does not.
 12. **Series size.** 8 tournaments per series is a choice of this contract, made to bound the results.
 13. **Seed.** A 32-bit seed, drawn by the referee when left out. Who draws it (referee or Red's agent) is not decided; the contract only requires that the stored configuration carries it.
@@ -467,9 +550,9 @@ Each of these needs a decision. The contract models them so that the decision ch
 
 ### Usage
 
-21. **Monthly credits.** `included_micro_usd` is `null` until the referee is told the amount; where it is configured is not decided. The month is the UTC calendar month, which may not be the reset date of the plan.
-22. **Projection.** Linear on elapsed time. The mockup extrapolates on whole days; both are the same idea, the rounding differs.
-23. **What counts as credits.** `used_micro_usd` adds the estimates of the agents' price table (M4-05) for players on `api_credits`. A usage record does not say which connection it used: the referee has to take it from the tournament configuration. What a `claude_code_session` call costs is not defined.
+21. **Credits.** Decided on 2026-12-08: the project has $200 of prepaid API credits, a balance that does not reset each month, counted from 8 December 2026. The referee is told them with `API_CREDITS_USD` and `API_CREDITS_SINCE`, set on its Deployment in arena-deploy, and serves them as `budget.balance` ([The credits](#the-credits)). The contract keeps the month next to the balance instead of replacing it, for the clients that read the month from `budget`. `included_micro_usd` stays the allowance of a plan with monthly credits, which the referee has no setting for: it is `null`. The month is the UTC calendar month.
+22. **Projection.** Linear on elapsed time. The mockup extrapolates on whole days; both are the same idea, the rounding differs. The balance follows the same idea: its spending per day is linear on the time since `since`, and its rounds left divide by the average of every finished round since then. Neither weighs recent play more.
+23. **What counts as credits.** `used_micro_usd`, of the month and of the balance, adds the estimates of the agents' price table (M4-05) for players on `api_credits`. A usage record does not say which connection it used: the referee has to take it from the tournament configuration. What a `claude_code_session` call costs is not defined.
 24. **Recent calls.** A usage record has no label, so the list shows side, model and tokens, not "promql p95 by service" as the mockup does. A helper model ("Haiku · log summaries") is attributed to the side that called it; the contract has no other role.
 25. **Current rate.** Derived by the UI; its time window is not decided.
 26. **Duplicate usage records.** Settled by M3-14: the referee stores one row per model call, identified by the `Idempotency-Key` the agent reports it with (`llm_calls_side_idempotency_key_key`), so a report sent again is not counted twice. A report can also come after the end of its round: it counts in the round it names, so the totals of a finished round can still grow for a while (`docs/agent-api.md`, "Usage reported after its round").
@@ -484,7 +567,7 @@ Each of these needs a decision. The contract models them so that the decision ch
 
 ### Storage
 
-32. **What the database holds of the scoring.** Migration `0003` (`docs/referee-database.md`, `docs/scoring.md`) stores the facts the scoring engine decides, written with the end of each round: `rounds.detected_at` (the detection instant: `detection_ms` is `detected_at` minus the instant the attack was applied, the `at` of the round's `red.attack` event), `rounds.attack_effective`, `tool_calls.useless`, and the rules a tournament is scored with in `tournaments.scoring`. A round being played has none of them yet: its live values come from scoring its events (`scoring::score_round`), as its replay does, which also gives the score after each step. The analysis of a replay has no column. The outcome of a round is not stored either, but it follows from what is (`crates/referee/src/read_api/rounds.rs`): no attack and no winner is `open_timed_out`, no attack and a winner `attack_timed_out`, an attack won by Blue `recovered`, an attack won by Red `recovering_timed_out` after a correct diagnosis and `in_progress_timed_out` without one.
+32. **What the database holds of the scoring.** Migration `0003` (`docs/referee-database.md`, `docs/scoring.md`) stores the facts the scoring engine decides, written with the end of each round: `rounds.detected_at` (the detection instant: `detection_ms` is `detected_at` minus the instant the attack was applied, the `at` of the round's `red.attack` event), `rounds.attack_effective`, `tool_calls.useless`, and the rules a tournament is scored with in `tournaments.scoring`. A round being played has none of them yet: its live values come from scoring its events (`scoring::score_round`), as its replay does, which also gives the score after each step. The analysis of a replay has no column. The outcome of a round is not stored either, but it follows from what is (`crates/referee/src/read_api/rounds.rs`): a round marked stopped (`rounds.stopped`, migration `0005`) is `stopped`; otherwise no attack and no winner is `open_timed_out`, no attack and a winner `attack_timed_out`, an attack won by Blue `recovered`, an attack won by Red `recovering_timed_out` after a correct diagnosis and `in_progress_timed_out` without one.
 33. **Configuration as stored.** The database keeps the configuration "as submitted". The contract expects the stored one to be complete (every default, the seed that is used), so that results can be reproduced: the referee stores what it parsed, not the bytes it received.
 
 ### Engineering

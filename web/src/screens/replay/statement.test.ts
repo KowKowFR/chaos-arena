@@ -57,6 +57,10 @@ describe("stepStatement", () => {
       "recovering_timed_out",
       "Blue's diagnosis was correct, but the SLOs stayed red until the end.",
     ],
+    [
+      "stopped",
+      "The tournament was stopped while this round was played: the round ended there, without a winner, and its fault was removed.",
+    ],
   ])("states the ruling of a round that ended %s", (outcome, ruling) => {
     expect(stepStatement(finishedStep(300, outcome), null)).toEqual({
       kind: "ruling",
@@ -74,7 +78,7 @@ describe("stepStatement", () => {
   });
 
   it("says the round is over for an outcome it does not know", () => {
-    const step = { ...finishedStep(300, "recovered"), outcome: "stopped" };
+    const step = { ...finishedStep(300, "recovered"), outcome: "paused" };
 
     expect(stepStatement(step as never, { kind: "", target: "tasks" })).toEqual(
       { kind: "ruling", text: "The round is over." },

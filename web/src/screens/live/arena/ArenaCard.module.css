@@ -1,0 +1,253 @@
+/* Arena (design/DESIGN.md §6.4.1): a card across the screen, above
+   the agent cards, with the 3D scene under a header. The header holds the
+   title and the button that hides or shows the scene. */
+.card {
+  overflow: hidden;
+}
+
+.header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 18px;
+}
+
+/* Card title: 15 px / 600, the caption muted at 400, as the agent cards. */
+.title {
+  margin: 0;
+  min-width: 0;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.role {
+  color: var(--mu);
+  font-weight: 400;
+}
+
+/* Small secondary button (DESIGN.md §4): `--sf`, 1 px `--bd`, radius 8. */
+.toggle {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border: 1px solid var(--bd);
+  border-radius: var(--radius-sm);
+  background: var(--sf);
+  color: var(--tx);
+  font-size: 12.5px;
+  font-weight: 500;
+  line-height: 1.3;
+}
+
+.toggle:hover {
+  background: var(--sf2);
+}
+
+.chevron {
+  transition: transform 0.35s var(--ease-out);
+}
+
+.toggle[aria-expanded="false"] .chevron {
+  transform: rotate(-90deg);
+}
+
+/* The stage: a fixed height that the scene or the still picture fills. */
+.stage {
+  position: relative;
+  height: 200px;
+}
+
+.stage[hidden] {
+  display: none;
+}
+
+.scene,
+.host,
+.still {
+  position: absolute;
+  inset: 0;
+}
+
+/* The canvas fades in once the 3D code has loaded (DESIGN.md §5: entrance,
+   ease-out); tokens.css turns it off under reduced motion. */
+.canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  outline: none;
+  animation: appear 0.6s var(--ease-out) both;
+}
+
+@keyframes appear {
+  from {
+    opacity: 0;
+  }
+}
+
+@media (min-width: 768px) {
+  .stage {
+    height: 240px;
+  }
+}
+
+@media (min-width: 1280px) {
+  .stage {
+    height: 270px;
+  }
+}
+
+/* The still picture: the stage seen from the front, in the tokens. */
+.still {
+  display: flex;
+  flex-direction: column;
+  --arena-neutral: var(--bg);
+  --arena-ink: var(--tx);
+}
+
+:global(.dark) .still {
+  --arena-neutral: var(--tx);
+  --arena-ink: var(--bg);
+}
+
+.picture {
+  flex: 1 1 auto;
+  width: 100%;
+  min-height: 0;
+}
+
+.caption {
+  margin: 0;
+  padding: 0 18px 12px;
+  color: var(--mu);
+  font-size: 12px;
+  text-align: center;
+}
+
+.ring {
+  fill: none;
+  stroke: var(--mu);
+  stroke-dasharray: 12 9;
+  stroke-opacity: 0.55;
+  stroke-width: 2;
+}
+
+.floor {
+  fill: var(--bd);
+}
+
+.shade {
+  fill: var(--arena-ink);
+  opacity: 0.12;
+}
+
+.red {
+  --arena-side: var(--re);
+}
+
+.blue {
+  --arena-side: var(--bl);
+}
+
+.hoodie {
+  fill: var(--arena-side);
+}
+
+.sleeve {
+  fill: none;
+  stroke: var(--arena-side);
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 10;
+}
+
+.screen {
+  fill: var(--arena-side);
+  opacity: 0.85;
+}
+
+.face,
+.device {
+  fill: var(--arena-ink);
+}
+
+.trousers {
+  fill: none;
+  stroke: var(--arena-ink);
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-opacity: 0.8;
+  stroke-width: 13;
+}
+
+.chair {
+  fill: var(--mu);
+}
+
+.desk {
+  fill: var(--sf2);
+  stroke: var(--mu);
+  stroke-width: 1;
+}
+
+.deskLeg {
+  fill: var(--mu);
+  opacity: 0.6;
+}
+
+.rack {
+  fill: var(--arena-ink);
+}
+
+.unit {
+  fill: var(--mu);
+  opacity: 0.35;
+}
+
+/* The rack's lights: neutral when level, mixed towards the leader's color
+   by `--arena-mix`, the share the 3D scene uses (lead.ts). */
+.lights {
+  --arena-lead: var(--arena-neutral);
+}
+
+.leadRed {
+  --arena-lead: color-mix(
+    in oklab,
+    var(--re) var(--arena-mix, 0%),
+    var(--arena-neutral)
+  );
+}
+
+.leadBlue {
+  --arena-lead: color-mix(
+    in oklab,
+    var(--bl) var(--arena-mix, 0%),
+    var(--arena-neutral)
+  );
+}
+
+.light {
+  fill: var(--arena-lead);
+}
+
+.pool {
+  fill: var(--arena-lead);
+  opacity: 0.22;
+}
+
+/* The beacon on the rack: green when healthy, amber from the attack until
+   the service is back to green. */
+.beacon {
+  fill: var(--mu);
+}
+
+.healthy {
+  fill: var(--gr);
+}
+
+.fault,
+.recovering {
+  fill: var(--am);
+}

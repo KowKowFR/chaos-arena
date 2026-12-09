@@ -102,6 +102,7 @@ Icons: 1.8 px stroke, round caps, 16–20 px, `currentColor`. No emoji.
 | Blur reveal | Red's secret answer sheet | `filter: blur(7px) → none` and opacity .6 → 1 over .6 s |
 | Marquee | Home "Built with" | Infinite horizontal scroll, 28 s, edge fade mask |
 | Live dot | Anything live | Pulse 1.8 s |
+| Arena | Live (§6.4.1) | 3D scene at 30 fps at most, only while something moves: typing hands (≈ 6.5 strokes a second), breathing, blinking servers, the dashed ring turning once in 22 s; the rack's color eased over 450 ms (time constant); attack flash 0.9 s and floor wave 1.1 s; a winner bounces 2.6 s. Under reduced motion nothing moves by itself and each change is drawn once |
 
 Update rates: live UI state at 5–10 Hz maximum; batch incoming text deltas every 100 ms.
 
@@ -133,6 +134,8 @@ Top nav: logo, Live (with live dot), Tournaments, Usage, Brand, theme toggle, pr
 
 ### 6.4 Live — `03-live.dc.html` (the main dashboard)
 1. Header: live badge, tournament and matchup, "Round 07 / 20", six-segment phase timeline (Calm, Attack, Detection, Repair, Back to green, Reveal), large mono clock "mm:ss of 10:00".
+
+   Between the header and the agent cards: the arena, a 3D scene across the screen (§6.4.1).
 2. Two agent cards:
    - Icon tile, side name, state line with colored dot ("Thinking…", "Investigating · 3 searches", "Waiting for green"), big score, model id in mono.
    - Reasoning terminal (fixed height, previous lines muted, current line typed with caret). Red's attack line shows masked parameters (`type=███████`) until reveal.
@@ -144,6 +147,38 @@ Top nav: logo, Live (with live dot), Tournaments, Usage, Brand, theme toggle, pr
 6. Claude usage card: total round tokens with a Red/Blue split bar, monthly API credits bar ("$X / $100"), three mini stats (this round, tournament, LLM calls). "Sample" badge until real data.
 7. Rounds strip: 20 cells colored by winner, current one pulsing; Red's answer sheet chip blurred until revealed, with a "Reveal" button.
 
+### 6.4.1 Live: the arena
+
+The visual signature of the Live screen: Red and Blue, two hooded hackers face to face at their desks, the server rack between them. Not in the reference mockups; specified here.
+
+**Placement.** A card across the whole width, between the header and the agent cards, so that Red's desk sits above Red's card and Blue's above Blue's. Header: the card title "Arena" (15 px / 600) with the muted caption "· the rack takes the leader's color", and at the right a small secondary button "Hide" / "Show" with a chevron (`aria-expanded`, `aria-controls` on the stage). The choice is remembered per browser (`localStorage` key `chaos-arena:live-arena`, `shown` or `hidden`); the arena is shown by default, and a hidden arena loads and draws nothing. The stage is 200 px high on phones, 240 px from 768 px, 270 px from 1280 px; the camera frames the furniture and the rack at any width, the front of the platform may run off the bottom. The canvas is transparent: the card's `--sf` shows through in both themes.
+
+**The scene.** Low poly and flat shaded, built in code from primitives: no model, texture or font is loaded. A round platform (`--bd`) inside a dashed ring (`--mu` at 55 %, the ring of the logo mark); the rack in the middle, dark in both themes, with seven servers, their lights, two light strips on its front edges and a beacon on top; on each side a chair, a desk, a keyboard and a monitor whose screen faces the hacker and a little the camera. Red sits on the left, Blue on the right. Hoodies, screens and pressed keys take `--re` and `--bl`; furniture and devices are neutrals mixed from `--tx`, `--mu`, `--bd`, `--sf2`. The colors are read from the tokens at run time and follow the theme.
+
+**States.**
+
+| Part | State | When | Shows |
+| --- | --- | --- | --- |
+| Hacker | Typing | Red: its turn (`attack`) until its attack is applied. Blue: the fault is active (`in_progress`) and it has started. Either side: within 2.5 s of any event of the side (text, model call, tool call or result; Red's attack) | Leans in, hands on the keyboard, keys light up in the side's color, lines of code scroll up its screen |
+| Hacker | Resting | Otherwise; no round; the stream is not open | Sits back, hands on the lap, breathes slowly while a round is played |
+| Hacker | Cheer | Round finished, won by the side | Both arms up, bounces for 2.6 s, then holds |
+| Hacker | Slump | Round finished, won by the other side | Sunk in the chair, head down, arms hanging |
+| Rack lights | Lead | Always | Blend in OKLab from a neutral light (`--bg` in light, `--tx` in dark) towards `--re` or `--bl` by the lead mix below; a glow in the leader's own color, on the floor and behind the rack, grows with the lead and is absent when level; the servers blink while a round is played |
+| Rack | Attack | `red.attack` received, or the phase became `in_progress`, in the round on screen | The lights flash red-hot for 0.9 s and a red wave runs over the floor for 1.1 s. Not replayed for a page opened after the attack |
+| Beacon | Health | — | `--gr` while healthy (before the attack, once the round is over); `--am`, pulsing, from the attack until the fault is found; `--am`, steady, while the service recovers; `--mu` without a round. The light theme lifts `--gr` and `--am` by 30 % towards `--bg` so they read as lamps |
+
+**Lead mix.** From the tournament total (`score.updated`, `tournament`), the big numbers of the agent cards: that is what "leads on points" means to a spectator, it moves live with every score of the round, and it keeps its meaning from one round to the next, where the points of the round would start again from 0–0 and turn the rack neutral while the scoreboard says one side is far ahead. The lead is the gap as a share of the points scored (`(blue − red) / max(|blue| + |red|, 300)`, the floor of three rounds' worth keeping the first points of a tournament from swinging the rack), times 1.5, on an ease-out cubic curve: 538 to 412 (13 % ahead) lights the rack about half way to Blue's color, 700 to 300 nearly all the way, two thirds of the points or more all the way. The color the scene shows eases towards that mix (exponential, 450 ms time constant).
+
+**Secrets.** The scene and its text alternative are built from public facts only: the phase, the winner, whether the attack landed, the tournament total, and whether each side is active. They never receive Red's text or its answer sheet (fault kind, target, intensity, justification), during the round or after. The lines on the screens are abstract bars.
+
+**Motion and cost.** At most 30 frames a second, and only while something moves: a round being played, a color easing, a reaction. Nothing is drawn while the stage is off screen, the tab is hidden or the arena is hidden. The pixel ratio is capped at 1.5. Under `prefers-reduced-motion` nothing moves by itself (no typing, breathing, blinking, ring turn, flash or wave): each change of state is drawn once, in its final state.
+
+**Fallback.** Where WebGL is not available, or only with what the browser reports as a major performance caveat (typically software rendering), or where the scene fails, the stage shows a still picture of the same composition in SVG, its rack lights mixed in CSS (`color-mix(in oklab, …)`) by the same lead mix, with the caption "Still picture: 3D is not available in this browser." (12 px, `--mu`).
+
+**Accessibility.** The stage is `role="img"`, named by a description of what it shows, for example "Blue leads 538 to 412: the rack glows blue. Red is resting. Blue is typing. The attack has landed: a fault is active." The canvas is hidden from assistive technology and is not a focus stop; touch scrolls the page over it.
+
+**Loading.** The 3D code (Babylon.js) is a chunk of its own, downloaded the first time the arena is shown on the Live screen, never by another screen, and from the app's own origin only.
+
 ### 6.5 Results — `04-results.dc.html`
 Header with tournament info and a sample-data badge; segmented tabs per matchup (Red AI vs Blue AI, Blue AI vs runbook, Red AI vs random); the question each matchup answers; four KPI cards; paired bars per fault type (series A blue, series B muted) animating on tab change; "Key takeaways" list with colored dots and a CTA to a lost round's replay; full table per fault (resolved, median detection, correct diagnosis, MTTR, advantage pill).
 
@@ -151,7 +186,7 @@ Header with tournament info and a sample-data badge; segmented tabs per matchup 
 Back link; title "Why Blue lost this round" with winner and fault pills; player card (previous, play/pause, next, "Step n of N", time / 10:00, progress bar, clickable step pills colored by actor); step detail card (actor chip, verdict pill green or red, title, agent reasoning, a code panel with the call sent to the referee and its result); side cards "Points at this step" (two animated bars) and "Analysis" (what went wrong and the prompt fix). Play advances every 1.8 s.
 
 ### 6.7 Usage — `06-usage.dc.html`
-Header with "Claude usage · plan API credits" and period segmented control (This round, This tournament, This month); four KPI cards (tokens consumed with live dot and count-up, credits used, tokens per won round, current rate with a moving sparkline); stacked token chart Red/Blue over the period with a left-to-right reveal; model donut (Opus, Sonnet, Haiku) with legend and roles, each model with its estimated cost at the right of its role line, split by side ("Red $0.05 · Blue $0.22") when both sides called it, and an "Estimate" badge by the title; budget card (monthly credit ring, end-of-month projection bar, note that credits do not roll over); "Blue efficiency by model" bars (tokens per solved round, lower is better); recent calls list rotating, each call with its tokens then its estimated cost, an "Estimate" badge by the title; per-round table with stacked Red/Blue volume bars, cost and winner pill.
+Header with "Claude usage · plan API credits" and period segmented control (This round, This tournament, This month); four KPI cards (tokens consumed with live dot and count-up, credits used, tokens per won round, current rate with a moving sparkline); stacked token chart Red/Blue over the period with a left-to-right reveal; model donut (Opus, Sonnet, Haiku) with legend and roles, each model with its estimated cost at the right of its role line, split by side ("Red $0.05 · Blue $0.22") when both sides called it, and an "Estimate" badge by the title; budget card (credit ring: with the prepaid credits the referee is told, the share used, "$0.61 used of $200 since Dec 8", what is left, then the spending per day and the rounds left at the average cost of a round, and a note that the bill is the one in the Claude Console; without them, the credits of the month, the end-of-month projection bar and a note that credits do not roll over); "Blue efficiency by model" bars (tokens per solved round, lower is better); recent calls list rotating, each call with its tokens then its estimated cost, an "Estimate" badge by the title; per-round table with stacked Red/Blue volume bars, cost and winner pill.
 
 ## 7. Responsive behavior
 
@@ -165,10 +200,10 @@ Each screen reads the referee API listed in `ROADMAP.md` (M3-13 live stream, M3-
 
 | Event | UI |
 | --- | --- |
-| `round.opened`, `round.phase`, `round.finished` | Phase timeline, clock, rounds strip |
-| `red.attack` | Red card (masked until finished), answer sheet |
-| `agent.text` | Typed reasoning lines |
-| `tool.call`, `tool.result` | Blue's searches terminal, counters |
-| `llm.usage` | Token counters and cost of the agent cards, usage card, usage page |
+| `round.opened`, `round.phase`, `round.finished` | Phase timeline, clock, rounds strip; the arena's poses and beacon |
+| `red.attack` | Red card (masked until finished), answer sheet; the arena's flash (that it happened, not what it was) |
+| `agent.text` | Typed reasoning lines; the arena's typing (that a side writes, not what) |
+| `tool.call`, `tool.result` | Blue's searches terminal, counters; the arena's typing |
+| `llm.usage` | Token counters and cost of the agent cards, usage card, usage page; the arena's typing |
 | `slo.sample` | Latency chart, traffic map, per-service p95 |
-| `score.updated` | Scores everywhere |
+| `score.updated` | Scores everywhere; the color of the arena's rack |

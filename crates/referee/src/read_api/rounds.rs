@@ -9,15 +9,19 @@
 //!
 //! The outcome is not stored: it follows from what is
 //! ([`RoundRecord::outcome`]), because the state machine gives each of its
-//! five ways to reach `finished` a different winner, or a different record:
+//! six ways to reach `finished` a different winner, or a different record.
+//! A round the operator stopped is marked so (`rounds.stopped`, migration
+//! `0005`); the others follow from their attack, their winner and their
+//! diagnoses:
 //!
-//! | Attack recorded | Winner | Correct diagnosis | Outcome |
-//! | --- | --- | --- | --- |
-//! | no | none | | `open_timed_out` |
-//! | no | Blue | | `attack_timed_out` |
-//! | yes | Blue | | `recovered` |
-//! | yes | Red | yes | `recovering_timed_out` |
-//! | yes | Red | no | `in_progress_timed_out` |
+//! | Stopped | Attack recorded | Winner | Correct diagnosis | Outcome |
+//! | --- | --- | --- | --- | --- |
+//! | yes | | none | | `stopped` |
+//! | no | no | none | | `open_timed_out` |
+//! | no | no | Blue | | `attack_timed_out` |
+//! | no | yes | Blue | | `recovered` |
+//! | no | yes | Red | yes | `recovering_timed_out` |
+//! | no | yes | Red | no | `in_progress_timed_out` |
 //!
 //! # The facts of the scoring
 //!
@@ -62,6 +66,9 @@ pub struct RoundRecord {
     /// `None` while the round is played, and for a round that ended before
     /// an attack was applied.
     pub attack: Option<Attack>,
+    /// Whether the round ended because the operator stopped its tournament
+    /// while it was played (`rounds.stopped`).
+    pub stopped: bool,
     /// When the attack was applied, which is when the round entered
     /// `in_progress`: where both durations of the round start. Known for the
     /// rounds whose attack was read.
@@ -81,6 +88,7 @@ impl RoundRecord {
         Self {
             round,
             attack: None,
+            stopped: false,
             attacked_at: None,
             diagnoses: Vec::new(),
             usage: UsageBySide::default(),
@@ -98,6 +106,9 @@ impl RoundRecord {
     pub fn outcome(&self) -> Option<RoundOutcome> {
         if self.round.phase != Phase::Finished {
             return None;
+        }
+        if self.stopped {
+            return Some(RoundOutcome::Stopped);
         }
         let diagnosed = self
             .diagnoses
@@ -145,10 +156,11 @@ impl RoundRecord {
     }
 
     /// Whether the round counts in the statistics of the contract: finished,
-    /// with an attack applied.
+    /// with an attack applied, played to its end
+    /// ([`RoundOutcome::counts`]).
     #[must_use]
     pub fn counts(&self) -> bool {
-        self.outcome().is_some_and(RoundOutcome::had_attack)
+        self.outcome().is_some_and(RoundOutcome::counts)
     }
 
     /// Whether the round is resolved: it ended as `recovered`.
@@ -270,6 +282,35 @@ pub(crate) mod tests {
 
         for (record, outcome) in cases {
             assert_eq!(record.outcome(), Some(outcome), "{record:?}");
+        }
+    }
+
+    #[test]
+    fn a_stopped_round_is_stopped_whatever_it_reached_and_counts_for_nothing() {
+        let mut in_progress = attacked(Side::Red, vec![graded(1, DiagnosisOutcome::Wrong)]);
+        in_progress.round.winner = None;
+        let in_attack = RoundRecord::new(round(1, Phase::Finished, None));
+        let recovering = RoundRecord {
+            round: round(1, Phase::Finished, None),
+            ..attacked(Side::Blue, vec![graded(1, DiagnosisOutcome::Correct)])
+        };
+
+        for record in [in_progress, in_attack, recovering] {
+            let stopped = RoundRecord {
+                stopped: true,
+                ..record
+            };
+
+            assert_eq!(
+                stopped.outcome(),
+                Some(RoundOutcome::Stopped),
+                "{stopped:?}"
+            );
+            assert!(!stopped.counts());
+            assert!(!stopped.is_resolved());
+            assert_eq!(stopped.recovery_ms(), None);
+            // Its answer sheet is served once it is over, like any other.
+            assert_eq!(stopped.summary().attack, stopped.attack);
         }
     }
 

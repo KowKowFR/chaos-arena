@@ -35,7 +35,11 @@ pub fn score_round(events: &[Event], outcome: Option<Outcome>, rules: &ScoringRu
 | | An attack is effective after a breach of | 4 s | Two red readings in a row; one isolated red reading is likely a glitch |
 | | The SLOs are breached above | error rate 0.01, gateway p95 150 ms | The thresholds proposed with the recording rules (`arena/slo-rules/README.md` in `arena-deploy`); the referee's `SLO_MAX_ERROR_RATE` and `SLO_MAX_LATENCY_P95_MS`, the same for the state machine and the score |
 
-A round that times out in `open` scores nothing. Every number of the table can be overridden as JSON, naming only what changes (`{"blue": {"wrong_diagnosis": -20}}`); `ScoringRules::problems()` refuses a table that would let a worse play score better (a positive penalty, a `partial` worth more than a `correct`, a zero step).
+A round that times out in `open` scores nothing.
+
+**A stopped round.** When the operator stops the tournament (`POST /api/tournaments/{id}/stop`), the round being played ends at once with the outcome `stopped` and no winner. Its points earned until the stop stand (detection, declarations, useless actions, refused calls, Red's breach and the confusion it caused), and its end adds none: no recovery for Blue, no penalty for an `in_progress` without a correct declaration, no win and no forfeit for Red. Its attack is not judged (`attack_effective` is null), so no penalty for an attack without effect either: the round was cut short, and nothing says what the fault would have done. Stopped rounds count in no statistic of the results.
+
+Every number of the table can be overridden as JSON, naming only what changes (`{"blue": {"wrong_diagnosis": -20}}`); `ScoringRules::problems()` refuses a table that would let a worse play score better (a positive penalty, a `partial` worth more than a `correct`, a zero step).
 
 ## Definitions
 
@@ -93,7 +97,7 @@ Red's points:
 - Events are taken in `seq` order; a repeated `seq` and the events of another round are skipped.
 - A second attack, a call or result seen twice, a result without its call (unless it carries a grade), a result of a refused call, a grade for an attempt already graded and a grade after the correct one are skipped and listed in `RoundScore::ignored`.
 - Nothing is scored after the end of the round (the first `round.phase` entering `finished`, or `round.finished`); the winner of `round.finished` is still read.
-- The outcome follows from the furthest phase reached. A round that ends from `recovering` also needs the winner of `round.finished` (Blue: `recovered`, Red: `recovering_timed_out`) or the caller's `outcome`; until then its outcome points are not settled.
+- The outcome follows from the furthest phase reached. A round that ends in `open` timed out there (a stop there scores the same: nothing). A round that ends later also needs the winner of `round.finished`, or the caller's `outcome`: from `attack`, Blue is `attack_timed_out`; from `in_progress`, Red is `in_progress_timed_out`; from `recovering`, Blue is `recovered` and Red `recovering_timed_out`; and no winner is `stopped`, since only a stop ends a round there without one. Until then its outcome points are not settled.
 - Missing readings and "no reading" samples count for nobody. A reading dated before time already counted never counts an instant twice.
 
 ## In the round engine
@@ -103,8 +107,9 @@ The round engine scores the round it plays through its `Scoring` seam (`crates/r
 1. **One definition of green.** The thresholds are the engine's `SloThresholds`: `is_green` decides the calm before the attack and the end of `recovering`, and `health` (green, red, no reading) is what the score reads, with the same values. The engine reads the SLOs every 2 s and publishes a `slo.sample`; a failed read publishes nothing, which the score counts for nobody.
 2. **Live.** After each SLO sample and each diagnosis, the engine scores the events of the round so far (`outcome: None`). When the score changed, it records it in the round (`rounds.red_score`, `rounds.blue_score`) and publishes `score.updated` with the round score and the tournament total, this round included. A tool call recorded by another path counts from the next sample, 2 s later at most.
 3. **The end.** When the state machine finishes the round, the engine scores its events with the end of the round and the outcome of the transition, before anything about the end is published. It records the final score, the winner and the facts below in one transaction, then publishes `round.phase` to `finished`, `score.updated` with the final score, and `round.finished`.
-4. **The replay** scores the stored events again: `score_after(seq)` gives the points of a step (after the result of a tool call, or after the call when it has none), `is_useless(call)` its `useless` flag. It finds the score the live scoring published, the final one included; for a round that ended from `recovering`, it settles the end at `round.finished`, one event after the final `score.updated`.
+4. **The replay** scores the stored events again: `score_after(seq)` gives the points of a step (after the result of a tool call, or after the call when it has none), `is_useless(call)` its `useless` flag. It finds the score the live scoring published, the final one included; for a round that ended after `open`, it settles the end at `round.finished`, one event after the final `score.updated`.
 5. **Secrecy.** The agents never see the score of a round before it is finished: `GET /agents/rounds/current` serves both sides a zero score until then (`docs/agent-api.md`). Spectators follow it live on the stream, which never reaches an agent.
+6. **A stop.** The engine ends the round with the outcome `stopped`, scores it like any end (no end-of-round points, see above), and records the final score with the end of the round and of the tournament in one transaction; the events are those of any end, in the same order. The replay reads the stop from `round.finished` without a winner.
 
 Storage (migration `0003`, `docs/referee-database.md`):
 
@@ -126,5 +131,6 @@ The read API's `detection_ms` is `detected_at` minus the instant the attack was 
 4. **No recovery points after an attack without effect**, and no win bonus for Red when its attack had no effect.
 5. **Red's breach stops** when the fault is lifted or repaired, not when the SLOs turn green.
 6. **Useless is judged from the answer sheet**, not from what the SLOs did after the action. A known limit: a `rollback` after a `restart` returns to the faulty template of `bad_config` and is still counted as a repair.
-7. **The outcome is not in the stream.** `round.phase` entering `finished` does not say whether a round from `recovering` recovered; the scoring reads the winner of `round.finished` or takes the outcome from the caller. Carrying the outcome in `round.finished` (or in `PhaseChange` for `finished`) would make the stream self-describing.
+7. **The outcome is not in the stream.** `round.phase` entering `finished` does not say how a round that got past `open` ended; the scoring reads the winner of `round.finished` (none after `open` is a stop) or takes the outcome from the caller. Carrying the outcome in `round.finished` (or in `PhaseChange` for `finished`) would make the stream self-describing, and tell a stop in `open` from a timeout there, which score the same.
 8. **The Live timeline** ends its Detection segment at Blue's first allowed action or declaration (`web/src/screens/live/header/phaseTimeline.ts`); the score's detection is a different instant. Aligning them would need the referee to publish the detection.
+9. **A stopped round scores no end.** The points until the stop stand and nothing is added for the end, whatever the round had reached: a round stopped while the SLOs recover gives Blue no recovery points, one stopped while Blue investigates costs it nothing for not declaring. Prorating the end points is the alternative.
