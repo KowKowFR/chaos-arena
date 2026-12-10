@@ -164,6 +164,9 @@ The presets: `max` is 2 faults, `full`, `referee_repairs: false`, `relaxed_pairs
 | `blue_budget.actions` | no | 4 | may be zero |
 | `faults` | no | all eight | a set, never empty |
 | `alternate_roles` | no | `false` | with `true`, both players are AI and `rounds` is even |
+| `defences` | no | none | `{ "spare_copies", "notify_queue", "config_guard" }`, each a boolean; left out when none is on |
+
+**Preventive defences.** `defences` makes the demo app sturdier before each round, once the end-of-round sync has put it back to Git: `spare_copies` scales `gateway-spare` and `tasks-spare` to one replica (out of reach of the faults, which select the main copy) and lets the gateway try each copy of tasks with a circuit breaker; `notify_queue` makes tasks answer without waiting for notifier, which it calls later with retries; `config_guard` makes each service refuse an absurd timeout or delay. The referee waits for them to roll out before opening the round. When the SLOs then stay green 60 s into `in_progress`, the attack did no harm: the round ends `parried` and Blue wins it. Nothing parries `network_latency`, `packet_loss`, `http_error` or `cpu_stress` on gateway.
 
 A side is either an AI player with a model and a connection, or a baseline, and a baseline only exists for its own side: `{"kind":"runbook"}` is not a Red player and `{"kind":"random"}` is not a Blue player.
 
@@ -320,7 +323,7 @@ The tabs of the Results screen, the rounds strip of the Live screen and the expo
 
 `players` is who played each side of the round, as the referee recorded it when it opened the round (`rounds.red_player` and `rounds.blue_player`). In a tournament that alternates roles, the two models change sides every round. It is `null` for a round recorded before the referee kept it; its players are then those of the configuration.
 
-`outcome` is how the round ended, one value per way the round state machine reaches `finished`: `recovered`, `open_timed_out`, `attack_timed_out`, `in_progress_timed_out`, `recovering_timed_out`, and `stopped` for a round the operator stopped (no winner, whatever phase it was in; its attack is served like any finished round's, when it had one).
+`outcome` is how the round ended, one value per way the round state machine reaches `finished`: `recovered`, `open_timed_out`, `attack_timed_out`, `in_progress_timed_out`, `recovering_timed_out`, `parried` for an attack the preventive defences of the tournament absorbed (Blue wins), and `stopped` for a round the operator stopped (no winner, whatever phase it was in; its attack is served like any finished round's, when it had one).
 
 How the referee computes the results (`crates/referee/src/read_api/results.rs`), in one snapshot of the database:
 
@@ -535,7 +538,7 @@ Red's reasoning is held back from both. It names the attack in Red's own words, 
 
 ## Derived numbers
 
-Who computes what, and from what. "Counted rounds" always means: finished rounds in which an attack was applied and that were played to their end (outcome `recovered`, `in_progress_timed_out` or `recovering_timed_out`). A `stopped` round is not counted, whatever it had reached.
+Who computes what, and from what. "Counted rounds" always means: finished rounds in which an attack was applied and that were played to their end (outcome `recovered`, `in_progress_timed_out`, `recovering_timed_out` or `parried`). A `stopped` round is not counted, whatever it had reached.
 
 | Number | Field | Definition | Empty case |
 | --- | --- | --- | --- |
@@ -642,7 +645,7 @@ Each of these needs a decision. The contract models them so that the decision ch
 
 ### Storage
 
-32. **What the database holds of the scoring.** Migration `0003` (`docs/referee-database.md`, `docs/scoring.md`) stores the facts the scoring engine decides, written with the end of each round: `rounds.detected_at` (the detection instant: `detection_ms` is `detected_at` minus the instant the attack was applied, the `at` of the round's `red.attack` event), `rounds.attack_effective`, `tool_calls.useless`, and the rules a tournament is scored with in `tournaments.scoring`. A round being played has none of them yet: its live values come from scoring its events (`scoring::score_round`), as its replay does, which also gives the score after each step. The analysis of a replay has no column. The outcome of a round is not stored either, but it follows from what is (`crates/referee/src/read_api/rounds.rs`): a round marked stopped (`rounds.stopped`, migration `0005`) is `stopped`; otherwise no attack and no winner is `open_timed_out`, no attack and a winner `attack_timed_out`, an attack won by Blue `recovered`, an attack won by Red `recovering_timed_out` after a correct diagnosis and `in_progress_timed_out` without one.
+32. **What the database holds of the scoring.** Migration `0003` (`docs/referee-database.md`, `docs/scoring.md`) stores the facts the scoring engine decides, written with the end of each round: `rounds.detected_at` (the detection instant: `detection_ms` is `detected_at` minus the instant the attack was applied, the `at` of the round's `red.attack` event), `rounds.attack_effective`, `tool_calls.useless`, and the rules a tournament is scored with in `tournaments.scoring`. A round being played has none of them yet: its live values come from scoring its events (`scoring::score_round`), as its replay does, which also gives the score after each step. The analysis of a replay has no column. The outcome of a round is not stored either, but it follows from what is (`crates/referee/src/read_api/rounds.rs`): a round marked stopped (`rounds.stopped`, migration `0005`) is `stopped`; otherwise no attack and no winner is `open_timed_out`, no attack and a winner `attack_timed_out`, an attack won by Blue `recovered` after a correct diagnosis and `parried` without one, an attack won by Red `recovering_timed_out` after a correct diagnosis and `in_progress_timed_out` without one.
 33. **Configuration as stored.** The database keeps the configuration "as submitted". The contract expects the stored one to be complete (every default, the seed that is used), so that results can be reproduced: the referee stores what it parsed, not the bytes it received.
 
 ### Engineering

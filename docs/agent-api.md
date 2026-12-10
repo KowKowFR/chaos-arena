@@ -108,6 +108,7 @@ Response, `CurrentRound`:
 | `status` | The most recent round, whatever its phase. A finished round stays until the next one opens. `null` when no round was opened yet |
 | `status.round.score` | `{ "red": 0, "blue": 0 }` until the round is finished, for both sides; its final score once it is |
 | `status.phase_deadline` | When the phase times out and the round ends. `null` once the round is finished |
+| `status.defences` | Blue only, and only when the tournament has some: the preventive defences in place, `{ "spare_copies", "notify_queue", "config_guard" }`. Red is never told. The Blue agent repeats them in its opening message |
 | `status.budget` | What the calling side has used in this round, so that an agent restarted in the middle of a round resumes without overspending |
 | `status.player` | Who plays the calling side in this round, from the configuration of the round's tournament (`TournamentConfig::players_in_round`: in a tournament that alternates roles, the two models swap sides every round): `{"kind": "ai", "model", "connection"}` for a model, `{"kind": "random", "seed"}` for Red's baseline, `{"kind": "runbook"}` for Blue's (the JSON of `RedPlayer` and `BluePlayer` of `common::read_api`, `agent_api::Player` in Rust). Only the calling side's own player, never the other side's. `null`, or left out by an older referee, when the referee does not tell |
 
