@@ -19,6 +19,7 @@
 //! | `POST /agents/rounds/{id}/diagnosis` | Blue | [`Diagnosis`](crate::Diagnosis) | [`ToolResponse`] |
 //! | `POST /agents/rounds/{id}/text` | both | [`TextChunk`] | [`TextAck`] |
 //! | `POST /agents/usage` | both | [`LlmUsage`](crate::LlmUsage) | no content |
+//! | `POST /agents/models` | both | [`OfferedModels`] | no content |
 //!
 //! Every error is an [`ErrorBody`] carrying an [`ErrorCode`].
 //!
@@ -31,7 +32,8 @@
 //!   one side; the referee derives the [`Side`](crate::Side) of the caller
 //!   from it and from nothing else.
 //! - [`IDEMPOTENCY_KEY_HEADER`] on every `POST` but the text one, which is
-//!   ordered and de-duplicated by its own sequence number. See
+//!   ordered and de-duplicated by its own sequence number, and the models
+//!   one, which replaces a list and is harmless to repeat. See
 //!   [`IdempotencyKey`].
 //!
 //! # What is not here
@@ -49,6 +51,7 @@
 mod attack;
 mod error;
 mod idempotency;
+mod models;
 pub mod paths;
 mod round;
 mod text;
@@ -60,6 +63,7 @@ pub use attack::{
 };
 pub use error::{ErrorBody, ErrorCode, ErrorDetail};
 pub use idempotency::IdempotencyKey;
+pub use models::{OfferedModel, OfferedModels};
 pub use round::{side_to_move, Budget, CurrentRound, Cursor, Player, Quota, RoundStatus};
 pub use text::{TextAck, TextChunk};
 pub use tool::{
