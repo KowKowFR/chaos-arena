@@ -56,7 +56,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum::{Json, Router};
 use observability::{
-    parse_readiness_timeout, LogConfig, Readiness, LOG_FORMAT_VAR, LOG_LEVEL_VAR,
+    defences, parse_readiness_timeout, LogConfig, Readiness, LOG_FORMAT_VAR, LOG_LEVEL_VAR,
     READINESS_TIMEOUT_VAR,
 };
 use serde::{Deserialize, Serialize};
@@ -172,6 +172,10 @@ impl Config {
                 }
             },
         };
+
+        let guard = defences::switched_on(get(defences::CONFIG_GUARD_VAR).as_deref());
+        let notifier_timeout =
+            defences::guard_timeout(guard, notifier_timeout, DEFAULT_NOTIFIER_TIMEOUT);
 
         let readiness_timeout = match get(READINESS_TIMEOUT_VAR) {
             None => DEFAULT_READINESS_TIMEOUT,
@@ -493,6 +497,19 @@ mod tests {
 
     fn with_required<'a>(extra: &[(&'a str, &'a str)]) -> Vec<(&'a str, &'a str)> {
         REQUIRED.iter().chain(extra).copied().collect()
+    }
+
+    #[test]
+    fn the_config_guard_replaces_an_absurd_notifier_timeout() {
+        let wrong = config(&with_required(&[("NOTIFIER_TIMEOUT_MS", "1")])).unwrap();
+        assert_eq!(wrong.notifier_timeout, Duration::from_millis(1));
+
+        let guarded = config(&with_required(&[
+            ("NOTIFIER_TIMEOUT_MS", "1"),
+            ("CONFIG_GUARD", "on"),
+        ]))
+        .unwrap();
+        assert_eq!(guarded.notifier_timeout, DEFAULT_NOTIFIER_TIMEOUT);
     }
 
     #[test]

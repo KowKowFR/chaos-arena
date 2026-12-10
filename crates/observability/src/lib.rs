@@ -12,6 +12,7 @@
 //! A service installs the log output with [`logging::init`], builds its
 //! router, then hands it to [`instrument`].
 
+pub mod defences;
 mod http;
 pub mod logging;
 pub mod metrics;

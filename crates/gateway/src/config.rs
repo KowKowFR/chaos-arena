@@ -4,8 +4,8 @@ use std::net::SocketAddr;
 use std::time::Duration;
 
 use observability::{
-    parse_readiness_timeout, LogConfig, DEFAULT_READINESS_TIMEOUT, LOG_FORMAT_VAR, LOG_LEVEL_VAR,
-    READINESS_TIMEOUT_VAR,
+    defences, parse_readiness_timeout, LogConfig, DEFAULT_READINESS_TIMEOUT, LOG_FORMAT_VAR,
+    LOG_LEVEL_VAR, READINESS_TIMEOUT_VAR,
 };
 use reqwest::Url;
 
@@ -90,6 +90,9 @@ impl Config {
             Some(value) => parse_upstream_timeout(&value)?,
             None => DEFAULT_UPSTREAM_TIMEOUT,
         };
+        let guard = defences::switched_on(var(defences::CONFIG_GUARD_VAR).as_deref());
+        let upstream_timeout =
+            defences::guard_timeout(guard, upstream_timeout, DEFAULT_UPSTREAM_TIMEOUT);
         let readiness_timeout = match var(READINESS_TIMEOUT_VAR) {
             Some(value) => {
                 parse_readiness_timeout(&value).map_err(|reason| ConfigError::Invalid {
@@ -185,6 +188,28 @@ mod tests {
                 .find(|(key, _)| *key == name)
                 .map(|(_, value)| (*value).to_owned())
         })
+    }
+
+    #[test]
+    fn the_config_guard_replaces_an_absurd_upstream_timeout() {
+        let wrong = [
+            (TASKS_URL_VAR, "http://tasks:8080"),
+            (UPSTREAM_TIMEOUT_VAR, "1"),
+        ];
+        assert_eq!(
+            config(&wrong).unwrap().upstream_timeout,
+            Duration::from_millis(1)
+        );
+
+        let guarded = [
+            (TASKS_URL_VAR, "http://tasks:8080"),
+            (UPSTREAM_TIMEOUT_VAR, "1"),
+            ("CONFIG_GUARD", "on"),
+        ];
+        assert_eq!(
+            config(&guarded).unwrap().upstream_timeout,
+            DEFAULT_UPSTREAM_TIMEOUT
+        );
     }
 
     #[test]

@@ -27,7 +27,7 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::routing::post;
 use axum::{Json, Router};
-use observability::{LogConfig, Readiness, LOG_FORMAT_VAR, LOG_LEVEL_VAR};
+use observability::{defences, LogConfig, Readiness, LOG_FORMAT_VAR, LOG_LEVEL_VAR};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 use uuid::Uuid;
@@ -125,6 +125,10 @@ impl Config {
                     })?;
             config.notify_delay = Duration::from_millis(millis);
         }
+
+        let guard = defences::switched_on(lookup(defences::CONFIG_GUARD_VAR)?.as_deref());
+        config.notify_delay =
+            defences::guard_delay(guard, config.notify_delay, DEFAULT_NOTIFY_DELAY);
 
         config.log = Self::log_from_lookup(&lookup)?;
 
@@ -386,6 +390,27 @@ mod tests {
             ConfigError::Invalid { name: "LISTEN_ADDR", value, .. } if value == "localhost"
         ));
         assert!(error.to_string().starts_with("invalid LISTEN_ADDR="));
+    }
+
+    #[test]
+    fn the_config_guard_replaces_an_absurd_delay() {
+        let wrong = |name| Ok((name == NOTIFY_DELAY_MS_VAR).then(|| "5000".to_owned()));
+        assert_eq!(
+            Config::from_lookup(wrong).unwrap().notify_delay,
+            Duration::from_millis(5_000)
+        );
+
+        let guarded = |name| {
+            Ok(match name {
+                NOTIFY_DELAY_MS_VAR => Some("5000".to_owned()),
+                "CONFIG_GUARD" => Some("on".to_owned()),
+                _ => None,
+            })
+        };
+        assert_eq!(
+            Config::from_lookup(guarded).unwrap().notify_delay,
+            DEFAULT_NOTIFY_DELAY
+        );
     }
 
     #[test]
