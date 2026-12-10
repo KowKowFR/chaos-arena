@@ -166,6 +166,21 @@ impl LlmConfig {
     pub fn has_anthropic_api_key(&self) -> bool {
         self.anthropic_api_key.is_some()
     }
+
+    /// A client of the Claude API with the configured origin and key;
+    /// `None` without a key.
+    ///
+    /// # Errors
+    ///
+    /// The client cannot be built: the origin is not a URL, or the key
+    /// cannot be sent as a header. The error never shows the key.
+    pub fn claude_client(&self) -> Option<Result<Client, ::claude::Error>> {
+        let key = self.anthropic_api_key.as_ref()?;
+        Some(Client::new(
+            self.anthropic_base_url.as_str(),
+            key.0.as_str(),
+        ))
+    }
 }
 
 /// Why the player of a side could not be turned into a model.
@@ -529,6 +544,16 @@ mod tests {
                 .ollama_base_url("http://ollama.local:11434")
         );
         assert!(config.has_anthropic_api_key());
+    }
+
+    #[test]
+    fn a_claude_client_needs_a_key_and_a_valid_origin() {
+        assert!(LlmConfig::default().claude_client().is_none());
+        assert!(with_key().claude_client().unwrap().is_ok());
+
+        let bad_origin = with_key().anthropic_base_url("ftp://example.invalid");
+        let error = bad_origin.claude_client().unwrap().unwrap_err();
+        assert!(!error.to_string().contains(KEY));
     }
 
     #[test]
