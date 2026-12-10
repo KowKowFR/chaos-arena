@@ -1058,6 +1058,7 @@ export const en = {
         // After the model, in the even rounds of a match that swaps roles:
         // the two models play the other way round.
         swapped: "roles swapped",
+        slot: (slot: string) => `Player ${slot}`,
       },
 
       // The state line, keyed by state (src/screens/live/agents/agentState.ts).

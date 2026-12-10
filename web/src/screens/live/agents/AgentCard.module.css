@@ -113,3 +113,22 @@
 .swapped {
   color: var(--mu);
 }
+
+/* The player, whatever its side: A and B keep their colour when roles swap. */
+.slot {
+  display: inline-block;
+  margin-right: 6px;
+  padding: 0 6px;
+  border-radius: var(--radius-sm);
+  color: var(--bg);
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.slotA {
+  background: var(--am);
+}
+
+.slotB {
+  background: var(--gr);
+}

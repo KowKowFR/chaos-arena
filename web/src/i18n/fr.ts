@@ -1036,6 +1036,7 @@ export const fr: Messages = {
         label: "Modèle",
         unknown: "pas encore connu",
         swapped: "rôles inversés",
+        slot: (slot: string) => `Joueur ${slot}`,
       },
 
       state: {

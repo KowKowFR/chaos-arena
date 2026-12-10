@@ -1,3 +1,5 @@
+import { slotInRound } from "../../../format/players.ts";
+import type { Tournament } from "../../../types/index.ts";
 import { useId, useMemo } from "react";
 import { callouts, serviceOfArgs } from "../../../fight/callouts.ts";
 import { DefenceAdvice } from "../../../fight/DefenceAdvice.tsx";
@@ -7,6 +9,8 @@ import { messages } from "../../../i18n/index.ts";
 import {
   selectAttackedAt,
   selectCurrentRoundId,
+  selectRoundNumber,
+  selectRoundTournament,
   selectDiagnoses,
   selectLatestSlo,
   selectPhase,
@@ -25,9 +29,31 @@ const t = messages.fight;
  * Blue takes the blows, looks for the fault and strikes back. Told from the
  * public facts of the stream only.
  */
-export function FightCard() {
+export function FightCard({
+  tournament = null,
+}: {
+  /** The latest tournament, which says which player plays each side. */
+  tournament?: Tournament | null;
+}) {
   const titleId = useId();
   const round = useLive(selectCurrentRoundId);
+  const number = useLive(selectRoundNumber(round));
+  const tournamentId = useLive(selectRoundTournament(round));
+  const config =
+    tournament !== null && tournament.id === tournamentId
+      ? tournament.config
+      : null;
+  const players =
+    config === null || number === null
+      ? undefined
+      : {
+          red: messages.live.agents.model.slot(
+            slotInRound(config, number, "red"),
+          ),
+          blue: messages.live.agents.model.slot(
+            slotInRound(config, number, "blue"),
+          ),
+        };
   const phase = useLive(selectPhase(round));
   const winner = useLive(selectWinner(round));
   const attacked = useLive((state) => selectAttackedAt(round)(state) !== null);
@@ -81,6 +107,7 @@ export function FightCard() {
       <FightView
         beat={beat}
         callouts={bubbles}
+        players={players}
         body={{
           slo: sample,
           lastDiagnosis,

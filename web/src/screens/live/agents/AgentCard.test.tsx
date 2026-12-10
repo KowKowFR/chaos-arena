@@ -1037,12 +1037,17 @@ describe("AgentCard, the model of the side", () => {
     renderCards(swapping);
 
     receive(opened(1, ROUND_7, 7));
-    expect(modelLine("red")).toBe(`${LABEL}claude-sonnet-5-5`);
-    expect(modelLine("blue")).toBe(`${LABEL}claude-opus-5-5`);
+    expect(modelLine("red")).toBe(`Joueur A${LABEL}claude-sonnet-5-5`);
+    expect(modelLine("blue")).toBe(`Joueur B${LABEL}claude-opus-5-5`);
 
+    // The players keep their letter when they swap sides.
     receive(opened(2, ROUND_8, 8));
-    expect(modelLine("red")).toBe(`${LABEL}claude-opus-5-5 · ${SWAPPED}`);
-    expect(modelLine("blue")).toBe(`${LABEL}claude-sonnet-5-5 · ${SWAPPED}`);
+    expect(modelLine("red")).toBe(
+      `Joueur B${LABEL}claude-opus-5-5 · ${SWAPPED}`,
+    );
+    expect(modelLine("blue")).toBe(
+      `Joueur A${LABEL}claude-sonnet-5-5 · ${SWAPPED}`,
+    );
   });
 
   it("prefers the model of the side's calls, and knows nothing of another tournament", () => {
