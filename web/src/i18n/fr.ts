@@ -1697,10 +1697,11 @@ export const fr: Messages = {
       podium: {
         title: "Le podium",
         caption:
-          "Les trois meilleurs de la série : au total, en attaque (Rouge) et en défense (Bleu).",
-        overall: "Au total",
-        attack: "Attaque",
-        defence: "Défense",
+          "Trois podiums : le champion de toute la série, le meilleur quand il attaque (Rouge), et le meilleur quand il défend (Bleu). Chaque podium a donc son propre 1er.",
+        overall: "Champion (attaque + défense)",
+        attack: "Meilleur attaquant (Rouge)",
+        defence: "Meilleur défenseur (Bleu)",
+        empty: "personne",
         places: ["1er", "2e", "3e"],
         won: (won: number, played: number) =>
           `${won} manche${won > 1 ? "s" : ""} gagnée${won > 1 ? "s" : ""} sur ${played}`,

@@ -33,12 +33,11 @@
 }
 
 .podiumTitle {
-  margin-bottom: 10px;
-  color: var(--mu);
-  font-size: 12px;
+  margin-bottom: 12px;
+  color: var(--tx);
+  font-size: 15px;
   font-weight: 600;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
+  text-align: center;
 }
 
 .steps {
@@ -174,5 +173,22 @@
 }
 
 .split {
+  color: var(--mu);
+}
+
+.who {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  max-width: 100%;
+}
+
+/* A step nobody stands on: kept, so the podium keeps its shape. */
+.vacant .block {
+  opacity: 0.45;
+}
+
+.vacant .name,
+.vacant .score {
   color: var(--mu);
 }

@@ -1835,10 +1835,11 @@ export const en = {
       podium: {
         title: "The podium",
         caption:
-          "The best three of the series: overall, attacking (Red) and defending (Blue).",
-        overall: "Overall",
-        attack: "Attack",
-        defence: "Defence",
+          "Three podiums: the champion of the whole series, the best attacker (Red), and the best defender (Blue). Each podium has its own 1st.",
+        overall: "Champion (attack + defence)",
+        attack: "Best attacker (Red)",
+        defence: "Best defender (Blue)",
+        empty: "nobody",
         places: ["1st", "2nd", "3rd"],
         won: (won: number, played: number) =>
           `${won} round${won === 1 ? "" : "s"} won out of ${played}`,

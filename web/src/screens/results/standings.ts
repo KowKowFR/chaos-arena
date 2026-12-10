@@ -564,8 +564,8 @@ export type OverallLine = Contender & {
 
 /**
  * Every model of the series, best first: the share of the rounds it won,
- * whichever side it played, then the most rounds won. Baselines are left
- * out: they are the yardstick, not contenders.
+ * whichever side it played, then the most rounds won. Baselines count
+ * too: in a match against one, they are the other contender.
  */
 export function overallRanking(results: TournamentResults): OverallLine[] {
   const lines = new Map<string, OverallLine>();
@@ -588,11 +588,7 @@ export function overallRanking(results: TournamentResults): OverallLine[] {
   };
   for (const round of seriesRounds(results)) {
     for (const side of ["red", "blue"] as const) {
-      const contender = round[side];
-      if (contender.baseline) {
-        continue;
-      }
-      const entry = line(contender);
+      const entry = line(round[side]);
       entry.played += 1;
       if (round.winner === side) {
         entry.won += 1;

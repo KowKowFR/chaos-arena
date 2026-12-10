@@ -32,28 +32,41 @@ function Steps({
     <figure className={styles.podium}>
       <figcaption className={styles.podiumTitle}>{title}</figcaption>
       <ol className={styles.steps} role="list">
-        {STEP_ORDER.flatMap((place) =>
-          top
-            .filter((line) => line.rank === place)
-            .map((line) => (
-              <li
-                key={`${place}-${line.key}`}
-                className={classNames(styles.step, STEP_CLASS[place])}
-                style={{ order: STEP_ORDER.indexOf(place) }}
-              >
-                <span className={styles.name}>{nameOf(line)}</span>
-                <span className={styles.score}>
-                  {t.won(line.won, line.played)}
-                </span>
-                <span className={styles.block}>
-                  <span className={styles.medal} aria-hidden="true">
-                    {place}
+        {STEP_ORDER.map((place) => {
+          const here = top.filter((line) => line.rank === place);
+          return (
+            <li
+              key={place}
+              className={classNames(
+                styles.step,
+                STEP_CLASS[place],
+                here.length === 0 && styles.vacant,
+              )}
+            >
+              {here.length === 0 ? (
+                <>
+                  <span className={styles.name}>—</span>
+                  <span className={styles.score}>{t.empty}</span>
+                </>
+              ) : (
+                here.map((line) => (
+                  <span key={line.key} className={styles.who}>
+                    <span className={styles.name}>{nameOf(line)}</span>
+                    <span className={styles.score}>
+                      {t.won(line.won, line.played)}
+                    </span>
                   </span>
-                  <span className={styles.place}>{t.places[place - 1]}</span>
+                ))
+              )}
+              <span className={styles.block}>
+                <span className={styles.medal} aria-hidden="true">
+                  {place}
                 </span>
-              </li>
-            )),
-        )}
+                <span className={styles.place}>{t.places[place - 1]}</span>
+              </span>
+            </li>
+          );
+        })}
       </ol>
     </figure>
   );

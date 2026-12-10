@@ -353,6 +353,14 @@ describe("overallRanking", () => {
         wonAttacking: 0,
         wonDefending: 0,
       },
+      {
+        key: "runbook",
+        rank: 3,
+        won: 0,
+        played: 1,
+        wonAttacking: 0,
+        wonDefending: 0,
+      },
     ]);
   });
 
