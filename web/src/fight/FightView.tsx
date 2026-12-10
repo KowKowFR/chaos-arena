@@ -2,9 +2,10 @@ import { lazy, Suspense, useEffect, useState } from "react";
 import { messages } from "../i18n/index.ts";
 import { useMotionGate } from "../motion/useMotionGate.ts";
 import { usePrefersReducedMotion } from "../motion/usePrefersReducedMotion.ts";
-import { ArenaBoundary } from "../screens/live/arena/ArenaBoundary.tsx";
-import { supportsWebGL } from "../screens/live/arena/webgl.ts";
 import styles from "./Fight.module.css";
+import { FightBoundary } from "./FightBoundary.tsx";
+import { FightStill } from "./FightStill.tsx";
+import { webglLevel } from "./webgl.ts";
 import type { Callouts } from "./callouts.ts";
 import type { FightBeat } from "./story.ts";
 
@@ -36,14 +37,13 @@ export function FightView({
   callouts,
   onRunningChange,
 }: FightViewProps) {
-  const [webgl] = useState(supportsWebGL);
+  const [level] = useState(webglLevel);
   const reducedMotion = usePrefersReducedMotion();
   const { observe, running, state } = useMotionGate<HTMLDivElement>();
   useEffect(() => {
     onRunningChange?.(running);
   }, [running, onRunningChange]);
   const sport = t.sports[beat.sport];
-  const still = <p className={styles.still}>{t.still}</p>;
 
   return (
     <figure className={styles.figure}>
@@ -81,18 +81,27 @@ export function FightView({
             {callouts.blue}
           </span>
         )}
-        {webgl ? (
-          <ArenaBoundary fallback={still}>
-            <Suspense fallback={null}>
+        {level === "none" ? (
+          <FightStill note={t.still} />
+        ) : (
+          <FightBoundary
+            fallback={(reason) =>
+              reason === "load" ? (
+                <FightStill note={t.loadFailed} reload />
+              ) : (
+                <FightStill note={t.drawFailed} />
+              )
+            }
+          >
+            <Suspense fallback={<FightStill />}>
               <FightCanvas
                 beat={beat}
+                hardware={level === "hardware"}
                 reducedMotion={reducedMotion}
                 running={running}
               />
             </Suspense>
-          </ArenaBoundary>
-        ) : (
-          still
+          </FightBoundary>
         )}
       </div>
       <figcaption

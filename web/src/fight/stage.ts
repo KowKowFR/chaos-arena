@@ -37,6 +37,8 @@ export type FightColors = Record<Side | "floor" | "line" | "skin", string>;
 
 export type FightStageOptions = {
   beat: FightBeat;
+  /** Whether WebGL runs on the graphics card; `false`: in software. */
+  hardware: boolean;
   colors: FightColors;
   reducedMotion: boolean;
   running: boolean;
@@ -745,17 +747,43 @@ function applyBody(fighter: Fighter, body: Body): void {
   }
 }
 
-function createEngine(canvas: HTMLCanvasElement): AbstractEngine {
+function engineOn(
+  canvas: HTMLCanvasElement,
+  hardwareOnly: boolean,
+): AbstractEngine {
   return new ThinEngine(canvas, true, {
     alpha: true,
     premultipliedAlpha: true,
     stencil: false,
-    failIfMajorPerformanceCaveat: true,
-    powerPreference: "low-power",
+    failIfMajorPerformanceCaveat: hardwareOnly,
+    powerPreference: "default",
     loseContextOnDispose: true,
     doNotHandleTouchAction: true,
     canvasTabIndex: -1,
   });
+}
+
+/**
+ * The engine on the graphics card when there is one, else in software:
+ * the probe can say "hardware" and the context still be refused (another
+ * tab took the last one, the driver changed its mind).
+ */
+export function createEngine(
+  canvas: HTMLCanvasElement,
+  hardware: boolean,
+  make: typeof engineOn = engineOn,
+): AbstractEngine {
+  if (hardware) {
+    try {
+      return make(canvas, true);
+    } catch (error) {
+      console.info(
+        "[fight] No WebGL context on the graphics card: drawing in software.",
+        error,
+      );
+    }
+  }
+  return make(canvas, false);
 }
 
 /** The fight drawn on `canvas`. */
@@ -764,7 +792,7 @@ export function createFightStage(
   options: FightStageOptions,
 ): FightStage {
   Logger.LogLevels = Logger.WarningLogLevel | Logger.ErrorLogLevel;
-  const engine = createEngine(canvas);
+  const engine = createEngine(canvas, options.hardware);
   const scene = new Scene(engine);
   scene.skipPointerMovePicking = true;
   scene.skipPointerDownPicking = true;
@@ -774,8 +802,11 @@ export function createFightStage(
   scene.skipFrustumClipping = true;
   scene.clearColor = new Color4(0, 0, 0, 0);
 
-  // Sharp on high-density screens, without paying for more than 2x.
-  engine.setHardwareScalingLevel(1 / Math.min(2, window.devicePixelRatio || 1));
+  // Sharp on high-density screens, without paying for more than 2x. In
+  // software, one pixel per CSS pixel: the processor draws every one.
+  engine.setHardwareScalingLevel(
+    options.hardware ? 1 / Math.min(2, window.devicePixelRatio || 1) : 1,
+  );
 
   const EYE = new Vector3(0.3, 1.55, -3.95);
   const LOOK = new Vector3(0, 0.88, 0);

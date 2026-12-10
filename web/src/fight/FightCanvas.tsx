@@ -9,6 +9,8 @@ import type { FightBeat } from "./story.ts";
 
 export interface FightCanvasProps {
   beat: FightBeat;
+  /** Whether WebGL runs on the graphics card (else in software). */
+  hardware: boolean;
   reducedMotion: boolean;
   /** Whether the scene is on screen in a visible tab. */
   running: boolean;
@@ -37,12 +39,18 @@ function colorsOfPage(): FightColors {
  */
 export default function FightCanvas({
   beat,
+  hardware,
   reducedMotion,
   running,
 }: FightCanvasProps) {
   const hostRef = useRef<HTMLDivElement>(null);
   const stageRef = useRef<FightStage | null>(null);
-  const [initial] = useState(() => ({ beat, reducedMotion, running }));
+  const [initial] = useState(() => ({
+    beat,
+    hardware,
+    reducedMotion,
+    running,
+  }));
   const [failure, setFailure] = useState<{ error: unknown } | null>(null);
   if (failure !== null) {
     throw failure.error;
