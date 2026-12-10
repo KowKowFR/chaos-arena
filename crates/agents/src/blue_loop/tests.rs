@@ -402,7 +402,7 @@ async fn solves_a_scripted_fault_by_observing_acting_and_declaring() {
     assert_eq!((summary.round, summary.round_number), (round, 1));
     assert_eq!(
         (summary.model.as_str(), summary.prompt),
-        (MODEL, BluePromptVersion::V3)
+        (MODEL, BluePromptVersion::V4)
     );
     assert_eq!(
         summary.calls,
@@ -622,6 +622,36 @@ async fn a_correct_declaration_that_leaves_a_fault_active_does_not_end_the_round
         "{first}"
     );
     table.assert_fair();
+    table.model.assert_script_finished();
+}
+
+#[tokio::test(start_paused = true)]
+async fn when_the_referee_leaves_the_fault_blue_repairs_after_naming_it() {
+    let table = Table::new(Rules::default());
+    table.referee.set_rules(Some(common::read_api::Rules::of(
+        common::read_api::RulesPreset::Max,
+    )));
+    table
+        .referee
+        .start_round_with_fault(fault(FaultKind::PacketLoss, Service::Tasks));
+    table.model.script([
+        declare("tasks", "packet_loss").reasoning("The loss is on tasks."),
+        ScriptedTurn::tool_call("restart", json!({"service": "tasks"}))
+            .reasoning("The fault stays: a restart moves tasks off it."),
+        ScriptedTurn::answer("Named and repaired."),
+    ]);
+    let mut blue = table.blue(config());
+
+    let summary = table.play(&mut blue).await;
+
+    assert_eq!(summary.end, RoundEnd::Solved);
+    let (_, _, graded) = &results(&table.model.requests()[1])[0];
+    assert!(
+        graded.starts_with("correct: 2 attempt(s) left; the fault stays in place"),
+        "{graded}"
+    );
+    let (_, is_error, restarted) = &results(&table.model.requests()[2])[0];
+    assert!(!is_error, "{restarted}");
     table.model.assert_script_finished();
 }
 

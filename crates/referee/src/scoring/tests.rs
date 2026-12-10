@@ -1748,7 +1748,7 @@ fn rules_are_stored_as_json_without_the_catalogue() {
 
     assert_eq!(
         stored.as_object().unwrap().keys().collect::<Vec<_>>(),
-        ["table", "thresholds"]
+        ["referee_repairs", "table", "thresholds"]
     );
     assert_eq!(stored["table"]["blue"]["wrong_diagnosis"], json!(-20));
     assert_eq!(
@@ -1924,4 +1924,29 @@ fn a_correct_declaration_never_scores_less_than_a_wrong_one_at_the_same_moment()
     }
 
     assert!(compared >= 10, "{compared}");
+}
+
+#[test]
+fn when_blue_has_to_repair_a_named_fault_stays_active_until_repaired() {
+    let repairing = ScoringRules {
+        referee_repairs: false,
+        ..rules()
+    };
+    // The restart after the correct declaration repairs the fault: it is not
+    // useless, as it is when the referee lifts the fault.
+    let mut round = quick_fix();
+    let repair = round.act(s(63), ToolName::Restart, Service::Notifier);
+    let lifted = score_round(&round.events(), None, &rules());
+    let kept = score_round(&round.events(), None, &repairing);
+
+    assert_eq!(lifted.useless_calls, [repair]);
+    assert!(kept.useless_calls.is_empty());
+    assert_eq!(kept.score.blue - lifted.score.blue, 10);
+    // Red's breach goes on until the repair, not until the declaration.
+    assert!(kept.score.red > lifted.score.red);
+
+    // A second repair, once the fault is repaired, is useless again.
+    let again = round.act(s(65), ToolName::Restart, Service::Notifier);
+    let kept = score_round(&round.events(), None, &repairing);
+    assert_eq!(kept.useless_calls, [again]);
 }

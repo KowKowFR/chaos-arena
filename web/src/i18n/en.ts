@@ -37,6 +37,7 @@ export const en = {
     brand: "Brand",
     startMatch: "Start a match",
     glossary: "Glossary",
+    attacks: "Attacks and counters",
     hints: {
       newMatch: "Pick two AIs and start",
       live: "Follow the round being played",
@@ -44,6 +45,7 @@ export const en = {
       replays: "The film of a round played",
       usage: "What the AIs cost",
       glossary: "The technical words explained",
+      attacks: "Every fault and how to counter it",
     },
   },
 
@@ -144,7 +146,8 @@ export const en = {
         scale_to_zero:
           "A minimum number of copies enforced, and an alert as soon as a service has no pod left.",
       },
-      rule: "In the arena Blue can only look and repair (restart, change the number of copies, roll back, change the memory). It may not harden the app in advance, and the referee removes the fault as soon as the diagnosis is right.",
+      rule: "In the arena Blue can only look and repair (restart, change the number of copies, roll back, change the memory). It may not harden the app in advance. In Standard mode the referee removes the fault as soon as the diagnosis is right; in Max mode Blue must repair it itself.",
+      allAttacks: "Every attack and its counter",
       ineffective: "The attack did almost no damage: the app held on its own.",
       found: "Blue found the right fault: no mistake on its side.",
       foundAfter: (seconds: number) =>
@@ -336,6 +339,58 @@ export const en = {
           text: "Every round has a winner. The standings show which AI attacks best and which defends best.",
         },
       ],
+    },
+    attacks: {
+      eyebrow: "Attacks and counters",
+      title: "Red's faults, and how to counter them",
+      intro:
+        "Every attack Red can launch on the demo app: what it breaks, what would have countered it in advance, and what Blue must do when nothing was prepared. The attacks ticked in « New match » are the ones Red may use.",
+      does: "What it breaks",
+      prevent: "Counter to set up in advance",
+      react: "If nothing was prepared: Blue's response",
+      rules:
+        "In Standard mode the referee removes the fault as soon as Blue names it right. In Max mode the fault stays: Blue must repair it before time runs out, or Red wins. Counters set up in advance are not playable yet: they come in a later version.",
+      faults: {
+        pod_kill: {
+          does: "A pod (one copy of the service) is killed: requests in flight fail until it comes back.",
+          react:
+            "Check that the pod restarts (pods, events); restart the service if it stays stuck.",
+        },
+        network_latency: {
+          does: "A service's network is slowed: every answer takes hundreds of milliseconds more.",
+          react:
+            "Measure latency per service (Prometheus) to find the slow one, then restart it to get a healthy network back.",
+        },
+        packet_loss: {
+          does: "Part of a service's network messages are lost: requests fail or drag.",
+          react:
+            "Find the service whose error rate climbs, read its logs, then restart it.",
+        },
+        http_error: {
+          does: "A service answers part of the requests with errors (500).",
+          react:
+            "Find the service returning 5xx in the metrics, read its logs, then restart it.",
+        },
+        cpu_stress: {
+          does: "A pod's processor is saturated: the service answers, but slowly.",
+          react:
+            "Find the pod at full CPU, then restart it or add copies of the service.",
+        },
+        memory_stress: {
+          does: "A pod's memory fills up: it slows down, then Kubernetes may kill it.",
+          react:
+            "Look at the pod's memory and restarts, then raise its memory limit or restart it.",
+        },
+        bad_config: {
+          does: "A wrong configuration value is deployed: the service starts but misbehaves.",
+          react:
+            "Look at the service's rollout history, then roll back to the previous version.",
+        },
+        scale_to_zero: {
+          does: "The service is scaled to zero copies: it is gone, everything calling it fails.",
+          react: "See that the service has no pod left, then scale it back up.",
+        },
+      },
     },
     glossary: {
       eyebrow: "Glossary",
@@ -591,6 +646,46 @@ export const en = {
       // Under the toggles while one fault only is allowed: why it cannot be
       // turned off.
       lastFault: "At least one fault stays allowed.",
+      allFaults: "Select all",
+      mode: "Game mode",
+      presets: {
+        max: {
+          label: "Max",
+          description:
+            "Both sides at full strength: Red may launch 2 faults at once, at full power, without the balance rules. The referee no longer repairs: Blue has to repair before time runs out, or Red wins. Blue gets 50 calls and 8 actions.",
+        },
+        standard: {
+          label: "Standard",
+          description:
+            "The usual rules: up to 2 faults at once, and a fault Blue names correctly is removed by the referee.",
+        },
+        restricted: {
+          label: "Restricted",
+          description:
+            "One gentle fault per round, removed by the referee as soon as Blue names it. To discover the game.",
+        },
+        custom: {
+          label: "Custom",
+          description: "Set each rule one by one below.",
+        },
+      },
+      maxFaults: "Faults at once",
+      intensity: "Fault strength",
+      intensities: { gentle: "Gentle", full: "Full" },
+      blueCalls: "Blue calls",
+      blueActions: "Blue actions",
+      refereeRepairs: {
+        label: "The referee removes a fault when Blue names it",
+        description:
+          "Off: the fault stays and Blue has to repair it; the referee only cleans up at the end of the round.",
+      },
+      relaxedPairs: {
+        label: "Lift the balance rules",
+        description:
+          "Allows 2 faults that change a deployment (on 2 services) and the same fault two rounds in a row. The rules that keep a fault from hiding another stay.",
+      },
+      safety:
+        "Always on, whatever the mode: faults only touch the demo application (namespace arena), never the referee, the agents, the database or the server; every round has a time limit and every fault is removed at its end.",
       // The switch that has the two models swap sides every round
       // (alternate_roles), to compare them head to head.
       alternateRoles: {
@@ -2373,6 +2468,15 @@ export const en = {
   },
 
   // --- Not found (src/screens/not-found) ---
+  timing: {
+    attack: (time: string) => `Red attacked in ${time}`,
+    defence: (time: string) => `Blue had ${time}`,
+    limit: (time: string) => `round limit: ${time}`,
+    blueInTime: "Blue repaired in time",
+    blueLate: "Blue did not repair in time",
+    pending: "round in progress",
+  },
+
   notFound: {
     title: "Page not found",
     text: "This address does not match any screen.",

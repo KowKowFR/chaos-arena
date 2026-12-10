@@ -8,6 +8,7 @@ import { Card } from "../../ui/Card.tsx";
 import { classNames } from "../../ui/classNames.ts";
 import { formatUsd } from "../../ui/format.ts";
 import { VisuallyHidden } from "../../ui/VisuallyHidden.tsx";
+import { timingText } from "../../rules/timing.ts";
 import { formatDuration, formatPercent } from "./format.ts";
 import {
   attackRanking,
@@ -65,7 +66,7 @@ function TrophyIcon() {
   );
 }
 
-function DuelCard({ duel }: { duel: Duel }) {
+function DuelCard({ duel, limitMs }: { duel: Duel; limitMs: number | null }) {
   return (
     <div className={styles.duel}>
       {duel.models.map((model, index) => {
@@ -105,7 +106,17 @@ function DuelCard({ duel }: { duel: Duel }) {
                   round.attacker === round.winner && styles.attackWin,
                 )}
                 aria-label={t.duels.round(round.number, attacker, winner)}
-                title={t.duels.round(round.number, attacker, winner)}
+                title={[
+                  t.duels.round(round.number, attacker, winner),
+                  timingText({
+                    attackMs: round.attackMs,
+                    defenceMs: round.defenceMs,
+                    limitMs,
+                    winner: round.side,
+                  }),
+                ]
+                  .filter(Boolean)
+                  .join("\n")}
               >
                 {round.number}
               </Link>
@@ -117,7 +128,13 @@ function DuelCard({ duel }: { duel: Duel }) {
   );
 }
 
-function Bracket({ all }: { all: readonly Duel[] }) {
+function Bracket({
+  all,
+  limitMs,
+}: {
+  all: readonly Duel[];
+  limitMs: number | null;
+}) {
   const titleId = useId();
   const best = champion(all);
   return (
@@ -147,7 +164,11 @@ function Bracket({ all }: { all: readonly Duel[] }) {
       <div className={styles.bracket}>
         <div className={styles.round}>
           {all.map((duel) => (
-            <DuelCard key={duel.models.join("|")} duel={duel} />
+            <DuelCard
+              key={duel.models.join("|")}
+              duel={duel}
+              limitMs={limitMs}
+            />
           ))}
         </div>
         <div className={styles.connector} aria-hidden="true" />
@@ -467,7 +488,7 @@ export function Standings({ results, className }: StandingsProps) {
         {t.title}
       </h2>
       <p className={styles.intro}>{t.intro}</p>
-      {all.length > 0 && <Bracket all={all} />}
+      {all.length > 0 && <Bracket all={all} limitMs={null} />}
       <div className={styles.rankings}>
         {attack.length > 0 && (
           <Ranking

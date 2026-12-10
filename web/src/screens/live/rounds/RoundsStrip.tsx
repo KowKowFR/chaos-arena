@@ -4,6 +4,7 @@ import { selectCurrentRoundId, useLive } from "../../../live/index.ts";
 import { Card } from "../../../ui/Card.tsx";
 import { classNames } from "../../../ui/classNames.ts";
 import { VisuallyHidden } from "../../../ui/VisuallyHidden.tsx";
+import { timingText } from "../../../rules/timing.ts";
 import { AnswerSheet } from "./AnswerSheet.tsx";
 import {
   createRoundSummariesSelector,
@@ -55,8 +56,15 @@ export function RoundsStrip() {
           // `list-style: none` makes some screen readers forget it is a list.
           role="list"
         >
-          {cells.map(({ number, state }) => {
-            const label = t.cell(number, t.states[state]);
+          {cells.map(({ number, state, attackMs, defenceMs, winner }) => {
+            const times = timingText({
+              attackMs: attackMs ?? null,
+              defenceMs: defenceMs ?? null,
+              limitMs: null,
+              winner: winner ?? null,
+            });
+            const label =
+              t.cell(number, t.states[state]) + (times ? ` — ${times}` : "");
             return (
               <li
                 key={number}

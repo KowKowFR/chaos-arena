@@ -631,7 +631,7 @@ impl GameStore for MemoryGameStore {
             stored.round.phase = Phase::Recovering;
             stored.phase_since = since;
             for (saved, removed) in &mut memory.injections {
-                if saved.round() == recorded.round && removed.is_none() {
+                if !recorded.keeps_faults && saved.round() == recorded.round && removed.is_none() {
                     *removed = Some(since);
                 }
             }
@@ -808,6 +808,7 @@ mod tests {
                 recovering_since: None,
                 answer: answer(REQUEST, json!("lost")),
                 lifted: None,
+                keeps_faults: false,
             })
             .await
             .unwrap();

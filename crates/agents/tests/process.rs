@@ -200,7 +200,7 @@ async fn a_key_the_referee_refuses_does_not_stop_the_process() {
     let started = log.until("agents started").await;
     assert_eq!(started["side"], "blue");
     assert_eq!(started["model"], "claude-opus-5-5");
-    assert_eq!(started["prompt"], "blue-v3");
+    assert_eq!(started["prompt"], "blue-v4");
     assert_eq!(started["round_time_limit_ms"], 300_000);
     assert_eq!(started["error_rate_threshold"], 0.01);
     assert_eq!(started["latency_p95_threshold_ms"], 150.0);

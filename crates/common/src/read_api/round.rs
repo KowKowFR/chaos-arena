@@ -104,7 +104,9 @@ impl RoundOutcome {
 ///   "diagnoses": [],
 ///   "useless_actions": 1,
 ///   "usage": { "red": { "...": "..." }, "blue": { "...": "..." }, "total": { "...": "..." } },
-///   "players": { "red": { "kind": "ai", "...": "..." }, "blue": { "kind": "ai", "...": "..." } }
+///   "players": { "red": { "kind": "ai", "...": "..." }, "blue": { "kind": "ai", "...": "..." } },
+///   "attack_ms": 64000,
+///   "defence_ms": 300000
 /// }
 /// ```
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -144,6 +146,16 @@ pub struct RoundSummary {
     /// referee kept it; its players are then those of the configuration
     /// ([`TournamentConfig::players_in_round`](super::TournamentConfig::players_in_round)).
     pub players: Option<RoundPlayers>,
+    /// Red's time to attack, in milliseconds: from the opening of the round
+    /// to the attack being applied. `null` without an attack, and for a
+    /// round recorded before the referee served it.
+    #[serde(default)]
+    pub attack_ms: Option<u64>,
+    /// Blue's time on the round, in milliseconds: from the attack being
+    /// applied to the end of the round, whoever won. `null` until the round
+    /// is finished, and without an attack.
+    #[serde(default)]
+    pub defence_ms: Option<u64>,
 }
 
 impl RoundSummary {
@@ -273,7 +285,9 @@ mod tests {
                 "diagnoses": [],
                 "useless_actions": 0,
                 "usage": usage,
-                "players": players
+                "players": players,
+                "attack_ms": null,
+                "defence_ms": null
             }),
         );
     }
@@ -323,7 +337,9 @@ mod tests {
                 ],
                 "useless_actions": 1,
                 "usage": usage,
-                "players": players
+                "players": players,
+                "attack_ms": null,
+                "defence_ms": null
             }),
         );
     }

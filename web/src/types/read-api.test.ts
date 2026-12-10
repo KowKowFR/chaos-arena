@@ -228,6 +228,7 @@ describe("tournament configuration", () => {
         "blue_budget",
         "faults",
         "alternate_roles",
+        "rules",
       ]);
       expect(config.faults).toEqual(samples.FaultKind);
       expect(config.blue_budget).toEqual({ tool_calls: 30, actions: 4 });

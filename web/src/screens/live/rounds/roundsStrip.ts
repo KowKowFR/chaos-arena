@@ -8,6 +8,7 @@
  * the current round appear when `total` is given, which waits for the API.
  */
 import type { LiveState } from "../../../live/index.ts";
+import { timingOfPhases } from "../../../rules/timing.ts";
 import type { RoundId, Side, TournamentId } from "../../../types/index.ts";
 
 /** What the strip reads of one round. */
@@ -18,6 +19,9 @@ export type RoundSummary = {
   number: number | null;
   winner: Side | null;
   finished: boolean;
+  /** Red's time to attack, Blue's time on the round (`rules/timing.ts`). */
+  attackMs: number | null;
+  defenceMs: number | null;
 };
 
 /**
@@ -29,7 +33,13 @@ export type RoundSummary = {
  */
 export type CellState = Side | "no_winner" | "playing" | "unknown" | "upcoming";
 
-export type RoundCell = { number: number; state: CellState };
+export type RoundCell = {
+  number: number;
+  state: CellState;
+  attackMs?: number | null;
+  defenceMs?: number | null;
+  winner?: Side | null;
+};
 
 /**
  * A selector for the summaries of the rounds the store holds, oldest first.
@@ -44,7 +54,9 @@ export function createRoundSummariesSelector(): (
   return (state) => {
     const next = state.roundOrder.map((id): RoundSummary => {
       const round = state.rounds[id];
+      const timing = timingOfPhases(round.openedAt, round.phases);
       return {
+        ...timing,
         id,
         tournamentId: round.tournamentId,
         number: round.number,
@@ -61,7 +73,9 @@ export function createRoundSummariesSelector(): (
           summary.tournamentId === previous.tournamentId &&
           summary.number === previous.number &&
           summary.winner === previous.winner &&
-          summary.finished === previous.finished
+          summary.finished === previous.finished &&
+          summary.attackMs === previous.attackMs &&
+          summary.defenceMs === previous.defenceMs
         );
       });
     if (!same) {
@@ -101,12 +115,25 @@ export function roundCells(
     if (round === undefined) {
       return { number, state: number < latest ? "unknown" : "upcoming" };
     }
+    // The times, only when one is known: a cell is then its tooltip too.
+    const timing =
+      round.attackMs === null && round.defenceMs === null
+        ? {}
+        : {
+            attackMs: round.attackMs,
+            defenceMs: round.defenceMs,
+            winner: round.winner,
+          };
     if (round.finished) {
-      return { number, state: round.winner ?? "no_winner" };
+      return { number, state: round.winner ?? "no_winner", ...timing };
     }
     // A round that was left without its end having been received is not
     // being played any more, and its result is not known.
-    return { number, state: round === current ? "playing" : "unknown" };
+    return {
+      number,
+      state: round === current ? "playing" : "unknown",
+      ...timing,
+    };
   });
 }
 

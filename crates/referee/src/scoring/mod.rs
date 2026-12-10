@@ -181,6 +181,17 @@ pub struct ScoringRules {
     /// fault.
     #[serde(skip, default = "Catalogue::standard")]
     pub catalogue: Catalogue,
+    /// Whether a correct diagnosis lifts the fault it names
+    /// ([`Rules::referee_repairs`](common::read_api::Rules::referee_repairs)).
+    /// When `false`, a named fault still breaches the SLOs and an action
+    /// that repairs it is useful until Blue repairs it. `true` when left out,
+    /// as in the rules recorded before the option existed.
+    #[serde(default = "referee_repairs_by_default")]
+    pub referee_repairs: bool,
+}
+
+const fn referee_repairs_by_default() -> bool {
+    true
 }
 
 impl ScoringRules {
@@ -191,6 +202,7 @@ impl ScoringRules {
             table: ScoringTable::default(),
             thresholds: SloThresholds::default(),
             catalogue: Catalogue::standard(),
+            referee_repairs: true,
         }
     }
 

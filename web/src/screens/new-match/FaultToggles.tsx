@@ -4,7 +4,7 @@ import type { FaultKind } from "../../types/index.ts";
 import { classNames } from "../../ui/classNames.ts";
 import { ToggleSwitch } from "../../ui/ToggleSwitch.tsx";
 import styles from "./FaultToggles.module.css";
-import { faultKinds, withFault } from "./matchForm.ts";
+import { faultKinds, withAllFaults, withFault } from "./matchForm.ts";
 import { useMatchForm } from "./matchFormContext.ts";
 
 const t = messages.newMatch.rules;
@@ -89,6 +89,15 @@ export function FaultToggles() {
         <p className={styles.count}>
           {t.faultCount(allowed.size, faultKinds.length)}
         </p>
+        {allowed.size < faultKinds.length && (
+          <button
+            type="button"
+            className={styles.all}
+            onClick={() => update((current) => withAllFaults(current))}
+          >
+            {t.allFaults}
+          </button>
+        )}
       </div>
       <div role="group" aria-labelledby={titleId} className={styles.grid}>
         {faultKinds.map((kind) => (

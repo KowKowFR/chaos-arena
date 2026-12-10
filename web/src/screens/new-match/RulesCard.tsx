@@ -6,6 +6,7 @@ import {
   type SegmentedOption,
 } from "../../ui/SegmentedControl.tsx";
 import { FaultToggles } from "./FaultToggles.tsx";
+import { GameMode } from "./GameModeCard.tsx";
 import { formatRoundDuration } from "./format.ts";
 import { ToggleSwitch } from "../../ui/ToggleSwitch.tsx";
 import { roundChoices, withAlternateRoles, withRounds } from "./matchForm.ts";
@@ -36,8 +37,8 @@ export function RulesCard() {
   const titleId = useId();
   const swapLabelId = useId();
   const swapDescriptionId = useId();
-  const { max_round_duration_ms: maxRoundDuration, blue_budget: budget } =
-    form.kept;
+  const { max_round_duration_ms: maxRoundDuration } = form.kept;
+  const budget = form.blueBudget;
 
   return (
     <Card as="section" aria-labelledby={titleId}>
@@ -71,6 +72,7 @@ export function RulesCard() {
           </p>
         </div>
       </div>
+      <GameMode />
       <button
         type="button"
         className={styles.swap}

@@ -15,6 +15,7 @@ use std::fmt::Write as _;
 use std::time::Duration;
 
 use common::agent_api::{Budget, Quota};
+use common::read_api::Rules;
 use common::{RefusalReason, Round};
 
 use crate::llm::{ToolResultBlock, ToolUseBlock};
@@ -55,17 +56,45 @@ pub(super) fn budget_line(budget: &Budget, time_left: Duration) -> String {
 /// An agent that starts in the middle of a round (it was restarted) gets
 /// the budget the referee says is left, and is told that its earlier work
 /// is lost.
-pub(super) fn opening(round: &Round, budget: &Budget, time_left: Duration) -> String {
+pub(super) fn opening(
+    round: &Round,
+    budget: &Budget,
+    time_left: Duration,
+    rules: Option<&Rules>,
+) -> String {
     let mut text = format!(
         "Round {} has started: Red's fault is active now, and the referee is ready to run your \
          tool calls.\n\n{}",
         round.number,
         budget_line(budget, time_left)
     );
+    if let Some(rules) = rules {
+        text.push_str(&rules_line(rules));
+    }
     if budget.calls.used > 0 || budget.actions.used > 0 || budget.diagnoses.used > 0 {
         text.push_str(
             " Part of this budget was spent earlier in the round by a session of yours whose \
              findings are lost.",
+        );
+    }
+    text
+}
+
+/// What the rules of the tournament change for Blue, as the opening message
+/// says it: empty under the standard rules.
+pub(super) fn rules_line(rules: &Rules) -> String {
+    let mut text = String::new();
+    if !rules.allows_combined() {
+        text.push_str(" In this tournament Red injects a single fault per round.");
+    }
+    if !rules.referee_repairs {
+        text.push_str(
+            " In this tournament the referee does not lift a fault you name: after a `correct` \
+             declaration the fault stays in place, and you have to repair the service yourself \
+             with your actions (the repair of each kind is in your brief) before the deadline. \
+             Once every fault is named you can no longer declare, only act and observe; the \
+             round ends when the SLOs are healthy again, and it is lost if they are not by the \
+             deadline. Keep actions in your budget for the repair.",
         );
     }
     text
@@ -273,7 +302,7 @@ mod tests {
 
     #[test]
     fn the_opening_message_gives_the_round_the_budget_and_the_time() {
-        let opening = opening(&round(7), &budget(0, 0, 0), Duration::from_secs(300));
+        let opening = opening(&round(7), &budget(0, 0, 0), Duration::from_secs(300), None);
 
         assert_eq!(
             opening,
@@ -285,7 +314,7 @@ mod tests {
 
     #[test]
     fn an_opening_in_the_middle_of_a_round_says_that_earlier_work_is_lost() {
-        let opening = opening(&round(2), &budget(12, 1, 1), Duration::from_secs(100));
+        let opening = opening(&round(2), &budget(12, 1, 1), Duration::from_secs(100), None);
 
         assert!(opening.contains("18 of 30 calls, 3 of 4 actions, 2 of 3 declarations"));
         assert!(opening.ends_with("by a session of yours whose findings are lost."));
@@ -416,5 +445,25 @@ mod tests {
         assert!(reminder.contains("only when you send it with the `declare` tool"));
         assert!(reminder
             .ends_with("26 of 30 calls, 4 of 4 actions, 3 of 3 declarations, about 2 min 30 s."));
+    }
+
+    #[test]
+    fn the_opening_says_what_the_rules_change_and_nothing_under_the_standard_ones() {
+        use common::read_api::{Rules, RulesPreset};
+
+        assert_eq!(rules_line(&Rules::default()), "");
+        let max = rules_line(&Rules::of(RulesPreset::Max));
+        assert!(max.contains("does not lift a fault you name"), "{max}");
+        assert!(!max.contains("single fault"), "{max}");
+        let restricted = rules_line(&Rules::of(RulesPreset::Restricted));
+        assert!(restricted.contains("single fault"), "{restricted}");
+        assert!(!restricted.contains("lift"), "{restricted}");
+        let opening = opening(
+            &round(7),
+            &budget(0, 0, 0),
+            Duration::from_secs(300),
+            Some(&Rules::of(RulesPreset::Max)),
+        );
+        assert!(opening.ends_with(&max), "{opening}");
     }
 }

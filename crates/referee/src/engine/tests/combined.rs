@@ -328,7 +328,10 @@ async fn the_briefing_shows_the_pair_rules_and_bars_both_kinds_of_a_combined_rou
     game.create(super::config(2)).await;
     let round = game.wait_for(Phase::Attack).await;
     let briefing = game.engine.briefing(round.id).await.unwrap();
-    assert_eq!(briefing.pair_rules, crate::faults::pair_rules());
+    assert_eq!(
+        briefing.pair_rules,
+        crate::faults::pair_rules(&common::read_api::Rules::default())
+    );
     assert!(briefing.catalogue.iter().all(|entry| entry.combinable));
 
     game.engine

@@ -243,7 +243,7 @@ describe("keyboard and focus", () => {
     await heading("En direct");
 
     const visited: (string | null)[] = [];
-    for (let stop = 0; stop < 9; stop += 1) {
+    for (let stop = 0; stop < 10; stop += 1) {
       await user.tab();
       visited.push(visibleName(document.activeElement));
     }
@@ -256,6 +256,7 @@ describe("keyboard and focus", () => {
       "Classement",
       "Revoir une manche",
       "Coûts",
+      "Attaques et parades",
       "Lexique",
       "Mode sombre",
     ]);

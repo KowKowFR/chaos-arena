@@ -120,6 +120,11 @@ export type DuelRound = {
   attacker: 0 | 1;
   /** Which of the two won the round. */
   winner: 0 | 1;
+  /** Red's time to attack, Blue's time on the round. */
+  attackMs: number | null;
+  defenceMs: number | null;
+  /** The side that won, for the tooltip. */
+  side: Side;
 };
 
 /** Two models that played each other, in either role. */
@@ -177,6 +182,9 @@ export function duels(results: TournamentResults): Duel[] {
         id: round.summary.round.id,
         number: index + 1,
         attacker: round.red.key === models[0] ? 0 : 1,
+        attackMs: round.summary.attack_ms ?? null,
+        defenceMs: round.summary.defence_ms ?? null,
+        side: round.winner,
         winner:
           (round.winner === "red" ? round.red : round.blue).key === models[0]
             ? 0

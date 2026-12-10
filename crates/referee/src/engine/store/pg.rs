@@ -234,7 +234,9 @@ impl GameStore for PgGameStore {
             if !rounds::set_phase(&mut *tx, recorded.round, Phase::Recovering, since).await? {
                 return Err(conflict("the round does not exist or is finished"));
             }
-            injections::mark_removed(&mut *tx, recorded.round, since).await?;
+            if !recorded.keeps_faults {
+                injections::mark_removed(&mut *tx, recorded.round, since).await?;
+            }
         }
         if let Some(lifted) = recorded.lifted {
             injections::mark_one_removed(&mut *tx, recorded.round, lifted.second, lifted.at)

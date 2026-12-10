@@ -1,3 +1,5 @@
+import { Link } from "react-router";
+import { paths } from "../routing/paths.ts";
 import { useId } from "react";
 import { messages } from "../i18n/index.ts";
 import { Badge } from "../ui/Badge.tsx";
@@ -42,6 +44,9 @@ export function DefenceAdvice({
               <li key={counter}>{counter}</li>
             ))}
           </ul>
+          <Link to={`${paths.home}#attacks`} className={styles.more}>
+            {t.allAttacks}
+          </Link>
         </div>
         <div>
           <Heading className={styles.heading}>{t.why}</Heading>

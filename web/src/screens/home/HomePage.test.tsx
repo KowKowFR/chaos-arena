@@ -107,6 +107,15 @@ describe("Home page: structure and copy", () => {
       "H3 Retour au vert",
       "H3 Révélation",
       "H2 Aucune IA ne touche au cluster.",
+      "H2 Les pannes de Rouge, et comment les contrer",
+      "H3 Pod tué",
+      "H3 Latence réseau",
+      "H3 Perte de paquets",
+      "H3 Réponses en erreur",
+      "H3 CPU saturé",
+      "H3 Mémoire saturée",
+      "H3 Mauvaise configuration",
+      "H3 Service arrêté",
       "H2 Les mots à connaître",
       "H2 Construit avec",
       "H2 Votre agent tient-il face au chaos ?",
@@ -658,7 +667,7 @@ describe("Home page: reduced motion", () => {
     await openHome();
 
     expect(title()).toHaveAccessibleName(TITLE);
-    expect(screen.getAllByRole("heading")).toHaveLength(16);
+    expect(screen.getAllByRole("heading")).toHaveLength(25);
     expect(within(screen.getByRole("main")).getAllByRole("link")).toHaveLength(
       6,
     );

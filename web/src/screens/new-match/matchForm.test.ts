@@ -7,13 +7,18 @@ import {
   matchFormFrom,
   playerKinds,
   roundChoices,
+  withAllFaults,
   withAlternateRoles,
+  withBlueBudget,
   withConnection,
   withFault,
+  withPreset,
   withRounds,
+  withRule,
   withSideKind,
   withSideModel,
 } from "./matchForm.ts";
+import { rulesOf } from "../../rules/presets.ts";
 import { baselines } from "./models.ts";
 import { catalogueWith, sampleCatalogue } from "./testing.ts";
 
@@ -72,8 +77,9 @@ describe("matchFormFrom", () => {
       name: null,
       series: null,
       max_round_duration_ms: 600_000,
-      blue_budget: { tool_calls: 30, actions: 4 },
     });
+    expect(form.blueBudget).toEqual({ tool_calls: 30, actions: 4 });
+    expect(form.rules.preset).toBe("standard");
   });
 
   it("follows another default configuration", () => {
@@ -102,8 +108,8 @@ describe("matchFormFrom", () => {
       name: "Dry run",
       series: null,
       max_round_duration_ms: 300_000,
-      blue_budget: { tool_calls: 10, actions: 0 },
     });
+    expect(other.blueBudget).toEqual({ tool_calls: 10, actions: 0 });
   });
 
   it("opens a side on its baseline when the default does, with no model picked", () => {
@@ -269,5 +275,41 @@ describe("withFault", () => {
     withFault(form, "cpu_stress", false);
 
     expect(form).toEqual(before);
+  });
+});
+
+describe("game mode", () => {
+  const form = matchFormFrom(catalogueWith({}));
+
+  it("sets the rules, Blue's budget and every fault with Max", () => {
+    const fewer = withFault(form, "pod_kill", false);
+    const max = withPreset(fewer, "max");
+    expect(max.rules).toEqual(rulesOf("max"));
+    expect(max.blueBudget).toEqual({ tool_calls: 50, actions: 8 });
+    expect(max.faults).toEqual(faultKinds);
+    // Back to the standard rules: the standard budget, the faults kept.
+    const standard = withPreset(max, "standard");
+    expect(standard.rules).toEqual(rulesOf("standard"));
+    expect(standard.blueBudget).toEqual({ tool_calls: 30, actions: 4 });
+  });
+
+  it("makes the rules custom when one rule or the budget changes", () => {
+    const max = withPreset(form, "max");
+    const changed = withRule(max, { max_faults: 1 });
+    expect(changed.rules).toEqual({
+      ...rulesOf("max"),
+      max_faults: 1,
+      preset: "custom",
+    });
+    expect(withBlueBudget(max, { actions: 4 }).rules.preset).toBe("custom");
+    expect(withPreset(changed, "custom").rules).toEqual(changed.rules);
+  });
+
+  it("allows every fault at once", () => {
+    const one = faultKinds
+      .slice(1)
+      .reduce((current, kind) => withFault(current, kind, false), form);
+    expect(one.faults).toHaveLength(1);
+    expect(withAllFaults(one).faults).toEqual(faultKinds);
   });
 });

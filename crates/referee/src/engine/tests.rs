@@ -2480,3 +2480,7 @@ mod stop;
 // --- Combined attacks ------------------------------------------------------------------
 
 mod combined;
+
+// --- Blue repairs: the referee leaves the faults ----------------------------------
+
+mod repairs;

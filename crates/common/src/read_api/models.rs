@@ -334,7 +334,14 @@ mod tests {
                         "bad_config",
                         "scale_to_zero"
                     ],
-                    "alternate_roles": false
+                    "alternate_roles": false,
+                    "rules": {
+                        "preset": "standard",
+                        "max_faults": 2,
+                        "intensity": "full",
+                        "referee_repairs": true,
+                        "relaxed_pairs": false
+                    }
                 },
                 "round_duration_estimate_ms": null
             }),

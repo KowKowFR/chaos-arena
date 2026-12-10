@@ -34,8 +34,9 @@ use ts_rs::{Config, TypeVisitor, TS};
 
 use crate::read_api::samples as read_api_samples;
 use crate::read_api::{
-    Actor, Connection, Contender, ErrorBody, ErrorCode, ModelSpeed, RoundOutcome, RoundSummary,
-    SloColour, TournamentStatus, UsageBucket, UsagePeriod, UsageQuery,
+    Actor, Connection, Contender, ErrorBody, ErrorCode, IntensityLevel, ModelSpeed, RoundOutcome,
+    RoundSummary, Rules, RulesPreset, SloColour, TournamentStatus, UsageBucket, UsagePeriod,
+    UsageQuery,
 };
 use crate::testing::{round_id, timestamp, tool_call_id, tournament_id};
 use crate::{
@@ -354,6 +355,18 @@ fn read_api(bindings: &mut Bindings) {
 
     bindings.add(Connection::ALL);
     bindings.add(ModelSpeed::ALL);
+    bindings.add([
+        RulesPreset::Max,
+        RulesPreset::Standard,
+        RulesPreset::Restricted,
+        RulesPreset::Custom,
+    ]);
+    bindings.add([IntensityLevel::Gentle, IntensityLevel::Full]);
+    bindings.add([
+        Rules::of(RulesPreset::Max),
+        Rules::default(),
+        Rules::of(RulesPreset::Restricted),
+    ]);
     bindings.add(TournamentStatus::ALL);
     bindings.add(RoundOutcome::ALL);
     bindings.add(Actor::ALL);
@@ -786,6 +799,7 @@ fn every_public_wire_type_is_exported_once() {
             "FaultStats",
             "GradedDiagnosis",
             "HeadToHead",
+            "IntensityLevel",
             "JsonValue",
             "LlmUsage",
             "MarkerDetail",
@@ -809,6 +823,8 @@ fn every_public_wire_type_is_exported_once() {
             "RoundStep",
             "RoundSummary",
             "RoundsWon",
+            "Rules",
+            "RulesPreset",
             "Score",
             "ScoreUpdate",
             "Service",

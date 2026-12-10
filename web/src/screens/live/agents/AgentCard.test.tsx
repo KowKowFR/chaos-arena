@@ -1000,6 +1000,13 @@ describe("AgentCard, the model of the side", () => {
       blue_budget: { tool_calls: 30, actions: 4 },
       faults: ["pod_kill"],
       alternate_roles: true,
+      rules: {
+        preset: "standard",
+        max_faults: 2,
+        intensity: "full",
+        referee_repairs: true,
+        relaxed_pairs: false,
+      },
     },
     status: "running",
     created_at: "2026-12-07T14:40:00Z",

@@ -54,6 +54,9 @@ const items = [
 /** The glossary of the Home page. */
 const GLOSSARY = `${paths.home}#glossary`;
 
+/** The attacks and their counters, on the Home page. */
+export const ATTACKS = `${paths.home}#attacks`;
+
 /**
  * Navigation of the app screens (design/DESIGN.md §4): logo, one link per
  * screen, then the cluster status card and the theme toggle. A column on the
@@ -81,6 +84,15 @@ export function Sidebar() {
             </span>
           </NavLink>
         ))}
+        <Link to={ATTACKS} className={`${styles.item} ${styles.help}`}>
+          <HelpIcon />
+          <span className={styles.text}>
+            {messages.nav.attacks}
+            <span className={styles.hint} aria-hidden="true">
+              {hints.attacks}
+            </span>
+          </span>
+        </Link>
         <Link to={GLOSSARY} className={`${styles.item} ${styles.help}`}>
           <HelpIcon />
           <span className={styles.text}>

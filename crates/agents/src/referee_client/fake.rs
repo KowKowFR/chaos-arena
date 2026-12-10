@@ -82,7 +82,7 @@ use common::agent_api::{
 use common::{
     Attack, Diagnosis, DiagnosisOutcome, Fault, GradedDiagnosis, LlmUsage, Phase, RefusalReason,
     Round, RoundId, Score, Side, Timestamp, ToolCall, ToolCallId, ToolKind, ToolName, ToolResult,
-    ToolVerdict, TournamentId, ANOTHER_FAULT_ACTIVE,
+    ToolVerdict, TournamentId, ANOTHER_FAULT_ACTIVE, REPAIR_REQUIRED,
 };
 use tokio::sync::Notify;
 use tokio::time::Instant;
@@ -480,6 +480,7 @@ struct State {
     calls_recorded: u128,
     /// Who plays each side, as the status tells it; Red first.
     players: [Option<Player>; 2],
+    game_rules: Option<common::read_api::Rules>,
 }
 
 impl State {
@@ -497,6 +498,7 @@ impl State {
             replies: HashMap::new(),
             calls_recorded: 0,
             players: [None, None],
+            game_rules: None,
         }
     }
 
@@ -571,6 +573,7 @@ impl State {
             phase_deadline: current.phase_deadline,
             budget: current.budgets[index(side)],
             player: self.players[index(side)].clone(),
+            rules: self.game_rules,
         });
         let cursor = match &status {
             Some(status) => format!("{}:{}", status.round.id, status.round.phase),
@@ -680,7 +683,14 @@ impl State {
         if let Some(Reply::Tool(response)) = self.replay(side, key, &fingerprint)? {
             return Ok((response, None));
         }
-        check_turn(self.round_mut(round)?, side)?;
+        // Blue repairs in `recovering` when the referee leaves the faults.
+        let repairing = side == Side::Blue
+            && self.game_rules.is_some_and(|rules| !rules.referee_repairs)
+            && self.round_mut(round)?.round.phase == Phase::Recovering;
+        if !repairing {
+            check_turn(self.round_mut(round)?, side)?;
+        }
+        let referee_repairs = self.game_rules.is_none_or(|rules| rules.referee_repairs);
 
         let before = self.round_mut(round)?.budgets[index(side)];
         let decision = decide(&self.rules, side, request, before);
@@ -758,6 +768,8 @@ impl State {
                 let mut output = format!("{outcome}: {} attempt(s) left", graded.attempts_left);
                 if fault_left {
                     output.push_str(&format!("; {ANOTHER_FAULT_ACTIVE}"));
+                } else if outcome == DiagnosisOutcome::Correct && !referee_repairs {
+                    output.push_str(&format!("; {REPAIR_REQUIRED}"));
                 }
                 Some(ToolResult {
                     call_id: id,
@@ -1163,6 +1175,12 @@ impl FakeReferee {
     /// included. `None`, the default, is a referee that names no player.
     pub fn set_player(&self, side: Side, player: Option<Player>) {
         self.script(|state| state.players[index(side)] = player);
+    }
+
+    /// Sets the rules the status of the round tells both sides. `None`, the
+    /// default, is a referee that does not tell.
+    pub fn set_rules(&self, rules: Option<common::read_api::Rules>) {
+        self.script(|state| state.game_rules = rules);
     }
 
     /// Sets the referee's clock: the `now` of its answers and the opening

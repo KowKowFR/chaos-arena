@@ -327,6 +327,8 @@ pub(crate) fn won_round() -> RoundSummary {
         useless_actions: 0,
         usage: usage_of(&won_round_calls()),
         players: Some(ai_round_players()),
+        attack_ms: None,
+        defence_ms: None,
     }
 }
 
@@ -366,6 +368,8 @@ pub(crate) fn lost_round() -> RoundSummary {
         useless_actions: 1,
         usage: usage_of(&lost_round_calls()),
         players: Some(ai_round_players()),
+        attack_ms: None,
+        defence_ms: None,
     }
 }
 
@@ -402,6 +406,8 @@ pub(crate) fn running_round() -> RoundSummary {
         useless_actions: 0,
         usage: usage_of(&running_round_calls()),
         players: Some(ai_round_players()),
+        attack_ms: None,
+        defence_ms: None,
     }
 }
 
@@ -427,6 +433,8 @@ pub(crate) fn forfeited_round() -> RoundSummary {
         useless_actions: 0,
         usage: UsageBySide::default(),
         players: None,
+        attack_ms: None,
+        defence_ms: None,
     }
 }
 
@@ -475,6 +483,8 @@ fn runbook_rounds() -> [RoundSummary; 2] {
             useless_actions: 0,
             usage: usage(first),
             players: Some(runbook_players()),
+            attack_ms: None,
+            defence_ms: None,
         },
         RoundSummary {
             round: Round {
@@ -502,6 +512,8 @@ fn runbook_rounds() -> [RoundSummary; 2] {
             useless_actions: 0,
             usage: usage(second),
             players: Some(runbook_players()),
+            attack_ms: None,
+            defence_ms: None,
         },
     ]
 }

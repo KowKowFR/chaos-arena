@@ -189,6 +189,10 @@ pub(super) struct LiveRound {
     used: [Used; 2],
     /// Diagnoses graded.
     diagnoses: u32,
+    /// The faults Blue named correctly that stay in place, in a tournament
+    /// whose referee does not lift faults: `true` for the second fault of a
+    /// combined attack. They are no longer on the answer sheet.
+    named: Vec<bool>,
 }
 
 struct Cleaning {
@@ -356,6 +360,7 @@ impl Actor {
                         let players = config.players_in_round(stored.round.number);
                         shown.red_player = Some(players.red);
                         shown.blue_player = Some(players.blue);
+                        shown.rules = Some(config.rules);
                     }
                     shown.round = Some(stored.round);
                 }
@@ -460,10 +465,12 @@ impl Actor {
                 };
                 // Only a round being played in `in_progress` has faults
                 // applied: those Blue has not named yet, one of a combined
-                // attack when the other was lifted. Any other fault pending
-                // for it is left over and goes to the sweep.
+                // attack when the other was lifted; and in `recovering`, those
+                // of a tournament whose referee does not lift faults (none
+                // are pending otherwise). Any other fault pending for it is
+                // left over and goes to the sweep.
                 let injections = match round.phase {
-                    Phase::InProgress => pending_of(round.id),
+                    Phase::InProgress | Phase::Recovering => pending_of(round.id),
                     _ => Vec::new(),
                 };
                 let live = LiveRound {
@@ -476,6 +483,7 @@ impl Actor {
                         store.used(round.id, Side::Blue).await?,
                     ],
                     diagnoses: store.diagnoses_used(round.id).await?,
+                    named: Vec::new(),
                     state: RoundState {
                         phase: round.phase,
                         since: phase_since,
@@ -846,6 +854,7 @@ impl Actor {
             streak: GreenStreak::default(),
             used: [Used::default(); 2],
             diagnoses: 0,
+            named: Vec::new(),
         };
         if let Some(run) = &mut self.run {
             run.stage = Stage::Playing(live);
@@ -1357,9 +1366,10 @@ impl Actor {
     /// those of a failed attack whose removal failed too, of a cleanup that
     /// gave up, of a referee that stopped.
     async fn sweep(&mut self, now: Timestamp) {
-        let active = self
-            .live()
-            .and_then(|live| (live.state.phase == Phase::InProgress).then_some(live.round.id));
+        let active = self.live().and_then(|live| {
+            matches!(live.state.phase, Phase::InProgress | Phase::Recovering)
+                .then_some(live.round.id)
+        });
         let cleaning = match &self.run {
             Some(Run {
                 stage: Stage::Cleaning(cleaning),
@@ -1531,7 +1541,17 @@ impl Actor {
         }
 
         let tournament = Tournament::new(TournamentId(Uuid::new_v4()), config, now, None, None);
-        let scoring = Arc::clone(&self.deps.scoring);
+        // A tournament whose referee does not lift faults is scored so: a
+        // fault Blue names still counts against it until Blue repairs it.
+        let scoring: Arc<dyn Scoring> = match self.deps.scoring.rules() {
+            Some(rules) if !tournament.config.rules.referee_repairs => {
+                Arc::new(crate::scoring::ScoringRules {
+                    referee_repairs: false,
+                    ..rules.clone()
+                })
+            }
+            _ => Arc::clone(&self.deps.scoring),
+        };
         self.deps
             .store
             .create_tournament(&tournament, scoring.rules())
@@ -1615,7 +1635,12 @@ impl Actor {
                 live.round.number, live.state.phase
             )));
         }
-        if side_to_move(live.state.phase) != Some(side) {
+        // When the referee does not lift faults, Blue repairs in
+        // `recovering`: the faults are named and still in place.
+        let repairing = side == Side::Blue
+            && live.state.phase == Phase::Recovering
+            && !run.tournament.config.rules.referee_repairs;
+        if side_to_move(live.state.phase) != Some(side) && !repairing {
             return Err(RequestError::WrongPhase(format!(
                 "the round is in phase `{}`: it is not {side}'s turn",
                 live.state.phase
@@ -1659,6 +1684,7 @@ impl Actor {
             allowed: &run.tournament.config.faults,
             previous: &live.previous_kinds,
             imposed: run.tournament.config.pair_fault(live.round.number),
+            game: run.tournament.config.rules,
         }
         .entries();
         let history = self
@@ -1673,7 +1699,7 @@ impl Actor {
             catalogue,
             cluster_state,
             history,
-            pair_rules: faults::pair_rules(),
+            pair_rules: faults::pair_rules(&run.tournament.config.rules),
         })
     }
 
@@ -1717,6 +1743,7 @@ impl Actor {
             allowed: &run.tournament.config.faults,
             previous: &live.previous_kinds,
             imposed: run.tournament.config.pair_fault(live.round.number),
+            game: run.tournament.config.rules,
         }
         .judge_attack(&attack);
         let valid = match judged {
@@ -1835,6 +1862,16 @@ impl Actor {
             return Ok(answer);
         }
         self.check_turn(&located, side, now)?;
+        if self
+            .live()
+            .is_some_and(|live| live.state.phase == Phase::Recovering)
+        {
+            return Err(RequestError::WrongPhase(
+                "every fault is named: repair the service with your actions, there is nothing \
+                 left to declare"
+                    .to_owned(),
+            ));
+        }
         let (Some(run), Some(live)) = (&self.run, self.live()) else {
             return Err(internal("no round is played"));
         };
@@ -1876,6 +1913,7 @@ impl Actor {
                     recovering_since: None,
                     answer: keyed(side, key, round, &request, &response)?,
                     lifted: None,
+                    keeps_faults: false,
                 };
                 self.deps
                     .store
@@ -1894,14 +1932,24 @@ impl Actor {
                 let Some(attack) = live.attack.as_ref() else {
                     return Err(internal("the round has no answer sheet"));
                 };
-                // Graded against the faults Blue has not named yet.
-                let active = active_faults(attack, &live.injections);
+                // Whether a correct diagnosis lifts its fault, or Blue has
+                // to repair the service itself (`rules.referee_repairs`).
+                let repairs = run.tournament.config.rules.referee_repairs;
+                // Graded against the faults Blue has not named yet: those
+                // still applied, but those named and kept in place.
+                let active: Vec<Fault> = active_faults(attack, &live.injections)
+                    .into_iter()
+                    .filter(|fault| !live.named.contains(&(*fault != attack.first())))
+                    .collect();
                 let (outcome, named) = rules::grade_against(&active, &diagnosis);
                 let graded = rules::graded(diagnosis, outcome, diagnoses);
                 let correct = outcome == DiagnosisOutcome::Correct;
-                // The injection of the fault named, if it is still pending.
-                let lifted = named.and_then(|index| {
-                    let second = active.get(index).map(|fault| *fault != attack.first())?;
+                // Whether the fault named is the second of the attack.
+                let named_second =
+                    named.and_then(|index| active.get(index).map(|fault| *fault != attack.first()));
+                // The injection of the fault named, if it is still pending
+                // and the referee lifts it.
+                let lifted = named_second.filter(|_| repairs).and_then(|second| {
                     live.injections
                         .iter()
                         .position(|injection| injection.is_second() == second)
@@ -1923,6 +1971,8 @@ impl Actor {
                 // and the same request can be sent again.
                 let cluster = Arc::clone(&self.deps.cluster);
                 let lifting: Vec<&Injection> = match (last, lifted) {
+                    // Blue repairs: the faults stay until the round ends.
+                    _ if !repairs => Vec::new(),
                     // The last fault: whatever is still pending goes.
                     (true, _) => live.injections.iter().collect(),
                     (false, Some(index)) => live.injections.get(index).into_iter().collect(),
@@ -1944,6 +1994,8 @@ impl Actor {
                 };
                 let output = if correct && !last {
                     rules::declare_output_with_fault_left(&graded)
+                } else if last && !repairs {
+                    rules::declare_output_with_repair_left(&graded)
                 } else {
                     rules::declare_output(&graded)
                 };
@@ -1974,6 +2026,7 @@ impl Actor {
                     recovering_since: last.then_some(now),
                     answer: keyed(side, key, round, &request, &response)?,
                     lifted: lifted_fault,
+                    keeps_faults: !repairs,
                 };
                 self.deps
                     .store
@@ -1987,10 +2040,15 @@ impl Actor {
                     if let Some(index) = lifted.filter(|_| !last) {
                         live.injections.remove(index);
                     }
+                    if let Some(second) = named_second.filter(|_| !repairs) {
+                        live.named.push(second);
+                    }
                     if let Some(step) = step {
                         live.state = step.state;
                         live.round.phase = step.state.phase;
-                        live.injections.clear();
+                        if repairs {
+                            live.injections.clear();
+                        }
                         live.streak = GreenStreak::default();
                     }
                 }
@@ -2099,6 +2157,7 @@ impl Actor {
             ),
             red_player: Some(players.red),
             blue_player: Some(players.blue),
+            rules: Some(config.rules),
         }
     }
 

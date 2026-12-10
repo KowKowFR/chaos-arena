@@ -132,9 +132,23 @@ Creates a tournament and starts it at once. The body is a `TournamentConfig`; th
   "max_round_duration_ms": 600000,
   "blue_budget": { "tool_calls": 30, "actions": 4 },
   "faults": ["pod_kill", "network_latency", "packet_loss", "http_error", "cpu_stress", "memory_stress", "bad_config", "scale_to_zero"],
-  "alternate_roles": false
+  "alternate_roles": false,
+  "rules": { "preset": "standard", "max_faults": 2, "intensity": "full", "referee_repairs": true, "relaxed_pairs": false }
 }
 ```
+
+`rules` are the rules of play, optional (the `standard` preset when absent):
+
+| Field | Values | What it changes |
+| --- | --- | --- |
+| `preset` | `max`, `standard`, `restricted`, `custom` | The label shown to people; the other fields are what the referee applies |
+| `max_faults` | `1` or `2` | Faults Red may apply at once |
+| `intensity` | `gentle` or `full` | `gentle` caps every intensity at its default value; `full` allows up to the measured maximum |
+| `referee_repairs` | `true` or `false` | `true`: the referee lifts a fault as soon as Blue names it right. `false`: the fault stays and Blue may act in `recovering` to repair it; the referee removes it only at the end of the round |
+| `relaxed_pairs` | `true` or `false` | Lifts the balance rules on combined attacks (two deployment faults, the same kind twice in a row). The technical rules stay |
+
+The presets: `max` is 2 faults, `full`, `referee_repairs: false`, `relaxed_pairs: true`; `standard` is 2 faults, `full`, the referee repairs; `restricted` is 1 fault, `gentle`, the referee repairs. Whatever the rules, faults stay in the `arena` namespace, every round has its time limit and every fault is removed at the end of the round.
+
 
 | Field | Required | Default | Rule |
 | --- | --- | --- | --- |
@@ -296,9 +310,13 @@ The tabs of the Results screen, the rounds strip of the Live screen and the expo
   "players": {
     "red": { "kind": "ai", "model": "claude-sonnet-5-5", "connection": "api_credits" },
     "blue": { "kind": "ai", "model": "claude-opus-5-5", "connection": "api_credits" }
-  }
+  },
+  "attack_ms": 64000,
+  "defence_ms": 300000
 }
 ```
+
+`attack_ms` is Red's time to attack, from the opening of the round to the attack being applied; `defence_ms` is Blue's time on the round, from the attack to its end, whoever won. Both are `null` when unknown.
 
 `players` is who played each side of the round, as the referee recorded it when it opened the round (`rounds.red_player` and `rounds.blue_player`). In a tournament that alternates roles, the two models change sides every round. It is `null` for a round recorded before the referee kept it; its players are then those of the configuration.
 

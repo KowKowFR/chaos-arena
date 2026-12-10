@@ -4,7 +4,7 @@ use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
-use crate::read_api::{AiPlayer, BluePlayer, RedPlayer};
+use crate::read_api::{AiPlayer, BluePlayer, RedPlayer, Rules};
 use crate::{Phase, Round, RoundId, Side, Timestamp};
 
 /// Marks a state of the game an agent has already seen, so that the next
@@ -129,6 +129,12 @@ pub struct RoundStatus {
     /// configuration.
     #[serde(default)]
     pub player: Option<Player>,
+    /// The rules of the round's tournament: whether the referee lifts a
+    /// fault Blue names, how many faults an attack may combine. `null` (or
+    /// left out) when the referee does not tell; the agent then plays by the
+    /// standard rules.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rules: Option<Rules>,
 }
 
 impl RoundStatus {
@@ -316,6 +322,7 @@ mod tests {
                 phase_deadline: Some(timestamp("2026-12-07T14:52:00Z")),
                 budget: budget(),
                 player: Some(Player::Ai(AiPlayer::new("claude-opus-5-5"))),
+                rules: None,
             }),
         }
     }

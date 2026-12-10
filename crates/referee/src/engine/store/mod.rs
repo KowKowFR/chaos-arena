@@ -109,6 +109,11 @@ pub struct RecordedCall {
     /// The fault a correct diagnosis lifted while another one of a combined
     /// attack stays active: recorded as removed with the call.
     pub lifted: Option<LiftedFault>,
+    /// Whether the faults stay in place when the round moves to
+    /// `recovering`: in a tournament whose referee does not lift faults
+    /// ([`Rules::referee_repairs`](common::read_api::Rules::referee_repairs)),
+    /// they are removed with the cleanup of the round, not with the call.
+    pub keeps_faults: bool,
     /// The caller's answer.
     pub answer: KeyedAnswer,
 }

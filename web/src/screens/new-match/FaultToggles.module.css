@@ -105,3 +105,17 @@
 .hint:empty {
   margin: 0;
 }
+
+/* « Tout cocher »: a quiet text button beside the count. */
+.all {
+  padding: 2px 8px;
+  border: 1px solid var(--bd);
+  border-radius: var(--radius-sm, 6px);
+  background: transparent;
+  color: var(--tx);
+  font-size: 12px;
+}
+
+.all:hover {
+  background: var(--sf);
+}
