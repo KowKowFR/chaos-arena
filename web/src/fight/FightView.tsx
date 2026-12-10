@@ -69,7 +69,8 @@ export function FightView({
             className={`${styles.bubble} ${styles.bubbleRed}`}
             aria-hidden="true"
           >
-            {callouts.red}
+            <span className={styles.bubbleWho}>{t.red}</span>
+            <span className={styles.bubbleText}>{callouts.red}</span>
           </span>
         )}
         {callouts?.blue && (
@@ -78,7 +79,8 @@ export function FightView({
             className={`${styles.bubble} ${styles.bubbleBlue}`}
             aria-hidden="true"
           >
-            {callouts.blue}
+            <span className={styles.bubbleWho}>{t.blue}</span>
+            <span className={styles.bubbleText}>{callouts.blue}</span>
           </span>
         )}
         {level === "none" ? (
