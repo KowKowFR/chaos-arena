@@ -23,11 +23,23 @@ fn configs_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("configs")
 }
 
-/// Every file of the folder, in the order a shell glob gives them.
+/// The series that compares two models (M8-01, docs/model-comparison.md).
+fn comparison_dir() -> PathBuf {
+    configs_dir().join("comparison")
+}
+
+/// Every file of the main evaluation, in the order a shell glob gives them.
 fn committed() -> Vec<MatchupFile> {
-    let mut paths: Vec<PathBuf> = fs::read_dir(configs_dir())
+    files_of(&configs_dir())
+}
+
+/// Every file of `dir`, in the order a shell glob gives them; its folders
+/// hold series of their own and are left out.
+fn files_of(dir: &Path) -> Vec<MatchupFile> {
+    let mut paths: Vec<PathBuf> = fs::read_dir(dir)
         .unwrap()
         .map(|entry| entry.unwrap().path())
+        .filter(|path| !path.is_dir())
         .collect();
     paths.sort();
     paths
@@ -55,7 +67,7 @@ fn rules(config: &TournamentConfig) -> impl PartialEq + std::fmt::Debug {
 
 #[test]
 fn every_committed_file_is_read_strictly_and_follows_the_rules() {
-    for file in committed() {
+    for file in committed().into_iter().chain(files_of(&comparison_dir())) {
         assert_eq!(file.config.problems(), [], "{}", file.path.display());
         assert!(
             file.config
@@ -144,4 +156,56 @@ fn the_files_are_the_three_matchups_of_one_series() {
 
     let names: BTreeSet<_> = files.iter().map(|file| file.config.name.clone()).collect();
     assert_eq!(names.len(), 3, "each matchup has a name of its own");
+}
+
+#[test]
+fn the_comparison_is_a_head_to_head_and_two_qualifications_of_one_series() {
+    let files = files_of(&comparison_dir());
+    assert_eq!(files.len(), 3, "M8-01 has three tournaments");
+    check_series(&files).unwrap();
+
+    let [head_to_head, qualification_a, qualification_b] = &files[..] else {
+        unreachable!();
+    };
+    let (RedPlayer::Ai(model_a), BluePlayer::Ai(model_b)) =
+        (&head_to_head.config.red, &head_to_head.config.blue)
+    else {
+        panic!("{}: two models", head_to_head.path.display());
+    };
+    assert_ne!(model_a.model, model_b.model, "two different models");
+    assert!(
+        head_to_head.config.alternate_roles,
+        "{}: each model attacks and defends",
+        head_to_head.path.display()
+    );
+    assert_eq!(
+        head_to_head.config.rounds % 2,
+        0,
+        "an even number of rounds: each model plays both roles as often"
+    );
+
+    // Each model qualifies as Blue against the same random Red.
+    let qualified = |file: &MatchupFile| {
+        let (RedPlayer::Random { seed }, BluePlayer::Ai(blue)) =
+            (&file.config.red, &file.config.blue)
+        else {
+            panic!("{}: random Red against Blue AI", file.path.display());
+        };
+        assert!(seed.is_some(), "{}: a fixed seed", file.path.display());
+        (*seed, blue.clone())
+    };
+    let (seed_a, blue_a) = qualified(qualification_a);
+    let (seed_b, blue_b) = qualified(qualification_b);
+    assert_eq!(seed_a, seed_b, "both defenders face the same faults");
+    assert_eq!(&blue_a, model_a);
+    assert_eq!(&blue_b, model_b);
+
+    for file in &files {
+        assert_eq!(
+            rules(&file.config),
+            rules(&head_to_head.config),
+            "{}",
+            file.path.display()
+        );
+    }
 }

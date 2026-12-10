@@ -1,0 +1,39 @@
+# Comparison of two models, tournament 1 of 3 (roadmap M8-01,
+# docs/model-comparison.md): model A against model B, roles alternating.
+#
+# The three files of this folder are one series, played one after the
+# other by the tournament runner (crates/eval):
+#
+#   cargo run --release --package eval -- series crates/eval/configs/comparison/*.toml --out <DIR>
+#
+# To compare two other models, change the model of A in files 1 and 2 and
+# the model of B in files 1 and 3, and give the series a name of its own.
+#
+# Model A (Red in odd rounds, Blue in even ones): Claude Opus 5.5.
+# Model B (Blue in odd rounds, Red in even ones): Claude Haiku 5.5.
+
+name = "Opus vs Haiku, alternating roles"
+series = "opus-vs-haiku"
+
+red = { kind = "ai", model = "claude-opus-5-5", connection = "api_credits" }
+blue = { kind = "ai", model = "claude-haiku-5-5", connection = "api_credits" }
+
+# The two models swap sides in every even round, and rounds 1 and 2, 3 and
+# 4... draw the same kind of fault: each model attacks and defends against
+# the same faults. Use an even number of rounds.
+alternate_roles = true
+
+# The rules: the same in the three files, those of the main evaluation.
+rounds = 20                     # 1 to 20; a dry run passes --rounds 2
+max_round_duration_ms = 600000  # 10 minutes at most per round
+blue_budget = { tool_calls = 30, actions = 4 }  # per round
+faults = [
+  "pod_kill",
+  "network_latency",
+  "packet_loss",
+  "http_error",
+  "cpu_stress",
+  "memory_stress",
+  "bad_config",
+  "scale_to_zero",
+]
