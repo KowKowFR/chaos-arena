@@ -4,7 +4,7 @@
 //! every tournament against it, but it holds no key of the Claude API: the
 //! agents do. So when the process has a key ([`LlmConfig::claude_client`]),
 //! it lists the models of the key (`GET /v1/models`) when it starts and then
-//! every [`MODEL_REFRESH_SECS`] seconds (six hours by default), and sends
+//! every [`MODEL_REFRESH_SECS`] seconds (one hour by default), and sends
 //! the Claude ones to the referee (`POST /agents/models`). A model released
 //! by Anthropic then shows up in the catalogue without a release.
 //!
@@ -37,8 +37,10 @@ use crate::referee_client::{HttpReferee, RefereeError};
 /// Environment variable of the interval between two listings, in seconds.
 pub const MODEL_REFRESH_SECS: &str = "MODEL_REFRESH_SECS";
 
-/// The interval when [`MODEL_REFRESH_SECS`] is not set: six hours.
-pub const DEFAULT_REFRESH_INTERVAL: Duration = Duration::from_secs(6 * 60 * 60);
+/// The interval when [`MODEL_REFRESH_SECS`] is not set: one hour, so that
+/// a referee that restarted, and holds no discovered model, gets them back
+/// within the hour.
+pub const DEFAULT_REFRESH_INTERVAL: Duration = Duration::from_secs(60 * 60);
 
 /// The prefix of the id of every Claude model.
 const CLAUDE_PREFIX: &str = "claude-";
@@ -278,7 +280,7 @@ mod tests {
     fn the_interval_defaults_to_six_hours_and_must_be_positive() {
         let with = |value: &'static str| refresh_interval(move |_| Some(value.to_owned()));
 
-        assert_eq!(refresh_interval(|_| None), Ok(Duration::from_secs(21_600)));
+        assert_eq!(refresh_interval(|_| None), Ok(Duration::from_secs(3_600)));
         assert_eq!(with("  "), Ok(DEFAULT_REFRESH_INTERVAL));
         assert_eq!(with(" 60 "), Ok(Duration::from_secs(60)));
         for wrong in ["0", "-5", "6h", "1.5"] {

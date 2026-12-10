@@ -423,7 +423,13 @@ mod tests {
 
     #[test]
     fn an_unknown_model_is_refused_with_the_known_ones() {
-        for id in ["claude-opus-5", "llama3.3", "ollama", "CLAUDE-OPUS-5-5"] {
+        for id in [
+            "llama3.3",
+            "ollama",
+            "CLAUDE-OPUS-5-5",
+            "claude-",
+            "claude-opus 6",
+        ] {
             let error = model_for(&AiPlayer::new(id), &with_key()).unwrap_err();
             assert!(
                 matches!(

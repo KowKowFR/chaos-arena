@@ -63,9 +63,11 @@ const fn rates(input: u64, output: u64, cache_write: u64, cache_read: u64) -> Ra
 /// standard speed (no fast mode) and no batch.
 ///
 /// The match is exhaustive: a model added to [`ClaudeModel`] does not build
-/// until it has a price.
-const fn built_in_price(model: ClaudeModel) -> ModelPrice {
-    match model {
+/// until it has a price. A discovered model has none: it is priced by
+/// [`LLM_PRICES`] or, without, by the rule for the models the table does not
+/// list.
+const fn built_in_price(model: ClaudeModel) -> Option<ModelPrice> {
+    Some(match model {
         ClaudeModel::Opus55 => ModelPrice::flat(rates(4_000_000, 20_000_000, 5_000_000, 200_000)),
         ClaudeModel::Sonnet55 => ModelPrice::flat(rates(2_000_000, 10_000_000, 2_500_000, 100_000)),
         ClaudeModel::Haiku55 => ModelPrice {
@@ -76,7 +78,8 @@ const fn built_in_price(model: ClaudeModel) -> ModelPrice {
             }),
         },
         ClaudeModel::Fable52 => ModelPrice::flat(rates(8_000_000, 40_000_000, 10_000_000, 200_000)),
-    }
+        ClaudeModel::Discovered(_) => return None,
+    })
 }
 
 /// Whether `model` names a model of the Claude API: its identifier starts
@@ -154,7 +157,7 @@ impl PriceTable {
     pub fn built_in() -> Self {
         let models = ClaudeModel::ALL
             .into_iter()
-            .map(|model| (model.id().to_owned(), built_in_price(model)))
+            .filter_map(|model| Some((model.id().to_owned(), built_in_price(model)?)))
             .collect();
         Self { models }
     }
