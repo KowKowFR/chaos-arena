@@ -86,16 +86,17 @@ export function demoCallouts(step: number): Callouts {
 export function demoBody(step: number): BodyInput {
   const beat = demoBeat(step);
   const over = beat.moment === "blueWins" || beat.moment === "redWins";
+  const calm =
+    beat.moment === "waiting" ||
+    beat.moment === "preparing" ||
+    beat.moment === "attack";
   return {
     slo: {
-      gateway_error_rate: beat.moment === "attack" ? 0 : 0.1,
-      gateway_latency_p95_ms: beat.moment === "attack" ? 120 : 2200,
+      gateway_error_rate: calm || over ? 0 : 0.1,
+      gateway_latency_p95_ms: calm || over ? 120 : 2200,
       service_latency_p95_ms: {},
     },
-    lastCall:
-      beat.moment === "attack"
-        ? null
-        : { tool: "logs", service: "tasks", refused: false },
+    lastCall: calm ? null : { tool: "logs", service: "tasks", refused: false },
     lastDiagnosis: beat.moment === "wrongGuess" ? "wrong" : null,
     revealed: over ? DEMO_ATTACK : null,
   };
