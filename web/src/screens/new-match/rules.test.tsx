@@ -192,3 +192,53 @@ describe("rules of the New match screen", () => {
     expect(rules().getByText("2 / 8")).toBeInTheDocument();
   });
 });
+
+describe("game mode of the New match screen", () => {
+  const mode = () =>
+    within(rules().getByRole("group", { name: "Mode de jeu" }));
+
+  it("opens on Standard and switches to Max, with Blue's budget and what it means", async () => {
+    const user = userEvent.setup();
+    await openRules();
+
+    expect(pressed(mode())).toEqual(["Standard"]);
+    await user.click(mode().getByRole("button", { name: "Max" }));
+
+    expect(pressed(mode())).toEqual(["Max"]);
+    expect(rules().getByText(/L'arbitre ne répare plus/)).toBeInTheDocument();
+    const actions = within(
+      rules().getByRole("group", { name: "Actions de Bleu" }),
+    );
+    expect(pressed(actions)).toEqual(["8"]);
+    expect(
+      rules().getByRole("button", {
+        name: /L'arbitre retire la panne quand Bleu la nomme/,
+      }),
+    ).toHaveAttribute("aria-pressed", "false");
+    // The safety floor is stated whatever the mode.
+    expect(rules().getByText(/jamais l'arbitre/)).toBeInTheDocument();
+  });
+
+  it("becomes « À la carte » when one rule changes", async () => {
+    const user = userEvent.setup();
+    await openRules();
+
+    const faultsAtOnce = within(
+      rules().getByRole("group", { name: "Pannes en même temps" }),
+    );
+    await user.click(faultsAtOnce.getByRole("button", { name: "1" }));
+
+    expect(pressed(mode())).toEqual(["À la carte"]);
+  });
+
+  it("allows every fault again with « Tout cocher »", async () => {
+    const user = userEvent.setup();
+    await openRules();
+    expect(rules().queryByRole("button", { name: "Tout cocher" })).toBeNull();
+
+    await user.click(fault("Pod tué"));
+    await user.click(rules().getByRole("button", { name: "Tout cocher" }));
+
+    expect(fault("Pod tué")).toHaveAttribute("aria-pressed", "true");
+  });
+});

@@ -35,7 +35,9 @@ import type { UsageBySide } from "./UsageBySide.ts";
  *   "diagnoses": [],
  *   "useless_actions": 1,
  *   "usage": { "red": { "...": "..." }, "blue": { "...": "..." }, "total": { "...": "..." } },
- *   "players": { "red": { "kind": "ai", "...": "..." }, "blue": { "kind": "ai", "...": "..." } }
+ *   "players": { "red": { "kind": "ai", "...": "..." }, "blue": { "kind": "ai", "...": "..." } },
+ *   "attack_ms": 64000,
+ *   "defence_ms": 300000
  * }
  * ```
  */
@@ -92,4 +94,16 @@ usage: UsageBySide,
  * referee kept it; its players are then those of the configuration
  * ([`TournamentConfig::players_in_round`](super::TournamentConfig::players_in_round)).
  */
-players: RoundPlayers | null, };
+players: RoundPlayers | null, 
+/**
+ * Red's time to attack, in milliseconds: from the opening of the round
+ * to the attack being applied. `null` without an attack, and for a
+ * round recorded before the referee served it.
+ */
+attack_ms: number | null, 
+/**
+ * Blue's time on the round, in milliseconds: from the attack being
+ * applied to the end of the round, whoever won. `null` until the round
+ * is finished, and without an attack.
+ */
+defence_ms: number | null, };

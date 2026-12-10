@@ -118,6 +118,13 @@ describe("configProblems (TournamentConfig::problems)", () => {
         blue_budget: { tool_calls: 0, actions: 0 },
         faults: [],
         alternate_roles: true,
+        rules: {
+          preset: "standard",
+          max_faults: 2,
+          intensity: "full",
+          referee_repairs: true,
+          relaxed_pairs: false,
+        },
       }).map((problem) => problem.rule),
     ).toEqual([
       "label",

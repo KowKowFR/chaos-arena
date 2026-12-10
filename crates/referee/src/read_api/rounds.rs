@@ -139,6 +139,22 @@ impl RoundRecord {
         u64::try_from(elapsed.num_milliseconds()).ok()
     }
 
+    /// Red's time to attack, in milliseconds: from the opening of the round
+    /// to the attack being applied.
+    #[must_use]
+    pub fn attack_ms(&self) -> Option<u64> {
+        let elapsed: TimeDelta = self.attacked_at? - self.round.opened_at;
+        u64::try_from(elapsed.num_milliseconds()).ok()
+    }
+
+    /// Blue's time on the round, in milliseconds: from the attack being
+    /// applied to the end of the round, whoever won.
+    #[must_use]
+    pub fn defence_ms(&self) -> Option<u64> {
+        let elapsed: TimeDelta = self.round.finished_at? - self.attacked_at?;
+        u64::try_from(elapsed.num_milliseconds()).ok()
+    }
+
     /// The round as the read API serves it: [redacted](RoundSummary::redacted),
     /// so nothing of the answer sheet of a round being played is in it.
     #[must_use]
@@ -156,6 +172,8 @@ impl RoundRecord {
             useless_actions: self.scoring.useless_actions,
             usage: self.usage,
             players: self.players.clone(),
+            attack_ms: self.attack_ms(),
+            defence_ms: self.defence_ms(),
         }
         .redacted()
     }

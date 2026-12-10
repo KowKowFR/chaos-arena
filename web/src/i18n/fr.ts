@@ -82,6 +82,7 @@ export const fr: Messages = {
     brand: "Charte",
     startMatch: "Lancer un match",
     glossary: "Lexique",
+    attacks: "Attaques et parades",
     hints: {
       newMatch: "Choisir deux IA et démarrer",
       live: "Suivre la manche en cours",
@@ -89,6 +90,7 @@ export const fr: Messages = {
       replays: "Le film d'une manche jouée",
       usage: "Ce que coûtent les IA",
       glossary: "Les mots techniques expliqués",
+      attacks: "Chaque panne et comment la contrer",
     },
   },
 
@@ -180,7 +182,8 @@ export const fr: Messages = {
         scale_to_zero:
           "Un nombre minimum de copies imposé, et une alerte dès qu'un service n'a plus aucun pod.",
       },
-      rule: "Dans l'arène, Bleu ne peut que chercher et réparer (redémarrer, changer le nombre de copies, revenir en arrière, changer la mémoire). Il n'a pas le droit de renforcer l'appli à l'avance, et l'arbitre retire la panne dès que le diagnostic est juste.",
+      rule: "Dans l'arène, Bleu ne peut que chercher et réparer (redémarrer, changer le nombre de copies, revenir en arrière, changer la mémoire). Il n'a pas le droit de renforcer l'appli à l'avance. En mode Standard l'arbitre retire la panne dès que le diagnostic est juste ; en mode Max Bleu doit la réparer lui-même.",
+      allAttacks: "Toutes les attaques et leurs parades",
       ineffective:
         "L'attaque n'a presque pas fait de dégâts : l'appli a tenu toute seule.",
       found: "Bleu a trouvé la bonne panne : pas d'erreur de sa part.",
@@ -358,6 +361,59 @@ export const fr: Messages = {
           text: "Chaque manche a un gagnant. Le classement montre quelle IA attaque le mieux et laquelle défend le mieux.",
         },
       ],
+    },
+    attacks: {
+      eyebrow: "Attaques et parades",
+      title: "Les pannes de Rouge, et comment les contrer",
+      intro:
+        "Chaque attaque que Rouge peut lancer sur l'appli de démo : ce qu'elle casse, ce qui l'aurait contrée à l'avance, et ce que Bleu doit faire quand rien n'a été prévu. Les attaques cochées dans « Lancer un match » sont celles que Rouge a le droit d'utiliser.",
+      does: "Ce que ça casse",
+      prevent: "Parade à mettre à l'avance",
+      react: "Si rien n'a été prévu : la riposte de Bleu",
+      rules:
+        "En mode Standard, l'arbitre retire la panne dès que Bleu la nomme juste. En mode Max, la panne reste : Bleu doit réparer lui-même avant la fin du temps, sinon Rouge gagne. Les parades à l'avance ne sont pas encore jouables : elles arrivent dans une prochaine version.",
+      faults: {
+        pod_kill: {
+          does: "Un pod (une copie du service) est tué net : les requêtes en cours échouent le temps qu'il revienne.",
+          react:
+            "Vérifier que le pod redémarre (liste des pods, événements) ; redémarrer le service s'il reste bloqué.",
+        },
+        network_latency: {
+          does: "Le réseau d'un service est ralenti : chaque réponse met des centaines de millisecondes de plus.",
+          react:
+            "Mesurer la latence par service (Prometheus) pour trouver le lent, puis redémarrer ce service pour repartir d'un réseau sain.",
+        },
+        packet_loss: {
+          does: "Une partie des messages réseau d'un service se perdent : des requêtes échouent ou traînent.",
+          react:
+            "Repérer le service dont le taux d'erreurs monte, lire ses journaux, puis le redémarrer.",
+        },
+        http_error: {
+          does: "Un service répond par des erreurs (500) à une partie des requêtes.",
+          react:
+            "Trouver le service qui renvoie des 5xx dans les mesures, lire ses journaux, puis le redémarrer.",
+        },
+        cpu_stress: {
+          does: "Le processeur d'un pod est saturé : le service répond, mais lentement.",
+          react:
+            "Repérer le pod au CPU au maximum, puis le redémarrer ou ajouter des copies du service.",
+        },
+        memory_stress: {
+          does: "La mémoire d'un pod est remplie : il ralentit puis peut être tué par Kubernetes.",
+          react:
+            "Regarder la mémoire et les redémarrages du pod, puis augmenter sa limite de mémoire ou le redémarrer.",
+        },
+        bad_config: {
+          does: "Une mauvaise valeur de configuration est déployée : le service démarre mais se comporte mal.",
+          react:
+            "Regarder l'historique des déploiements du service, puis revenir à la version d'avant (rollback).",
+        },
+        scale_to_zero: {
+          does: "Le service est ramené à zéro copie : il n'existe plus, tout ce qui l'appelle échoue.",
+          react:
+            "Voir que le service n'a plus aucun pod, puis remettre son nombre de copies (scale).",
+        },
+      },
     },
     glossary: {
       eyebrow: "Lexique",
@@ -602,6 +658,46 @@ export const fr: Messages = {
       faults: "Pannes autorisées pour Red",
       faultCount: (allowed: number, total: number) => `${allowed} / ${total}`,
       lastFault: "Au moins une panne reste autorisée.",
+      allFaults: "Tout cocher",
+      mode: "Mode de jeu",
+      presets: {
+        max: {
+          label: "Max",
+          description:
+            "Les deux camps à fond : Red peut lancer 2 pannes en même temps, à pleine puissance, sans les règles d'équilibre. L'arbitre ne répare plus : Bleu doit réparer lui-même avant la fin du temps, sinon Red gagne. Bleu a 50 appels et 8 actions.",
+        },
+        standard: {
+          label: "Standard",
+          description:
+            "Les règles habituelles : jusqu'à 2 pannes à la fois, et une panne bien nommée par Bleu est retirée par l'arbitre.",
+        },
+        restricted: {
+          label: "Restreint",
+          description:
+            "Une seule panne par manche, d'intensité douce, retirée par l'arbitre dès que Bleu la nomme. Pour découvrir le jeu.",
+        },
+        custom: {
+          label: "À la carte",
+          description: "Chaque règle se règle une par une ci-dessous.",
+        },
+      },
+      maxFaults: "Pannes en même temps",
+      intensity: "Puissance des pannes",
+      intensities: { gentle: "Douce", full: "Pleine" },
+      blueCalls: "Appels de Bleu",
+      blueActions: "Actions de Bleu",
+      refereeRepairs: {
+        label: "L'arbitre retire la panne quand Bleu la nomme",
+        description:
+          "Désactivé : la panne reste en place et Bleu doit réparer lui-même ; l'arbitre ne nettoie qu'à la fin de la manche.",
+      },
+      relaxedPairs: {
+        label: "Lever les règles d'équilibre",
+        description:
+          "Permet 2 pannes qui modifient un déploiement (sur 2 services) et la même panne deux manches de suite. Les règles qui empêchent une panne d'en cacher une autre restent.",
+      },
+      safety:
+        "Toujours actif, quel que soit le mode : les pannes ne touchent que l'application de démo (espace arena), jamais l'arbitre, les agents, la base ou le serveur ; chaque manche a une durée max et toutes les pannes sont retirées à la fin.",
       alternateRoles: {
         label: "Alterner les rôles à chaque manche",
         description:
@@ -2103,6 +2199,15 @@ export const fr: Messages = {
     },
     numbersCaption: "Chiffres tabulaires : les compteurs gardent leur largeur",
     numbersSamples: ["07:41 sur 10:00", "01:17 sur 10:00"],
+  },
+
+  timing: {
+    attack: (time: string) => `Rouge a attaqué en ${time}`,
+    defence: (time: string) => `Bleu a eu ${time}`,
+    limit: (time: string) => `limite de la manche : ${time}`,
+    blueInTime: "Bleu a réparé à temps",
+    blueLate: "Bleu n'a pas réparé à temps",
+    pending: "manche en cours",
   },
 
   notFound: {

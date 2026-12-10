@@ -28,6 +28,8 @@ function summary(
     number,
     winner: result === "red" || result === "blue" ? result : null,
     finished: result !== "playing",
+    attackMs: null,
+    defenceMs: null,
   };
 }
 
@@ -167,6 +169,8 @@ describe("createRoundSummariesSelector", () => {
         number: 7,
         winner: "red",
         finished: true,
+        attackMs: null,
+        defenceMs: null,
       },
       {
         id: ROUND_8,
@@ -174,6 +178,8 @@ describe("createRoundSummariesSelector", () => {
         number: 8,
         winner: null,
         finished: false,
+        attackMs: null,
+        defenceMs: null,
       },
     ]);
   });
@@ -191,5 +197,24 @@ describe("createRoundSummariesSelector", () => {
     const after = select(store.getState());
     expect(after).not.toBe(before);
     expect(select(store.getState())).toBe(after);
+  });
+});
+
+describe("times of a round in its cell", () => {
+  it("carries Red's and Blue's times when they are known", () => {
+    const timed = {
+      ...summary(1, "red"),
+      attackMs: 40_000,
+      defenceMs: 300_000,
+    };
+    expect(roundCells([timed])).toEqual([
+      {
+        number: 1,
+        state: "red",
+        attackMs: 40_000,
+        defenceMs: 300_000,
+        winner: "red",
+      },
+    ]);
   });
 });

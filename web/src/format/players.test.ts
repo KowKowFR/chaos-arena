@@ -28,6 +28,13 @@ const config = (alternate_roles: boolean): TournamentConfig => ({
   blue_budget: { tool_calls: 30, actions: 4 },
   faults: ["pod_kill"],
   alternate_roles,
+  rules: {
+    preset: "standard",
+    max_faults: 2,
+    intensity: "full",
+    referee_repairs: true,
+    relaxed_pairs: false,
+  },
 });
 
 describe("players of a round", () => {

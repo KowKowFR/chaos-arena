@@ -76,3 +76,39 @@
   color: var(--mu);
   font-size: 12.5px;
 }
+
+/* The game mode: the preset, what it means, then each rule. */
+.mode {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 20px 24px 0;
+}
+
+.mode .swap {
+  width: 100%;
+  margin: 0;
+}
+
+.modeDescription {
+  max-width: 64ch;
+  margin: 10px 0 0;
+  color: var(--mu);
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.modeSettings {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 24px;
+}
+
+.safety {
+  margin: 0;
+  padding: 10px 14px;
+  border-left: 3px solid var(--bd);
+  color: var(--mu);
+  font-size: 12px;
+  line-height: 1.45;
+}

@@ -1738,7 +1738,7 @@
       },
       "RoundSummary": {
         "type": "object",
-        "description": "One round with what the referee measured in it: a row of the Results and\nUsage tables, a cell of the rounds strip, the header of a replay.\n\n# Secrecy\n\nRed's answer sheet is served only once the round is finished. **While\n`round.phase` is not `finished`, `attack`, `outcome` and\n`attack_effective` are `null`**, whatever the referee already knows; the\nother fields are live values that only become final with the round.\n`RoundSummary::redacted` enforces it and\n`RoundSummary::keeps_the_secret` checks it.\n\n# Durations\n\nBoth durations start when the attack is applied, which is when the round\nenters `in_progress`.\n\n```json\n{\n  \"round\": { \"id\": \"0193a0c2-...\", \"number\": 5, \"phase\": \"finished\", \"winner\": \"red\", \"...\": \"...\" },\n  \"outcome\": \"in_progress_timed_out\",\n  \"attack\": { \"kind\": \"packet_loss\", \"target\": \"notifier\", \"intensity\": 30, \"justification\": \"...\" },\n  \"attack_effective\": true,\n  \"detection_ms\": 37000,\n  \"recovery_ms\": null,\n  \"diagnoses\": [],\n  \"useless_actions\": 1,\n  \"usage\": { \"red\": { \"...\": \"...\" }, \"blue\": { \"...\": \"...\" }, \"total\": { \"...\": \"...\" } },\n  \"players\": { \"red\": { \"kind\": \"ai\", \"...\": \"...\" }, \"blue\": { \"kind\": \"ai\", \"...\": \"...\" } }\n}\n```",
+        "description": "One round with what the referee measured in it: a row of the Results and\nUsage tables, a cell of the rounds strip, the header of a replay.\n\n# Secrecy\n\nRed's answer sheet is served only once the round is finished. **While\n`round.phase` is not `finished`, `attack`, `outcome` and\n`attack_effective` are `null`**, whatever the referee already knows; the\nother fields are live values that only become final with the round.\n`RoundSummary::redacted` enforces it and\n`RoundSummary::keeps_the_secret` checks it.\n\n# Durations\n\nBoth durations start when the attack is applied, which is when the round\nenters `in_progress`.\n\n```json\n{\n  \"round\": { \"id\": \"0193a0c2-...\", \"number\": 5, \"phase\": \"finished\", \"winner\": \"red\", \"...\": \"...\" },\n  \"outcome\": \"in_progress_timed_out\",\n  \"attack\": { \"kind\": \"packet_loss\", \"target\": \"notifier\", \"intensity\": 30, \"justification\": \"...\" },\n  \"attack_effective\": true,\n  \"detection_ms\": 37000,\n  \"recovery_ms\": null,\n  \"diagnoses\": [],\n  \"useless_actions\": 1,\n  \"usage\": { \"red\": { \"...\": \"...\" }, \"blue\": { \"...\": \"...\" }, \"total\": { \"...\": \"...\" } },\n  \"players\": { \"red\": { \"kind\": \"ai\", \"...\": \"...\" }, \"blue\": { \"kind\": \"ai\", \"...\": \"...\" } },\n  \"attack_ms\": 64000,\n  \"defence_ms\": 300000\n}\n```",
         "required": [
           "round",
           "diagnoses",
@@ -1824,6 +1824,24 @@
                 "type": "null"
               }
             ]
+          },
+          "attack_ms": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Red's time to attack, in milliseconds: from the opening of the round\nto the attack being applied. `null` without an attack, and for a\nround recorded before the referee served it.",
+            "minimum": 0
+          },
+          "defence_ms": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Blue's time on the round, in milliseconds: from the attack being\napplied to the end of the round, whoever won. `null` until the round\nis finished, and without an attack.",
+            "minimum": 0
           }
         }
       },

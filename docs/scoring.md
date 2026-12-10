@@ -144,6 +144,8 @@ The round engine scores the round it plays through its `Scoring` seam (`crates/r
 5. **Secrecy.** The agents never see the score of a round before it is finished: `GET /agents/rounds/current` serves both sides a zero score until then (`docs/agent-api.md`). Spectators follow it live on the stream, which never reaches an agent.
 6. **A stop.** The engine ends the round with the outcome `stopped`, scores it like any end (no end-of-round points, see above), and records the final score with the end of the round and of the tournament in one transaction; the events are those of any end, in the same order. The replay reads the stop from `round.finished` without a winner.
 
+7. **When Blue has to repair.** With `referee_repairs: false` (the Max mode), a correct diagnosis no longer lifts the fault: it stays active, and keeps counting for Red, until one of Blue's actions repairs it. An action after the diagnosis is then useful while a fault is active. The `ScoringRules` of the tournament store the flag (`referee_repairs`, `true` when absent).
+
 Storage (migration `0003`, `docs/referee-database.md`):
 
 | Column | What it holds | Written |

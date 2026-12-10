@@ -31,6 +31,8 @@ function aiPlayer(form: MatchForm, side: Side, catalogue: ModelCatalogue) {
  *   seed, and Blue's `{"kind":"runbook"}`.
  * - `alternate_roles` is sent as chosen; the problems of the screen say
  *   when it needs two AI players or an even number of rounds.
+ * - The rules of play and Blue's budget are those of the form: a preset,
+ *   or set one by one.
  * - The rules not on the screen are those of the default configuration.
  */
 export function toTournamentConfig(
@@ -53,8 +55,9 @@ export function toTournamentConfig(
     blue,
     rounds: form.rounds,
     max_round_duration_ms: form.kept.max_round_duration_ms,
-    blue_budget: form.kept.blue_budget,
+    blue_budget: form.blueBudget,
     faults: [...form.faults],
     alternate_roles: form.alternateRoles,
+    rules: form.rules,
   };
 }

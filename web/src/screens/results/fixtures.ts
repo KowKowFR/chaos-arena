@@ -147,6 +147,8 @@ export function round(
     useless_actions: 0,
     usage: { red: NO_USAGE, blue: NO_USAGE, total: NO_USAGE },
     players: null,
+    attack_ms: null,
+    defence_ms: null,
   };
 }
 
@@ -214,6 +216,13 @@ export function matchup({
         blue_budget: { tool_calls: 30, actions: 4 },
         faults: [...ALL_FAULTS],
         alternate_roles: alternateRoles,
+        rules: {
+          preset: "standard",
+          max_faults: 2,
+          intensity: "full",
+          referee_repairs: true,
+          relaxed_pairs: false,
+        },
       } satisfies TournamentConfig,
       status,
       created_at: "2026-12-07T09:00:00Z",

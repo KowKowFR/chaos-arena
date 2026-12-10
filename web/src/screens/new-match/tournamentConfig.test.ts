@@ -41,6 +41,7 @@ describe("toTournamentConfig", () => {
       "blue_budget",
       "faults",
       "alternate_roles",
+      "rules",
     ]);
   });
 

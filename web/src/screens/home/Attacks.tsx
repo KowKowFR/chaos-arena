@@ -1,0 +1,51 @@
+import { messages } from "../../i18n/index.ts";
+import type { FaultKind } from "../../types/index.ts";
+import styles from "./Attacks.module.css";
+import shared from "./shared.module.css";
+
+const t = messages.home.attacks;
+const counters = messages.fight.advice.counters;
+const names = messages.fight.faults;
+
+/** The id of the section, for a link to `/#attacks`. */
+export const ATTACKS_ID = "attacks";
+
+/** The kinds of fault, in the order of the catalogue. */
+const KINDS = Object.keys(t.faults) as FaultKind[];
+
+/**
+ * « Attaques et parades »: every fault Red can launch, what it breaks, the
+ * counter that would have stopped it in advance, and what Blue does when
+ * nothing was prepared.
+ */
+export function Attacks() {
+  return (
+    <section
+      id={ATTACKS_ID}
+      className={`${shared.container} ${styles.section}`}
+      aria-labelledby="home-attacks-title"
+    >
+      <p className={shared.eyebrow}>{t.eyebrow}</p>
+      <h2 id="home-attacks-title" className={shared.sectionTitle}>
+        {t.title}
+      </h2>
+      <p className={styles.intro}>{t.intro}</p>
+      <ul className={styles.list} role="list">
+        {KINDS.map((kind) => (
+          <li key={kind} className={styles.entry}>
+            <h3 className={styles.name}>{names[kind]}</h3>
+            <dl className={styles.rows}>
+              <dt>{t.does}</dt>
+              <dd>{t.faults[kind].does}</dd>
+              <dt>{t.prevent}</dt>
+              <dd>{counters[kind]}</dd>
+              <dt>{t.react}</dt>
+              <dd>{t.faults[kind].react}</dd>
+            </dl>
+          </li>
+        ))}
+      </ul>
+      <p className={styles.rules}>{t.rules}</p>
+    </section>
+  );
+}

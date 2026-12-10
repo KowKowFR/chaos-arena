@@ -1,7 +1,11 @@
+import { budgetOf, rulesOf, rulesOfConfig } from "../../rules/presets.ts";
 import type {
+  BlueBudget,
   Connection,
   FaultKind,
   ModelCatalogue,
+  Rules,
+  RulesPreset,
   Side,
   TournamentConfig,
 } from "../../types/index.ts";
@@ -69,14 +73,15 @@ export interface MatchForm {
    * AI and the number of rounds even.
    */
   alternateRoles: boolean;
+  /** The rules of play: a preset, or rules set one by one (`custom`). */
+  rules: Rules;
+  /** What Blue may spend in a round; the presets set it. */
+  blueBudget: BlueBudget;
   /**
    * The rest of the default configuration, sent as it came. The screen shows
-   * the maximum round duration and Blue's budget; it changes none of these.
+   * the maximum round duration; it does not change it.
    */
-  kept: Pick<
-    TournamentConfig,
-    "name" | "series" | "max_round_duration_ms" | "blue_budget"
-  >;
+  kept: Pick<TournamentConfig, "name" | "series" | "max_round_duration_ms">;
 }
 
 /** `kinds` in catalogue order, each once, without kinds this build does not know. */
@@ -110,11 +115,12 @@ export function matchFormFrom(catalogue: ModelCatalogue): MatchForm {
     rounds: config.rounds,
     faults: inCatalogueOrder(config.faults),
     alternateRoles: config.alternate_roles,
+    rules: rulesOfConfig(config),
+    blueBudget: config.blue_budget,
     kept: {
       name: config.name,
       series: config.series,
       max_round_duration_ms: config.max_round_duration_ms,
-      blue_budget: config.blue_budget,
     },
   };
 }
@@ -177,4 +183,47 @@ export function withFault(
     ? inCatalogueOrder([...form.faults, kind])
     : form.faults.filter((other) => other !== kind);
   return faults.length === 0 ? form : { ...form, faults };
+}
+
+/** Allows every kind of fault (« Tout cocher »). */
+export function withAllFaults(form: MatchForm): MatchForm {
+  return { ...form, faults: [...faultKinds] };
+}
+
+/**
+ * Picks a preset: its rules, and the budget of Blue that goes with it. `max`
+ * also allows every kind of fault. `custom` keeps the rules and the budget
+ * set, to be changed one by one.
+ */
+export function withPreset(form: MatchForm, preset: RulesPreset): MatchForm {
+  if (preset === "custom") {
+    return { ...form, rules: { ...form.rules, preset } };
+  }
+  const budget = budgetOf(preset);
+  return {
+    ...form,
+    rules: rulesOf(preset),
+    blueBudget: budget ?? form.blueBudget,
+    faults: preset === "max" ? [...faultKinds] : form.faults,
+  };
+}
+
+/** Changes one rule: the rules become `custom`. */
+export function withRule(
+  form: MatchForm,
+  change: Partial<Omit<Rules, "preset">>,
+): MatchForm {
+  return { ...form, rules: { ...form.rules, ...change, preset: "custom" } };
+}
+
+/** Changes Blue's budget: the rules become `custom`. */
+export function withBlueBudget(
+  form: MatchForm,
+  change: Partial<BlueBudget>,
+): MatchForm {
+  return {
+    ...form,
+    blueBudget: { ...form.blueBudget, ...change },
+    rules: { ...form.rules, preset: "custom" },
+  };
 }

@@ -1118,7 +1118,9 @@ export const samples = {
               "model": "claude-opus-5-5",
               "connection": "api_credits"
             }
-          }
+          },
+          "attack_ms": null,
+          "defence_ms": null
         },
         {
           "round": {
@@ -1208,7 +1210,9 @@ export const samples = {
               "model": "claude-opus-5-5",
               "connection": "api_credits"
             }
-          }
+          },
+          "attack_ms": null,
+          "defence_ms": null
         },
         {
           "round": {
@@ -1274,7 +1278,9 @@ export const samples = {
               "model": "claude-opus-5-5",
               "connection": "api_credits"
             }
-          }
+          },
+          "attack_ms": null,
+          "defence_ms": null
         }
       ],
       "head_to_head": null
@@ -1759,7 +1765,9 @@ export const samples = {
             "model": "claude-opus-5-5",
             "connection": "api_credits"
           }
-        }
+        },
+        "attack_ms": null,
+        "defence_ms": null
       },
       "max_round_duration_ms": 600000,
       "steps": [
@@ -2028,7 +2036,9 @@ export const samples = {
             "model": "claude-opus-5-5",
             "connection": "api_credits"
           }
-        }
+        },
+        "attack_ms": null,
+        "defence_ms": null
       },
       "max_round_duration_ms": 600000,
       "steps": [
@@ -2421,7 +2431,9 @@ export const samples = {
           "model": "claude-opus-5-5",
           "connection": "api_credits"
         }
-      }
+      },
+      "attack_ms": null,
+      "defence_ms": null
     },
     {
       "round": {
@@ -2511,7 +2523,9 @@ export const samples = {
           "model": "claude-opus-5-5",
           "connection": "api_credits"
         }
-      }
+      },
+      "attack_ms": null,
+      "defence_ms": null
     },
     {
       "round": {
@@ -2577,7 +2591,9 @@ export const samples = {
           "model": "claude-opus-5-5",
           "connection": "api_credits"
         }
-      }
+      },
+      "attack_ms": null,
+      "defence_ms": null
     },
     {
       "round": {
@@ -2632,7 +2648,9 @@ export const samples = {
           "cost_micro_usd": 0
         }
       },
-      "players": null
+      "players": null,
+      "attack_ms": null,
+      "defence_ms": null
     },
   ],
   RoundsWon: [
@@ -3510,7 +3528,9 @@ export const samples = {
                 "blue": {
                   "kind": "runbook"
                 }
-              }
+              },
+              "attack_ms": null,
+              "defence_ms": null
             },
             {
               "round": {
@@ -3579,7 +3599,9 @@ export const samples = {
                 "blue": {
                   "kind": "runbook"
                 }
-              }
+              },
+              "attack_ms": null,
+              "defence_ms": null
             }
           ],
           "head_to_head": null
@@ -3886,7 +3908,9 @@ export const samples = {
                   "model": "claude-opus-5-5",
                   "connection": "api_credits"
                 }
-              }
+              },
+              "attack_ms": null,
+              "defence_ms": null
             },
             {
               "round": {
@@ -3976,7 +4000,9 @@ export const samples = {
                   "model": "claude-opus-5-5",
                   "connection": "api_credits"
                 }
-              }
+              },
+              "attack_ms": null,
+              "defence_ms": null
             },
             {
               "round": {
@@ -4042,7 +4068,9 @@ export const samples = {
                   "model": "claude-opus-5-5",
                   "connection": "api_credits"
                 }
-              }
+              },
+              "attack_ms": null,
+              "defence_ms": null
             }
           ],
           "head_to_head": null
@@ -4665,7 +4693,9 @@ export const samples = {
               "model": "claude-opus-5-5",
               "connection": "api_credits"
             }
-          }
+          },
+          "attack_ms": null,
+          "defence_ms": null
         }
       ]
     },
@@ -5175,7 +5205,9 @@ export const samples = {
               "model": "claude-opus-5-5",
               "connection": "api_credits"
             }
-          }
+          },
+          "attack_ms": null,
+          "defence_ms": null
         },
         {
           "round": {
@@ -5265,7 +5297,9 @@ export const samples = {
               "model": "claude-opus-5-5",
               "connection": "api_credits"
             }
-          }
+          },
+          "attack_ms": null,
+          "defence_ms": null
         },
         {
           "round": {
@@ -5331,7 +5365,9 @@ export const samples = {
               "model": "claude-opus-5-5",
               "connection": "api_credits"
             }
-          }
+          },
+          "attack_ms": null,
+          "defence_ms": null
         }
       ]
     },

@@ -3,6 +3,7 @@ import { useLocation } from "react-router";
 import { BuiltWith } from "./BuiltWith.tsx";
 import { CallToAction, HomeFooter } from "./CallToAction.tsx";
 import { FightDemo } from "./FightDemo.tsx";
+import { ATTACKS_ID, Attacks } from "./Attacks.tsx";
 import { GLOSSARY_ID, Glossary } from "./Glossary.tsx";
 import { Hero } from "./Hero.tsx";
 import { HowItWorks } from "./HowItWorks.tsx";
@@ -31,8 +32,10 @@ export function HomePage() {
 
   // The "Glossary" link of the sidebar opens `/#glossary`: scroll to it.
   useEffect(() => {
-    if (hash === `#${GLOSSARY_ID}`) {
-      document.getElementById(GLOSSARY_ID)?.scrollIntoView();
+    for (const id of [GLOSSARY_ID, ATTACKS_ID]) {
+      if (hash === `#${id}`) {
+        document.getElementById(id)?.scrollIntoView();
+      }
     }
   }, [hash]);
 
@@ -46,6 +49,7 @@ export function HomePage() {
         <StatsRow />
         <RoundSteps />
         <SecurityBlock />
+        <Attacks />
         <Glossary />
         <BuiltWith />
         <CallToAction />

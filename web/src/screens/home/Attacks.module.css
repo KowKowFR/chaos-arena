@@ -1,0 +1,68 @@
+/* « Attaques et parades »: one card per fault, three plain answers each. */
+.section {
+  margin-top: 96px;
+  scroll-margin-top: 80px;
+}
+
+.intro {
+  max-width: 72ch;
+  margin: 10px 0 0;
+  color: var(--mu);
+  font-size: 15px;
+}
+
+.list {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 12px;
+  margin: 24px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.entry {
+  padding: 16px 18px;
+  border: 1px solid var(--bd);
+  border-radius: var(--radius-md);
+  background: var(--sf);
+}
+
+.name {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.rows {
+  margin: 8px 0 0;
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+.rows dt {
+  margin-top: 8px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--tx);
+}
+
+.rows dd {
+  margin: 2px 0 0;
+  color: var(--mu);
+}
+
+.rules {
+  max-width: 72ch;
+  margin: 16px 0 0;
+  padding: 10px 14px;
+  border-left: 3px solid var(--bd);
+  color: var(--mu);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+@media (min-width: 768px) {
+  .list {
+    grid-template-columns: 1fr 1fr;
+  }
+}

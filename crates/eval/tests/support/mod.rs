@@ -266,6 +266,8 @@ pub fn recovered_round(tournament: TournamentId) -> RoundSummary {
             totals(5, 9_900, 1_410, 2_400, 91_650),
         ),
         players: None,
+        attack_ms: None,
+        defence_ms: None,
     }
 }
 
@@ -299,6 +301,8 @@ pub fn lost_round(tournament: TournamentId) -> RoundSummary {
             totals(9, 18_000, 2_600, 3_400, 165_000),
         ),
         players: None,
+        attack_ms: None,
+        defence_ms: None,
     }
 }
 
@@ -315,6 +319,8 @@ pub fn open_timed_out_round(tournament: TournamentId) -> RoundSummary {
         useless_actions: 0,
         usage: UsageBySide::default(),
         players: None,
+        attack_ms: None,
+        defence_ms: None,
     }
 }
 
@@ -334,6 +340,8 @@ pub fn running_round(tournament: TournamentId) -> RoundSummary {
             totals(2, 4_100, 520, 0, 34_000),
         ),
         players: None,
+        attack_ms: None,
+        defence_ms: None,
     }
 }
 
