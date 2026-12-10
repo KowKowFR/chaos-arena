@@ -3,6 +3,7 @@ import { Link } from "react-router";
 import { locale, messages } from "../../i18n/index.ts";
 import { replayPath } from "../../routing/paths.ts";
 import type { TournamentResults } from "../../types/index.ts";
+import { Badge } from "../../ui/Badge.tsx";
 import { Card } from "../../ui/Card.tsx";
 import { classNames } from "../../ui/classNames.ts";
 import { formatUsd } from "../../ui/format.ts";
@@ -327,7 +328,7 @@ function BestCell({
       <span className={styles.bestName}>
         <Who line={best} />
         {best.specialist && !best.tied && (
-          <span className={styles.specialist}>{t.specialities.specialist}</span>
+          <Badge tone="amber">{t.specialities.specialist}</Badge>
         )}
         {best.tied && <span className={styles.tag}>{t.specialities.tied}</span>}
       </span>
