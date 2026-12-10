@@ -11,6 +11,9 @@ pub const CURRENT_ROUND: &str = "/agents/rounds/current";
 /// `POST`: the usage of one model call.
 pub const USAGE: &str = "/agents/usage";
 
+/// `POST`: the Claude models the agents' API key can use.
+pub const MODELS: &str = "/agents/models";
+
 /// `GET`: what Red needs to choose its attack for `round`.
 #[must_use]
 pub fn briefing(round: RoundId) -> String {
@@ -43,7 +46,7 @@ pub fn text(round: RoundId) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{attack, briefing, diagnosis, text, tools, BASE, CURRENT_ROUND, USAGE};
+    use super::{attack, briefing, diagnosis, text, tools, BASE, CURRENT_ROUND, MODELS, USAGE};
     use crate::testing::round_id;
 
     #[test]
@@ -51,6 +54,7 @@ mod tests {
         assert_eq!(BASE, "/agents");
         assert_eq!(CURRENT_ROUND, "/agents/rounds/current");
         assert_eq!(USAGE, "/agents/usage");
+        assert_eq!(MODELS, "/agents/models");
     }
 
     #[test]

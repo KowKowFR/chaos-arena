@@ -5,8 +5,8 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use common::agent_api::{
-    paths, AttackResponse, CurrentRound, Cursor, ErrorBody, IdempotencyKey, RedBriefing, TextAck,
-    TextChunk, ToolRequest, ToolResponse, AFTER_PARAM, AUTHORIZATION_SCHEME,
+    paths, AttackResponse, CurrentRound, Cursor, ErrorBody, IdempotencyKey, OfferedModels,
+    RedBriefing, TextAck, TextChunk, ToolRequest, ToolResponse, AFTER_PARAM, AUTHORIZATION_SCHEME,
     IDEMPOTENCY_KEY_HEADER, WAIT_MS_PARAM,
 };
 use common::{Attack, Diagnosis, LlmUsage, RoundId};
@@ -317,6 +317,18 @@ impl HttpReferee {
             retry: RetryPolicy::default(),
             timeout: DEFAULT_TIMEOUT,
         }
+    }
+
+    /// The Claude models the agents' API key can use:
+    /// `POST /agents/models`. Either side, at any time; the list replaces
+    /// the one the referee holds, so sending it again is harmless.
+    ///
+    /// Not a method of [`Referee`]: it is no part of playing a round, and
+    /// only the process that lists the models sends it.
+    pub async fn offer_models(&self, models: &OfferedModels) -> Result<(), RefereeError> {
+        self.send(self.post(paths::MODELS, None, models)?)
+            .await
+            .map(|_| ())
     }
 
     fn get(&self, path: &str, query: &[(&str, String)], extra_wait: Duration) -> Call {

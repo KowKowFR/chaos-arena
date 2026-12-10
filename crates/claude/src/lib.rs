@@ -5,6 +5,8 @@
 //! retries 429, 5xx and transient transport errors as its [`RetryPolicy`]
 //! says, and returns a typed [`MessagesResponse`] or an [`Error`].
 //! [`Client::stream_message`] does the same with a streamed response.
+//! [`Client::list_models`] reads every page of `GET /v1/models`: the models
+//! the key can use, as [`ModelEntry`] values.
 //!
 //! The base URL and the API key are constructor inputs: the binary reads the
 //! key from its environment and passes it in, tests point the client at a
@@ -181,6 +183,7 @@ mod client;
 mod conversation;
 mod error;
 mod events;
+mod models;
 mod retry;
 mod sse;
 mod stream;
@@ -192,6 +195,7 @@ pub use client::{Client, ClientBuilder, API_VERSION, DEFAULT_BASE_URL, DEFAULT_T
 pub use conversation::{NextStep, ToolResultsError, Truncation};
 pub use error::{Error, StreamError, StreamErrorKind};
 pub use events::{ContentDelta, StreamEvent};
+pub use models::{ModelEntry, MODELS_PAGE_LIMIT};
 pub use retry::{RetryPolicy, Sleeper, TokioSleeper};
 pub use sse::{SseDecoder, SseEvent};
 pub use stream::MessageStream;

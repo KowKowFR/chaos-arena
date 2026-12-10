@@ -1,6 +1,8 @@
 //! [`Llm`] over the Claude Messages API, for the four models of the roadmap.
 
+use std::collections::HashSet;
 use std::fmt;
+use std::sync::{Mutex, OnceLock, PoisonError};
 use std::time::Instant;
 
 use ::claude::{
@@ -30,6 +32,11 @@ pub enum ClaudeModel {
     Haiku55,
     /// `claude-fable-5-2`.
     Fable52,
+    /// Another Claude model, by its identifier: one the API offers that is
+    /// not in this list, such as a model released after this build. The
+    /// referee adds such models to its catalogue when the agents discover
+    /// them (`model_discovery`), so a tournament can name one.
+    Discovered(&'static str),
 }
 
 impl ClaudeModel {
@@ -44,14 +51,19 @@ impl ClaudeModel {
             Self::Sonnet55 => "claude-sonnet-5-5",
             Self::Haiku55 => "claude-haiku-5-5",
             Self::Fable52 => "claude-fable-5-2",
+            Self::Discovered(id) => id,
         }
     }
 
-    /// The model with this identifier, `None` when it is not one of the
-    /// list. The identifier must match exactly.
+    /// The model with this identifier: one of the list when it matches one
+    /// exactly, else [`ClaudeModel::Discovered`] for an identifier shaped
+    /// like a Claude model's ([`is_claude_model_id`]), else `None`.
     #[must_use]
     pub fn from_id(id: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|model| model.id() == id)
+        Self::ALL
+            .into_iter()
+            .find(|model| model.id() == id)
+            .or_else(|| is_claude_model_id(id).then(|| Self::Discovered(intern(id))))
     }
 
     /// Whether the model writes progress updates that
@@ -59,9 +71,51 @@ impl ClaudeModel {
     /// `claude-opus-5-5`, `claude-sonnet-5-5` and `claude-fable-5-2`, and
     /// not `claude-haiku-5-5`.
     #[must_use]
-    pub const fn supports_progress_updates(self) -> bool {
-        !matches!(self, Self::Haiku55)
+    pub fn supports_progress_updates(self) -> bool {
+        match self {
+            Self::Haiku55 => false,
+            // A newer model of the Haiku family is assumed to be like this
+            // one; any other is assumed to write them.
+            Self::Discovered(id) => !id.contains("haiku"),
+            _ => true,
+        }
     }
+}
+
+/// The longest identifier [`ClaudeModel::from_id`] takes for a model not
+/// in the list.
+const MAX_DISCOVERED_ID: usize = 200;
+
+/// Whether `id` is shaped like the identifier of a Claude model: `claude-`
+/// then lowercase letters, digits, `-` and `.`, at most
+/// [`MAX_DISCOVERED_ID`] bytes.
+#[must_use]
+pub fn is_claude_model_id(id: &str) -> bool {
+    id.len() <= MAX_DISCOVERED_ID
+        && id.strip_prefix("claude-").is_some_and(|rest| {
+            !rest.is_empty()
+                && rest
+                    .bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-' || b == b'.')
+        })
+}
+
+/// The identifier of a discovered model, kept for the life of the process:
+/// each distinct identifier is stored once, so a model played round after
+/// round costs nothing more. Identifiers are bounded by the catalogue the
+/// referee accepts.
+fn intern(id: &str) -> &'static str {
+    static IDS: OnceLock<Mutex<HashSet<&'static str>>> = OnceLock::new();
+    let mut ids = IDS
+        .get_or_init(Mutex::default)
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
+    if let Some(known) = ids.get(id) {
+        return known;
+    }
+    let leaked: &'static str = Box::leak(id.to_owned().into_boxed_str());
+    ids.insert(leaked);
+    leaked
 }
 
 impl fmt::Display for ClaudeModel {
@@ -417,6 +471,50 @@ fn stream_kind(kind: &StreamErrorKind) -> LlmErrorKind {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn a_claude_model_not_in_the_list_is_discovered() {
+        let model = ClaudeModel::from_id("claude-opus-6-0").unwrap();
+        assert_eq!(model, ClaudeModel::Discovered("claude-opus-6-0"));
+        assert_eq!(model.id(), "claude-opus-6-0");
+        assert_eq!(model.to_string(), "claude-opus-6-0");
+        // The same identifier is stored once.
+        let again = ClaudeModel::from_id("claude-opus-6-0").unwrap();
+        assert!(std::ptr::eq(model.id(), again.id()));
+        // A known identifier stays the known model.
+        assert_eq!(
+            ClaudeModel::from_id("claude-haiku-5-5"),
+            Some(ClaudeModel::Haiku55)
+        );
+    }
+
+    #[test]
+    fn only_identifiers_shaped_like_a_claude_model_are_taken() {
+        assert!(is_claude_model_id("claude-sonnet-6-1"));
+        assert!(is_claude_model_id("claude-haiku-5-5.1"));
+        for id in [
+            "llama3.3",
+            "claude-",
+            "CLAUDE-OPUS-6",
+            "claude-opus 6",
+            "claude-opus-6\n",
+        ] {
+            assert!(!is_claude_model_id(id), "{id}");
+            assert_eq!(ClaudeModel::from_id(id), None, "{id}");
+        }
+        assert!(!is_claude_model_id(&format!("claude-{}", "a".repeat(200))));
+    }
+
+    #[test]
+    fn a_discovered_haiku_is_assumed_to_write_no_progress_updates() {
+        assert!(!ClaudeModel::from_id("claude-haiku-6-0")
+            .unwrap()
+            .supports_progress_updates());
+        assert!(ClaudeModel::from_id("claude-opus-6-0")
+            .unwrap()
+            .supports_progress_updates());
+    }
+
     use ::claude::{ContentBlock, Message, Role, ToolDefinition, ToolUseBlock, DEFAULT_BASE_URL};
     use serde_json::{json, Value};
 
@@ -461,7 +559,10 @@ mod tests {
             assert_eq!(ClaudeModel::from_id(model.id()), Some(model));
             assert_eq!(model.to_string(), model.id());
         }
-        assert_eq!(ClaudeModel::from_id("claude-opus-5"), None);
+        assert_eq!(
+            ClaudeModel::from_id("claude-opus-5"),
+            Some(ClaudeModel::Discovered("claude-opus-5"))
+        );
         assert_eq!(ClaudeModel::from_id("Claude-Opus-5-5"), None);
         assert_eq!(ClaudeModel::from_id(""), None);
     }

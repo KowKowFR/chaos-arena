@@ -542,6 +542,42 @@ async fn usage_is_posted_with_the_key_of_the_model_call_and_has_no_answer_body()
 }
 
 #[tokio::test]
+async fn models_are_posted_without_an_idempotency_key() {
+    let server = MockServer::start().await;
+    always(
+        &server,
+        "POST",
+        "/agents/models",
+        ResponseTemplate::new(204),
+    )
+    .await;
+
+    client(&server.uri())
+        .offer_models(&common::agent_api::OfferedModels {
+            models: vec![common::agent_api::OfferedModel {
+                id: "claude-opus-6-0".to_owned(),
+                display_name: "Claude Opus 6".to_owned(),
+                created_at: Some("2027-02-01T00:00:00Z".parse().unwrap()),
+            }],
+        })
+        .await
+        .unwrap();
+
+    assert_post(
+        &only_request(&server).await,
+        "/agents/models",
+        None,
+        &json!({
+            "models": [{
+                "id": "claude-opus-6-0",
+                "display_name": "Claude Opus 6",
+                "created_at": "2027-02-01T00:00:00Z"
+            }]
+        }),
+    );
+}
+
+#[tokio::test]
 async fn endpoints_follow_a_base_url_with_a_path() {
     let server = MockServer::start().await;
     always(

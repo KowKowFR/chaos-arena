@@ -17,6 +17,7 @@
 //! | `POST /agents/rounds/{id}/diagnosis` | `diagnosis` |
 //! | `POST /agents/rounds/{id}/text` | `text` |
 //! | `POST /agents/usage` | `usage` |
+//! | `POST /agents/models` | `models` |
 //!
 //! To add an endpoint: create `routes/agents/<name>.rs` with a
 //! `pub(super) fn router() -> Router<AppState>` whose paths are relative to
@@ -46,6 +47,7 @@ mod attack;
 mod briefing;
 mod current;
 mod diagnosis;
+mod models;
 mod text;
 mod tools;
 mod usage;
@@ -59,6 +61,7 @@ pub(super) fn router() -> Router<AppState> {
         .merge(tools::router())
         .merge(text::router())
         .merge(usage::router())
+        .merge(models::router())
 }
 
 /// An error of the agent API: a code of the contract and a message for

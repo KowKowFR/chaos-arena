@@ -1,4 +1,4 @@
-//! HTTP client for `POST /v1/messages`.
+//! HTTP client for `POST /v1/messages` and `GET /v1/models`.
 
 use std::fmt;
 use std::future::Future;
@@ -11,6 +11,7 @@ use serde::Serialize;
 use serde_json::Value;
 
 use crate::error::{Error, StreamError};
+use crate::models::{ModelEntry, ModelsPage, MODELS_PAGE_LIMIT};
 use crate::retry::{
     is_retryable_status, parse_retry_after, parse_should_retry, random_unit, RetryPolicy, Sleeper,
     TokioSleeper,
@@ -28,6 +29,7 @@ pub const API_VERSION: &str = "2026-10-21";
 pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(600);
 
 const MESSAGES_PATH: &str = "/v1/messages";
+const MODELS_PATH: &str = "/v1/models";
 const API_KEY_HEADER: &str = "x-api-key";
 const API_VERSION_HEADER: &str = "anthropic-version";
 const BETA_HEADER: &str = "anthropic-beta";
@@ -109,7 +111,8 @@ impl ClientBuilder {
     /// `https` URL, or when the API key is empty or cannot be sent as a
     /// header value.
     pub fn build(self) -> Result<Client, Error> {
-        let endpoint = messages_endpoint(&self.base_url)?;
+        let endpoint = api_endpoint(&self.base_url, MESSAGES_PATH)?;
+        let models_endpoint = api_endpoint(&self.base_url, MODELS_PATH)?;
 
         if self.api_key.0.is_empty() {
             return Err(Error::Config("the API key is empty".to_owned()));
@@ -144,14 +147,15 @@ impl ClientBuilder {
             stream_http,
             stream_idle_timeout,
             endpoint,
+            models_endpoint,
             retry: self.retry,
             sleeper: self.sleeper,
         })
     }
 }
 
-/// Resolves the Messages endpoint under `base_url`.
-fn messages_endpoint(base_url: &str) -> Result<Url, Error> {
+/// Resolves the endpoint at `path` (`/v1/...`) under `base_url`.
+fn api_endpoint(base_url: &str, path: &str) -> Result<Url, Error> {
     let mut url = Url::parse(base_url)
         .map_err(|error| Error::Config(format!("invalid base URL `{base_url}`: {error}")))?;
     if !matches!(url.scheme(), "http" | "https") {
@@ -159,7 +163,7 @@ fn messages_endpoint(base_url: &str) -> Result<Url, Error> {
             "invalid base URL `{base_url}`: the scheme must be http or https"
         )));
     }
-    let path = format!("{}{MESSAGES_PATH}", url.path().trim_end_matches('/'));
+    let path = format!("{}{path}", url.path().trim_end_matches('/'));
     url.set_path(&path);
     url.set_query(None);
     url.set_fragment(None);
@@ -183,6 +187,7 @@ pub struct Client {
     stream_http: reqwest::Client,
     stream_idle_timeout: Duration,
     endpoint: Url,
+    models_endpoint: Url,
     retry: RetryPolicy,
     sleeper: Arc<dyn Sleeper>,
 }
@@ -279,6 +284,48 @@ impl Client {
             .await
     }
 
+    /// Lists the models the key can use: `GET /v1/models`, every page.
+    ///
+    /// The pages are read [`MODELS_PAGE_LIMIT`] models at a time, each one
+    /// after the last id of the previous one, until the API says there is no
+    /// more. The models come in the order of the API, the most recent first.
+    /// Each page is retried as the [`RetryPolicy`] says; a page that fails
+    /// for good fails the whole list.
+    pub async fn list_models(&self) -> Result<Vec<ModelEntry>, Error> {
+        let mut models = Vec::new();
+        let mut after: Option<String> = None;
+        loop {
+            let url = models_page_url(&self.models_endpoint, after.as_deref());
+            let page = self.with_retries(|| self.models_page(url.clone())).await?;
+            let last = page
+                .last_id
+                .clone()
+                .or_else(|| page.data.last().map(|model| model.id.clone()));
+            models.extend(page.data);
+            match last {
+                // A cursor that does not move would loop for ever.
+                Some(last) if page.has_more && after.as_deref() != Some(last.as_str()) => {
+                    after = Some(last);
+                }
+                _ => return Ok(models),
+            }
+        }
+    }
+
+    /// One HTTP attempt of a page of `GET /v1/models`.
+    async fn models_page(&self, url: Url) -> Result<ModelsPage, Box<Failure>> {
+        let response = self.send(self.http.get(url)).await?;
+        let status = response.status().as_u16();
+        let bytes = response.bytes().await.map_err(Failure::transport)?;
+
+        serde_json::from_slice(&bytes).map_err(|source| {
+            Box::new(Failure {
+                kind: FailureKind::Decode { status, source },
+                retryable: false,
+            })
+        })
+    }
+
     /// Runs `attempt` until it succeeds, fails for good or runs out of
     /// attempts, waiting between attempts as the retry policy says.
     async fn with_retries<T, F, Fut>(&self, mut attempt_once: F) -> Result<T, Error>
@@ -323,7 +370,7 @@ impl Client {
         body: Vec<u8>,
         betas: &[&'static str],
     ) -> Result<MessagesResponse, Box<Failure>> {
-        let response = self.send(&self.http, body, betas).await?;
+        let response = self.send(self.post(&self.http, body, betas)).await?;
         let status = response.status().as_u16();
         let bytes = response.bytes().await.map_err(Failure::transport)?;
 
@@ -341,7 +388,7 @@ impl Client {
         body: Vec<u8>,
         betas: &[&'static str],
     ) -> Result<MessageStream, Box<Failure>> {
-        let response = self.send(&self.stream_http, body, betas).await?;
+        let response = self.send(self.post(&self.stream_http, body, betas)).await?;
         let mut stream = MessageStream::new(response, self.stream_idle_timeout);
         match stream.start().await {
             Ok(()) => Ok(stream),
@@ -352,18 +399,28 @@ impl Client {
         }
     }
 
-    /// Sends the body and returns the response when its status is a success;
-    /// an error status is read and returned as the failure it describes.
-    async fn send(
+    /// A `POST /v1/messages` of `body` on `http`.
+    fn post(
         &self,
         http: &reqwest::Client,
         body: Vec<u8>,
         betas: &[&'static str],
-    ) -> Result<reqwest::Response, Box<Failure>> {
-        let mut request = http.post(self.endpoint.clone()).body(body);
-        if !betas.is_empty() {
-            request = request.header(BETA_HEADER, betas.join(","));
+    ) -> reqwest::RequestBuilder {
+        let request = http.post(self.endpoint.clone()).body(body);
+        if betas.is_empty() {
+            request
+        } else {
+            request.header(BETA_HEADER, betas.join(","))
         }
+    }
+
+    /// Sends the request and returns the response when its status is a
+    /// success; an error status is read and returned as the failure it
+    /// describes.
+    async fn send(
+        &self,
+        request: reqwest::RequestBuilder,
+    ) -> Result<reqwest::Response, Box<Failure>> {
         let response = request.send().await.map_err(Failure::transport)?;
         if response.status().is_success() {
             return Ok(response);
@@ -391,6 +448,20 @@ impl Client {
             retryable,
         }))
     }
+}
+
+/// The URL of one page of `GET /v1/models`: [`MODELS_PAGE_LIMIT`] models,
+/// after the model `after` when it is not the first page.
+fn models_page_url(endpoint: &Url, after: Option<&str>) -> Url {
+    let mut url = endpoint.clone();
+    {
+        let mut query = url.query_pairs_mut();
+        query.append_pair("limit", &MODELS_PAGE_LIMIT.to_string());
+        if let Some(after) = after {
+            query.append_pair("after_id", after);
+        }
+    }
+    url
 }
 
 fn header_str<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
@@ -584,8 +655,25 @@ mod tests {
             ),
         ];
         for (base_url, endpoint) in cases {
-            assert_eq!(messages_endpoint(base_url).unwrap().as_str(), endpoint);
+            assert_eq!(
+                api_endpoint(base_url, MESSAGES_PATH).unwrap().as_str(),
+                endpoint
+            );
         }
+    }
+
+    #[test]
+    fn models_pages_ask_for_the_limit_after_the_last_model_seen() {
+        let endpoint = api_endpoint("http://gateway.local/claude/", MODELS_PATH).unwrap();
+
+        assert_eq!(
+            models_page_url(&endpoint, None).as_str(),
+            "http://gateway.local/claude/v1/models?limit=100"
+        );
+        assert_eq!(
+            models_page_url(&endpoint, Some("claude-opus-5-5")).as_str(),
+            "http://gateway.local/claude/v1/models?limit=100&after_id=claude-opus-5-5"
+        );
     }
 
     #[test]

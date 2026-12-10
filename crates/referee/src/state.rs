@@ -7,6 +7,7 @@ use sqlx::PgPool;
 use crate::bus::EventBus;
 use crate::config::Config;
 use crate::engine::Engine;
+use crate::models::DiscoveredModels;
 
 /// What handlers can reach through `axum::extract::State<AppState>`.
 ///
@@ -31,6 +32,10 @@ pub struct AppState {
     /// agents' requests and the creation of a tournament go to. Clones are
     /// the same engine.
     pub engine: Engine,
+    /// The Claude models the agents discovered (`POST /agents/models`),
+    /// from which the model catalogue is built
+    /// ([`DiscoveredModels::catalogue`]). Starts empty; clones share it.
+    pub models: DiscoveredModels,
 }
 
 impl AppState {
@@ -44,6 +49,7 @@ impl AppState {
             db,
             events,
             engine,
+            models: DiscoveredModels::default(),
         }
     }
 }
@@ -72,6 +78,22 @@ mod tests {
         let clone = state.clone();
 
         assert!(Arc::ptr_eq(&state.config, &clone.config));
+    }
+
+    #[tokio::test]
+    async fn clones_share_the_discovered_models() {
+        let state = test_support::state();
+
+        state
+            .clone()
+            .models
+            .replace(vec![common::agent_api::OfferedModel {
+                id: "claude-opus-6-0".to_owned(),
+                display_name: "Claude Opus 6".to_owned(),
+                created_at: None,
+            }]);
+
+        assert_eq!(state.models.get().len(), 1);
     }
 
     #[tokio::test]

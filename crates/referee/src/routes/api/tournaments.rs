@@ -25,7 +25,6 @@ use common::TournamentId;
 
 use super::error::ReadApiError;
 use crate::engine::{self, CreateError, StopError};
-use crate::models;
 use crate::state::AppState;
 
 pub(super) fn router() -> Router<AppState> {
@@ -87,7 +86,7 @@ pub(super) async fn create(
 
     let mut problems = config.problems();
     if problems.is_empty() {
-        problems = models::catalogue().problems(&config);
+        problems = state.models.catalogue().problems(&config);
     }
     if !problems.is_empty() {
         return Err(ReadApiError::new(
@@ -369,5 +368,30 @@ mod tests {
             body["error"]["message"],
             "red.model `gpt-7` is not a model of the catalogue"
         );
+    }
+
+    #[tokio::test]
+    async fn a_model_the_agents_discovered_can_play() {
+        let body = r#"{ "red": { "kind": "ai", "model": "claude-opus-6-0" }, "blue": { "kind": "runbook" } }"#;
+        let (status, answer, _) = post(body).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{answer}");
+
+        let state = state_with(EventBus::in_memory().0);
+        state.models.replace(vec![common::agent_api::OfferedModel {
+            id: "claude-opus-6-0".to_owned(),
+            display_name: "Claude Opus 6".to_owned(),
+            created_at: None,
+        }]);
+        let (status, answer) = send(
+            crate::app(state),
+            Method::POST,
+            "/api/tournaments",
+            &[("content-type", "application/json")],
+            body,
+        )
+        .await;
+
+        assert_eq!(status, StatusCode::CREATED, "{answer}");
+        assert_eq!(answer["config"]["red"]["model"], "claude-opus-6-0");
     }
 }

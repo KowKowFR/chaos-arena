@@ -839,13 +839,13 @@ mod tests {
 
     #[test]
     fn a_model_that_cannot_be_played_stops_the_process_and_names_its_variable() {
-        let unknown = load(&with(pod("red"), &[(RED_MODEL_VAR, "claude-opus-5")])).unwrap_err();
+        let unknown = load(&with(pod("red"), &[(RED_MODEL_VAR, "gpt-5")])).unwrap_err();
         let ConfigError::Model { name, reason } = &unknown else {
             panic!("expected a model error, got {unknown:?}");
         };
         assert_eq!(*name, RED_MODEL_VAR);
         assert!(
-            reason.starts_with("`claude-opus-5` is not a model of the `api_credits` connection"),
+            reason.starts_with("`gpt-5` is not a model of the `api_credits` connection"),
             "{reason}"
         );
 

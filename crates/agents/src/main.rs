@@ -8,6 +8,7 @@ use std::future::Future;
 use std::process::ExitCode;
 
 use agents::llm::Models;
+use agents::model_discovery;
 use agents::process::config::log_config;
 use agents::process::{
     supervise, AgentConfig, Config, ConfigError, SideAgent, SERVICE, USAGE_FLUSH_TIMEOUT,
@@ -59,6 +60,7 @@ async fn play(config: Config) -> anyhow::Result<()> {
         .context("cannot build the referee client")?;
     let usage = UsageReporter::start(referee.clone(), prices, ReporterOptions::default())
         .context("cannot start the usage reporter")?;
+    let discovery = start_model_discovery(&config, &referee)?;
     log_start(&config);
 
     let supervised = supervise(
@@ -73,6 +75,9 @@ async fn play(config: Config) -> anyhow::Result<()> {
     )
     .await;
 
+    if let Some(discovery) = discovery {
+        discovery.abort();
+    }
     let summary = usage.shutdown(USAGE_FLUSH_TIMEOUT).await;
     supervised?;
     tracing::info!(
@@ -84,6 +89,33 @@ async fn play(config: Config) -> anyhow::Result<()> {
         "agents stopped"
     );
     Ok(())
+}
+
+/// Starts listing the Claude models for the referee's catalogue
+/// (`agents::model_discovery`), when the process has a key of the Claude
+/// API. A key the client cannot use is left to the rounds, which report it;
+/// only an invalid interval stops the start.
+fn start_model_discovery(
+    config: &Config,
+    referee: &HttpReferee,
+) -> anyhow::Result<Option<tokio::task::JoinHandle<()>>> {
+    let every = model_discovery::refresh_interval(|name| std::env::var(name).ok())
+        .context("invalid model refresh interval")?;
+    match config.llm.claude_client() {
+        None => {
+            tracing::info!("no key of the Claude API: the Claude models are not listed");
+            Ok(None)
+        }
+        Some(Err(error)) => {
+            tracing::warn!(%error, "the Claude models cannot be listed");
+            Ok(None)
+        }
+        Some(Ok(client)) => Ok(Some(tokio::spawn(model_discovery::run(
+            client,
+            referee.clone(),
+            every,
+        )))),
+    }
 }
 
 /// The settings of the process that are safe to show, once, so that a run

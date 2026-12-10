@@ -31,6 +31,7 @@ Where the roadmap does not decide something, this document does not either: see 
 | `POST /agents/rounds/{id}/diagnosis` | Blue | `in_progress` | `Diagnosis` | `200` `ToolResponse` | the same, and `wrong_side` |
 | `POST /agents/rounds/{id}/text` | Red, Blue | any but `finished` | `TextChunk` | `200` `TextAck` | `invalid_request`, `unauthorized`, `round_not_found`, `round_finished` |
 | `POST /agents/usage` | Red, Blue | any, `finished` included | `LlmUsage` | `204`, no body | `invalid_request`, `unauthorized`, `wrong_side`, `round_not_found`, `idempotency_key_reused` |
+| `POST /agents/models` | Red, Blue | any, also with no round | `OfferedModels` | `204`, no body | `invalid_request`, `unauthorized` |
 
 Any endpoint can also answer `internal` (500), and an unknown path or method gets the existing `not_found` (404) and `method_not_allowed` (405).
 
@@ -375,6 +376,20 @@ A report reaches the referee after its round when the model call was still runni
 - emits its `llm.usage` event after the `round.finished` of that round, possibly while the next round is played. The event carries the round of the call in its envelope and in its payload; the live state of the web app already accounts usage to the round its payload names, and nothing of the game depends on usage;
 - counts it in the month it was received (`llm_calls.created_at`), for `GET /api/usage?period=month`, which is about the calls the referee received in the month.
 
+## `POST /agents/models`
+
+The Claude models the agents' key of the Claude API can use. The referee holds no such key, so it learns them from the agents and adds those it does not know to its model catalogue (`GET /api/models`, checked by `POST /api/tournaments`): a model Anthropic releases shows up on the New match screen without a release of the referee. Either side, at any time. The body is an `OfferedModels`; the response is `204` with no body.
+
+```json
+{ "models": [{ "id": "claude-opus-6-0", "display_name": "Claude Opus 6", "created_at": "2027-02-01T00:00:00Z" }] }
+```
+
+- **When**: an agent with a key (`ANTHROPIC_API_KEY`) lists the models of `GET /v1/models` of the Claude API, every page, when it starts and then every `MODEL_REFRESH_SECS` seconds (3,600, one hour, by default), and sends those whose id starts with `claude-`, in the order of the API (the most recent first). `created_at` is `null` when the date the API gave cannot be read. Red and Blue both send it; they hold the same key, so their lists are the same. A listing or a sending that fails is logged at WARN and tried again at the next tick; it never stops the agent (`crates/agents/src/model_discovery.rs`).
+- **No idempotency key**: each list replaces the previous one whole, so sending it again changes nothing.
+- **What the referee keeps**: the last list, in memory. After a restart of the referee the catalogue is its known models alone until an agent sends the list again (at the latest after one interval, or at once when the agents restart).
+- **What is refused** (`400 invalid_request`, and the previous list is kept): a body that is not an `OfferedModels`, more than 1,000 models, an id that does not start with `claude-` or holds a space or a control character, a blank name or one with a control character, an id or a name longer than 200 characters.
+- **In the catalogue**: the known models of the referee keep their place, name and speed; a discovered model they do not list follows them, the most recent first, under its `display_name`, on `api_credits` and `claude_code_session`, with a speed guessed from its id (`opus` slow, `haiku` fast, anything else medium) and no cost estimate (`crates/referee/src/models.rs`).
+
 ## Errors
 
 | Code | Status | When |
@@ -524,6 +539,7 @@ The round engine (`crates/referee/src/engine/`) implements `GET /agents/rounds/c
 | Usage | Served by the engine like the other keyed requests, one at a time, without looking at the phase: the round must exist, then the key is looked up, then the record and its answer are stored together and the event is published | `engine/actor.rs` |
 | Usage reported after its round | Counted in the round it names, its event published after the end of that round; received in a month, counted in that month | `engine/actor.rs`, `db::llm_calls` |
 | Usage the database cannot hold | `400 invalid_request`, never `500`: a number above 2^63 − 1, a model name with U+0000 | `routes/agents/usage.rs` |
+| Discovered models | The last list of either side, in memory, replaced whole; merged into the catalogue after the known models | `routes/agents/models.rs`, `models.rs` |
 
 What each side can learn:
 
