@@ -8,7 +8,7 @@ What the referee serves, in `crates/referee/src/routes/api/`, with the logic in 
 
 | Endpoint | Status |
 | --- | --- |
-| `GET /api/models` | served: the static catalogue of `crates/referee/src/models.rs` |
+| `GET /api/models` | served: the catalogue of `crates/referee/src/models.rs`, its known models and the Claude models the agents discovered |
 | `POST /api/tournaments` | served by the round engine |
 | `POST /api/tournaments/{id}/stop` | served by the round engine |
 | `GET /api/tournaments/{id}/results` | served |
@@ -114,7 +114,7 @@ Everything the New match screen needs to build a configuration.
 - `default_config`: the configuration the screen starts from. The defaults of the design reach the UI from here and from nowhere else.
 - The two estimates are `null` when the referee has nothing to estimate from.
 
-The referee serves the catalogue `POST /api/tournaments` checks the players against (`crates/referee/src/models.rs`), so the screen never offers a model the referee refuses. It is static and provisional: the four Claude models of the New match screen and a local Llama 3.3; only the API credits are available (not the `claude -p` session, not Ollama); no estimate yet.
+The referee serves the catalogue `POST /api/tournaments` checks the players against (`crates/referee/src/models.rs`), so the screen never offers a model the referee refuses. It is provisional: the four Claude models of the New match screen and a local Llama 3.3, always listed first, then the Claude models the agents discovered with their key of the Claude API that the referee does not know (`POST /agents/models`, `docs/agent-api.md`), the most recent first, under the name the API gives them, with a speed guessed from their id; only the API credits are available (not the `claude -p` session, not Ollama); no estimate yet. A model Anthropic releases therefore shows up here within one refresh of the agents (six hours by default), without a release of the referee.
 
 Errors: none of its own.
 
@@ -171,7 +171,7 @@ Validation, in this order:
 
 1. The body must deserialize: otherwise `invalid_request`.
 2. `TournamentConfig::problems` (the rules of the table above): otherwise `invalid_config`.
-3. `ModelCatalogue::problems` (the model of each AI player is in the catalogue, is offered on its connection, and the connection is available): otherwise `invalid_config`. The referee's catalogue is static and provisional (`crates/referee/src/models.rs`): the four Claude models of the New match screen on the API credits; the `claude -p` session and local models are not available.
+3. `ModelCatalogue::problems` (the model of each AI player is in the catalogue, is offered on its connection, and the connection is available): otherwise `invalid_config`. The referee's catalogue is provisional (`crates/referee/src/models.rs`): the four Claude models of the New match screen and the Claude models the agents discovered, on the API credits; the `claude -p` session and local models are not available.
 4. The referee's own state: `tournament_running`, `series_full`.
 
 The message of an `invalid_config` lists every rule the step breaks, separated by `; `. The tournament starts at once: its first round opens as soon as the load generator of `arena` runs (within 3 minutes, or the tournament stops).
@@ -619,7 +619,7 @@ Each of these needs a decision. The contract models them so that the decision ch
 ### Catalogue
 
 29. **Estimates.** Where `round_cost_as_*_micro_usd` and `round_duration_estimate_ms` come from (a static table, the cost dry run M6-04, past tournaments) is not decided; they are `null` until then and the summary bar shows no estimate.
-30. **Speed and local models.** `speed` and the list of local models are static facts the referee must be given. The contract expects the catalogue to list a local model under the name its usage records carry (`llama3.3`), so that usage by model and efficiency by model agree; the New match screen currently uses a fixed `ollama` id.
+30. **Speed and local models.** `speed` and the list of local models are static facts the referee must be given; the speed of a Claude model the agents discovered is only guessed from its id (`opus` slow, `haiku` fast, anything else medium) until the referee lists it among its known models. The contract expects the catalogue to list a local model under the name its usage records carry (`llama3.3`), so that usage by model and efficiency by model agree; the New match screen currently uses a fixed `ollama` id.
 31. **One connection or one per side.** The design has a single connection control. The contract carries a connection on each AI player, so that a model is always paired with a way to reach it and two providers can face each other; the screen sends its single choice for both players. A model that its connection does not offer (a local model on `api_credits`) is an `invalid_config`, and the catalogue tells the screen which pairs exist. `claude_code_session` is in the design but not in M4-06, which only plans the Claude API and Ollama: the catalogue can report it as not available.
 
 ### Storage

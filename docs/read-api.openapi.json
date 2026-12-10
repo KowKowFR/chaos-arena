@@ -16,7 +16,7 @@
           "models"
         ],
         "summary": "The model catalogue.",
-        "description": "The models in the order the New match screen lists them, the three\nconnections with whether each is set up, the configuration the screen\nstarts from, and the per-round estimates (`null` until the referee has\nsomething to estimate them from).",
+        "description": "The models in the order the New match screen lists them (the known\nmodels, then the Claude models the agents discovered), the three\nconnections with whether each is set up, the configuration the screen\nstarts from, and the per-round estimates (`null` until the referee has\nsomething to estimate them from).",
         "operationId": "get_models",
         "responses": {
           "200": {
