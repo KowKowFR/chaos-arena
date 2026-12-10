@@ -382,3 +382,161 @@ export function defenceRanking(results: TournamentResults): DefenceLine[] {
       (a.detectionMedianMs ?? Infinity) - (b.detectionMedianMs ?? Infinity),
   );
 }
+
+// --- Specialities --------------------------------------------------------
+
+/** The best contender of one side on one technology. */
+export type Best = Contender & {
+  won: number;
+  played: number;
+  /** Defence: median detection; attack: `null`. */
+  detectionMedianMs: number | null;
+  /** Another contender has exactly the same record. */
+  tied: boolean;
+  /**
+   * The best of the technology is not the first of the overall ranking of
+   * its side: a specialist.
+   */
+  specialist: boolean;
+};
+
+/** One technology: a fault kind or a service, with its best of each side. */
+export type SpecialityRow = {
+  key: string;
+  rounds: number;
+  defence: Best | null;
+  attack: Best | null;
+};
+
+type Record_ = Contender & {
+  won: number;
+  played: number;
+  detectionMedianMs: number | null;
+};
+
+function bestOf(
+  records: Record_[],
+  compare: (a: Record_, b: Record_) => number,
+  leader: string | undefined,
+): Best | null {
+  const sorted = records
+    .filter((record) => !record.baseline && record.won > 0)
+    .sort(compare);
+  const [first, second] = sorted;
+  if (first === undefined) {
+    return null;
+  }
+  return {
+    ...first,
+    tied: second !== undefined && compare(first, second) === 0,
+    specialist: leader !== undefined && first.key !== leader,
+  };
+}
+
+const byRate = (a: Record_, b: Record_) => b.won / b.played - a.won / a.played;
+
+function defenceOf(rounds: readonly CountedRound[]): Record_[] {
+  return [...groupBy(rounds, "blue").values()].map(
+    ({ contender, rounds: own }) => ({
+      ...contender,
+      played: own.length,
+      won: own.filter((round) => round.winner === "blue").length,
+      detectionMedianMs: median(detections(own)),
+    }),
+  );
+}
+
+function attackOf(rounds: readonly CountedRound[]): Record_[] {
+  return [...groupBy(rounds, "red").values()].map(
+    ({ contender, rounds: own }) => ({
+      ...contender,
+      played: own.length,
+      won: own.filter((round) => round.winner === "red" && !isFallback(round))
+        .length,
+      detectionMedianMs: null,
+    }),
+  );
+}
+
+function rows(
+  rounds: readonly CountedRound[],
+  keyOf: (round: CountedRound) => string | null,
+  order: readonly string[],
+  leaders: { defence: string | undefined; attack: string | undefined },
+): SpecialityRow[] {
+  const groups = new Map<string, CountedRound[]>();
+  for (const round of rounds) {
+    const key = keyOf(round);
+    if (key !== null) {
+      groups.set(key, [...(groups.get(key) ?? []), round]);
+    }
+  }
+  return [...groups.entries()]
+    .sort(
+      ([a], [b]) =>
+        (order.indexOf(a) + 1 || Infinity) - (order.indexOf(b) + 1 || Infinity),
+    )
+    .map(([key, group]) => ({
+      key,
+      rounds: group.length,
+      defence: bestOf(
+        defenceOf(group),
+        (a, b) =>
+          byRate(a, b) ||
+          (a.detectionMedianMs ?? Infinity) -
+            (b.detectionMedianMs ?? Infinity) ||
+          b.played - a.played,
+        leaders.defence,
+      ),
+      attack: bestOf(
+        attackOf(group),
+        (a, b) => byRate(a, b) || b.played - a.played,
+        leaders.attack,
+      ),
+    }));
+}
+
+const FAULT_ORDER = [
+  "pod_kill",
+  "network_latency",
+  "packet_loss",
+  "http_error",
+  "cpu_stress",
+  "memory_stress",
+  "bad_config",
+  "scale_to_zero",
+];
+const SERVICE_ORDER = ["gateway", "tasks", "notifier"];
+
+/**
+ * The best model in defence and in attack on each technology: each fault
+ * kind, and each service attacked. Baselines are left out, and a model
+ * that won no round there is not a best: `null` when none did. A defender is best by the share of rounds won,
+ * then the fastest detection; an attacker by the share of rounds won with
+ * an attack of its own. `specialist` marks a best that is not the first
+ * model of the overall ranking of its side.
+ */
+export function specialities(results: TournamentResults): {
+  byFault: SpecialityRow[];
+  byService: SpecialityRow[];
+} {
+  const rounds = seriesRounds(results);
+  const leaders = {
+    defence: defenceRanking(results).find((line) => !line.baseline)?.key,
+    attack: attackRanking(results).find((line) => !line.baseline)?.key,
+  };
+  return {
+    byFault: rows(
+      rounds,
+      (round) => round.summary.attack?.kind ?? null,
+      FAULT_ORDER,
+      leaders,
+    ),
+    byService: rows(
+      rounds,
+      (round) => round.summary.attack?.target ?? null,
+      SERVICE_ORDER,
+      leaders,
+    ),
+  };
+}

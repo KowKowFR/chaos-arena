@@ -1290,6 +1290,32 @@ export const fr: Messages = {
         caption:
           "En Blue. Classé par la part de manches gagnées, puis par le moins de déclarations fausses, puis par la détection la plus rapide.",
       },
+      specialities: {
+        title: "Le meilleur par techno",
+        caption:
+          "Qui défend et attaque le mieux sur chaque type de panne et sur chaque service. Un spécialiste est le meilleur ici sans être premier au classement général.",
+        byFault: "Par type de panne",
+        byService: "Par service attaqué",
+        columns: {
+          what: "Techno",
+          defence: "Meilleur en défense",
+          attack: "Meilleur en attaque",
+        },
+        services: {
+          gateway: "gateway · proxy d'entrée",
+          tasks: "tasks · API et PostgreSQL",
+          notifier: "notifier · notifications",
+        },
+        rounds: (n: number) => (n === 1 ? "1 manche" : `${n} manches`),
+        defence: (won: number, played: number, detection: string | null) =>
+          `${won}/${played} gagnées` +
+          (detection === null ? "" : `, détection ${detection}`),
+        attack: (won: number, played: number) =>
+          `${won}/${played} gagnées avec sa propre attaque`,
+        tied: "à égalité",
+        specialist: "Spécialiste",
+        nobody: "Aucun modèle n'a gagné ici",
+      },
       columns: {
         rank: "Rang",
         who: "Modèle",

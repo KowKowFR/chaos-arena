@@ -1433,6 +1433,32 @@ export const en = {
         caption:
           "As Blue. Ranked by the share of rounds won, then by the fewest wrong declarations, then by the fastest detection.",
       },
+      specialities: {
+        title: "Best by technology",
+        caption:
+          "Who defends and attacks best on each kind of fault and on each service. A specialist is best here without being first overall.",
+        byFault: "By kind of fault",
+        byService: "By service attacked",
+        columns: {
+          what: "Technology",
+          defence: "Best defender",
+          attack: "Best attacker",
+        },
+        services: {
+          gateway: "gateway · entry proxy",
+          tasks: "tasks · API and PostgreSQL",
+          notifier: "notifier · notifications",
+        },
+        rounds: (n: number) => (n === 1 ? "1 round" : `${n} rounds`),
+        defence: (won: number, played: number, detection: string | null) =>
+          `${won}/${played} won` +
+          (detection === null ? "" : `, detection ${detection}`),
+        attack: (won: number, played: number) =>
+          `${won}/${played} won with its own attack`,
+        tied: "tied",
+        specialist: "Specialist",
+        nobody: "No model won here",
+      },
       columns: {
         rank: "Rank",
         who: "Model",

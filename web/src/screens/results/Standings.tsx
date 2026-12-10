@@ -3,6 +3,7 @@ import { Link } from "react-router";
 import { locale, messages } from "../../i18n/index.ts";
 import { replayPath } from "../../routing/paths.ts";
 import type { TournamentResults } from "../../types/index.ts";
+import { Badge } from "../../ui/Badge.tsx";
 import { Card } from "../../ui/Card.tsx";
 import { classNames } from "../../ui/classNames.ts";
 import { formatUsd } from "../../ui/format.ts";
@@ -16,7 +17,10 @@ import {
   type AttackLine,
   type Contender,
   type DefenceLine,
+  type Best,
   type Duel,
+  type SpecialityRow,
+  specialities,
 } from "./standings.ts";
 import styles from "./Standings.module.css";
 
@@ -309,6 +313,133 @@ const DEFENCE_COLUMNS: {
   },
 ];
 
+function BestCell({
+  best,
+  describe,
+}: {
+  best: Best | null;
+  describe: (best: Best) => string;
+}) {
+  if (best === null) {
+    return <span className={styles.muted}>{t.specialities.nobody}</span>;
+  }
+  return (
+    <div className={styles.best}>
+      <span className={styles.bestName}>
+        <Who line={best} />
+        {best.specialist && !best.tied && (
+          <Badge tone="amber">{t.specialities.specialist}</Badge>
+        )}
+        {best.tied && <span className={styles.tag}>{t.specialities.tied}</span>}
+      </span>
+      <span className={styles.bestWhy}>{describe(best)}</span>
+    </div>
+  );
+}
+
+function SpecialityTable({
+  title,
+  rows,
+  label,
+}: {
+  title: string;
+  rows: readonly SpecialityRow[];
+  label: (key: string) => string;
+}) {
+  const titleId = useId();
+  if (rows.length === 0) {
+    return null;
+  }
+  return (
+    <>
+      <h4 id={titleId} className={styles.subtitle}>
+        {title}
+      </h4>
+      <div
+        className={styles.scroll}
+        role="region"
+        aria-labelledby={titleId}
+        tabIndex={0}
+      >
+        <table className={styles.table} aria-labelledby={titleId}>
+          <thead>
+            <tr>
+              <th scope="col">{t.specialities.columns.what}</th>
+              <th scope="col">{t.specialities.columns.defence}</th>
+              <th scope="col">{t.specialities.columns.attack}</th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((row) => (
+              <tr key={row.key}>
+                <th scope="row">
+                  <span className={styles.techno}>{label(row.key)}</span>
+                  <span className={styles.bestWhy}>
+                    {t.specialities.rounds(row.rounds)}
+                  </span>
+                </th>
+                <td>
+                  <BestCell
+                    best={row.defence}
+                    describe={(best) =>
+                      t.specialities.defence(
+                        best.won,
+                        best.played,
+                        best.detectionMedianMs === null
+                          ? null
+                          : formatDuration(best.detectionMedianMs),
+                      )
+                    }
+                  />
+                </td>
+                <td>
+                  <BestCell
+                    best={row.attack}
+                    describe={(best) =>
+                      t.specialities.attack(best.won, best.played)
+                    }
+                  />
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </>
+  );
+}
+
+function Specialities({ results }: { results: TournamentResults }) {
+  const titleId = useId();
+  const { byFault, byService } = useMemo(
+    () => specialities(results),
+    [results],
+  );
+  if (byFault.length === 0 && byService.length === 0) {
+    return null;
+  }
+  const faults: Readonly<Record<string, string>> = messages.results.faults;
+  const services: Readonly<Record<string, string>> = t.specialities.services;
+  return (
+    <Card as="section" aria-labelledby={titleId} className={styles.card}>
+      <h3 id={titleId} className={styles.title}>
+        {t.specialities.title}
+      </h3>
+      <p className={styles.caption}>{t.specialities.caption}</p>
+      <SpecialityTable
+        title={t.specialities.byFault}
+        rows={byFault}
+        label={(key) => faults[key] ?? key}
+      />
+      <SpecialityTable
+        title={t.specialities.byService}
+        rows={byService}
+        label={(key) => services[key] ?? key}
+      />
+    </Card>
+  );
+}
+
 interface StandingsProps {
   results: TournamentResults;
   className?: string;
@@ -357,6 +488,7 @@ export function Standings({ results, className }: StandingsProps) {
           />
         )}
       </div>
+      <Specialities results={results} />
     </section>
   );
 }
