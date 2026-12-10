@@ -31,6 +31,9 @@ pub struct Config {
     /// Total time allowed for one upstream call, from connecting to reading
     /// the last byte of the response body.
     pub upstream_timeout: Duration,
+    /// `TASKS_PEERS`: `host:port` of every copy of `tasks`, when the gateway
+    /// calls them one by one (a preventive defence, see [`crate::peers`]).
+    pub tasks_peers: Option<String>,
     /// Time allowed for the `tasks` service to answer the readiness check:
     /// `READINESS_TIMEOUT_MS`, 1000 when the variable is not set.
     pub readiness_timeout: Duration,
@@ -107,6 +110,8 @@ impl Config {
             listen_addr,
             tasks_url,
             upstream_timeout,
+            tasks_peers: var(crate::peers::TASKS_PEERS_VAR)
+                .filter(|value| !value.trim().is_empty()),
             readiness_timeout,
             log: log_config(&var)?,
         })

@@ -32,7 +32,11 @@ fn main() -> ExitCode {
 #[tokio::main]
 async fn run(config: Result<Config, ConfigError>) -> anyhow::Result<()> {
     let config = config.context("invalid configuration")?;
-    let tasks = TasksClient::new(config.tasks_url.clone(), config.upstream_timeout)?;
+    let mut tasks = TasksClient::new(config.tasks_url.clone(), config.upstream_timeout)?;
+    if let Some(host_port) = config.tasks_peers.clone() {
+        tracing::info!(%host_port, "the copies of tasks are called one by one");
+        tasks = tasks.with_peers(gateway::peers::PeerPool::start(host_port));
+    }
 
     let listener = TcpListener::bind(config.listen_addr)
         .await

@@ -33,6 +33,7 @@
 //! - Any other path is answered with `404 Not Found` by the gateway.
 
 mod config;
+pub mod peers;
 mod proxy;
 
 use std::sync::Arc;

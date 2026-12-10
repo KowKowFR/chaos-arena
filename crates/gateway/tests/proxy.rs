@@ -860,3 +860,58 @@ async fn an_upstream_failure_is_logged_with_the_request_id() {
     // The query string of a request never reaches the logs.
     assert!(!output.lines().join("\n").contains("hidden"));
 }
+
+/// The gateway in front of the copies `peers` of `tasks`, called one by one.
+fn gateway_with_peers(peers: &[&Upstream]) -> Router {
+    let pool = Arc::new(gateway::peers::PeerPool::default());
+    pool.set_peers(peers.iter().map(|peer| peer.addr).collect());
+    let tasks = TasksClient::new(
+        peers[0].url().parse().unwrap(),
+        Duration::from_millis(2_000),
+    )
+    .unwrap()
+    .with_peers(pool);
+    app(tasks, Duration::from_millis(1_000))
+}
+
+#[tokio::test]
+async fn with_peers_a_failing_copy_is_set_aside_and_the_other_answers() {
+    let broken = Upstream::start(Reply::json(StatusCode::INTERNAL_SERVER_ERROR, "{}")).await;
+    let healthy = Upstream::start(Reply::json(StatusCode::OK, "[]")).await;
+    let router = gateway_with_peers(&[&broken, &healthy]);
+
+    for _ in 0..6 {
+        let response = router
+            .clone()
+            .oneshot(request(Method::GET, "/api/tasks"))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+    }
+    // Tried once, then left aside.
+    assert_eq!(broken.request_count(), 1);
+    assert_eq!(healthy.request_count(), 6);
+}
+
+#[tokio::test]
+async fn with_peers_a_slow_copy_is_given_up_quickly() {
+    let slow =
+        Upstream::start(Reply::json(StatusCode::OK, "[]").after(Duration::from_secs(5))).await;
+    let healthy = Upstream::start(Reply::json(StatusCode::OK, "[]")).await;
+    let router = gateway_with_peers(&[&slow, &healthy]);
+
+    let started = Instant::now();
+    for _ in 0..4 {
+        let response = router
+            .clone()
+            .oneshot(request(Method::GET, "/api/tasks"))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+    }
+    assert!(
+        started.elapsed() < Duration::from_secs(2),
+        "{:?}",
+        started.elapsed()
+    );
+}

@@ -6,7 +6,8 @@
 //! complete upstream answer exists: 504 on a timeout, 502 on any other failure.
 
 use std::error::Error as StdError;
-use std::time::Duration;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
 use axum::body::{Body, Bytes};
@@ -18,6 +19,8 @@ use axum::Json;
 use observability::{CheckError, ReadinessCheck, HEALTH_PATH};
 use reqwest::Url;
 use serde_json::json;
+
+use crate::peers::{self, PeerPool};
 
 /// Headers that describe one connection and never travel through a proxy
 /// (RFC 9110, section 7.6.1).
@@ -43,6 +46,8 @@ pub struct TasksClient {
     http: reqwest::Client,
     base_url: Url,
     timeout: Duration,
+    /// The copies of `tasks`, when the gateway calls them one by one.
+    peers: Option<Arc<PeerPool>>,
 }
 
 /// Answer of the `tasks` service, read completely.
@@ -93,7 +98,16 @@ impl TasksClient {
             http,
             base_url,
             timeout,
+            peers: None,
         })
+    }
+
+    /// Calls the copies of `peers` one by one instead of the `tasks`
+    /// service (see [`crate::peers`]).
+    #[must_use]
+    pub fn with_peers(mut self, peers: Arc<PeerPool>) -> Self {
+        self.peers = Some(peers);
+        self
     }
 
     async fn forward(
@@ -108,11 +122,69 @@ impl TasksClient {
         headers.remove(HOST);
         headers.remove(CONTENT_LENGTH);
 
+        let candidates = self
+            .peers
+            .as_ref()
+            .map(|peers| peers.candidates(Instant::now()))
+            .unwrap_or_default();
+        if candidates.is_empty() {
+            let url = target_url(&self.base_url, uri);
+            return self.send(method, url, headers, body, self.timeout).await;
+        }
+
+        // One copy after the other: a failing copy is set aside and the
+        // next one gets the request.
+        let attempt_timeout = self.timeout.min(peers::ATTEMPT_TIMEOUT);
+        let mut last: Option<Result<UpstreamResponse, ForwardError>> = None;
+        for peer in candidates {
+            let Ok(base) = Url::parse(&format!("http://{peer}")) else {
+                continue;
+            };
+            let url = target_url(&base, uri);
+            let result = self
+                .send(
+                    method.clone(),
+                    url,
+                    headers.clone(),
+                    body.clone(),
+                    attempt_timeout,
+                )
+                .await;
+            let failed = match &result {
+                Ok(upstream) => upstream.status.is_server_error(),
+                Err(_) => true,
+            };
+            if !failed {
+                return result;
+            }
+            if let Some(peers) = &self.peers {
+                peers.eject(peer, Instant::now());
+            }
+            last = Some(result);
+        }
+        match last {
+            Some(result) => result,
+            None => {
+                let url = target_url(&self.base_url, uri);
+                self.send(method, url, headers, body, self.timeout).await
+            }
+        }
+    }
+
+    async fn send(
+        &self,
+        method: Method,
+        url: Url,
+        headers: HeaderMap,
+        body: Bytes,
+        timeout: Duration,
+    ) -> Result<UpstreamResponse, ForwardError> {
         let response = self
             .http
-            .request(method, target_url(&self.base_url, uri))
+            .request(method, url)
             .headers(headers)
             .body(body)
+            .timeout(timeout)
             .send()
             .await?;
         let status = response.status();
