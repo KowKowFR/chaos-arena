@@ -44,7 +44,7 @@ export function DefenceAdvice({
               <li key={counter}>{counter}</li>
             ))}
           </ul>
-          <Link to={`${paths.home}#attacks`} className={styles.more}>
+          <Link to={paths.attacks} className={styles.more}>
             {t.allAttacks}
           </Link>
         </div>

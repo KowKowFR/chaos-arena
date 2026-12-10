@@ -11,6 +11,8 @@
  * | `/results/:tournamentId?` | Results   | sidebar        |
  * | `/replay/:roundId?`       | Replay    | sidebar        |
  * | `/usage`                  | Usage     | sidebar        |
+ * | `/attacks`                | Attacks   | sidebar        |
+ * | `/glossary`               | Glossary  | sidebar        |
  * | anything else             | Not found | top navigation |
  *
  * Results and Replay take an optional id. Without it (the sidebar links),
@@ -24,6 +26,8 @@ export const paths = {
   results: "/results",
   replay: "/replay",
   usage: "/usage",
+  attacks: "/attacks",
+  glossary: "/glossary",
 } as const;
 
 /** Names of the URL parameters, as the screens read them with `useParams`. */

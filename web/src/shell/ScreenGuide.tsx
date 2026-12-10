@@ -22,7 +22,7 @@ export function ScreenGuide() {
       <HelpIcon />
       <p className={styles.text}>
         {t.screens[screen]}{" "}
-        <Link to={`${paths.home}#glossary`} className={styles.link}>
+        <Link to={paths.glossary} className={styles.link}>
           {t.glossary}
         </Link>
       </p>
