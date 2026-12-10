@@ -1,0 +1,325 @@
+/* The standings of the series, above the tabs of the Results screen: the
+   duels as a bracket and the two rankings. Cards and type follow the other
+   cards of the screen (FaultTable.module.css, design/DESIGN.md §4). */
+.section {
+  margin-top: 28px;
+}
+
+.heading {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+}
+
+.intro {
+  margin: 6px 0 0;
+  color: var(--mu);
+  font-size: 14px;
+}
+
+.card {
+  margin-top: 14px;
+  padding: 20px 24px;
+}
+
+.title {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 500;
+}
+
+/* The ranking of an attacker in red, of a defender in blue. */
+.title.red {
+  color: var(--re);
+}
+
+.title.blue {
+  color: var(--bl);
+}
+
+.caption {
+  margin: 4px 0 0;
+  color: var(--mu);
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+
+.muted {
+  color: var(--mu);
+}
+
+/* Bracket: the duels in a column, a connector, the champion. One column on
+   a phone. */
+.bracket {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 14px;
+  align-items: center;
+  margin-top: 16px;
+}
+
+.round {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.connector {
+  display: none;
+}
+
+.duel {
+  padding: 12px;
+  border: 1px solid var(--bd);
+  border-radius: var(--radius-md);
+  background: var(--sf2);
+}
+
+.seat {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  color: var(--mu);
+}
+
+.seat + .seat {
+  margin-top: 4px;
+}
+
+.winnerSeat {
+  background: var(--sf);
+  color: var(--tx);
+  font-weight: 600;
+}
+
+.model {
+  font-family: var(--font-mono);
+  font-size: 13.5px;
+}
+
+.winnerTag {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--am);
+  font-family: var(--font-sans);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.wins {
+  margin-left: auto;
+  font-family: var(--font-mono);
+  font-size: 22px;
+  font-variant-numeric: tabular-nums;
+}
+
+.draw {
+  margin: 8px 0 0;
+  color: var(--mu);
+  font-size: 12.5px;
+}
+
+.stripHead {
+  margin-top: 12px;
+  color: var(--mu);
+  font-size: 12px;
+}
+
+/* One cell per round: filled by the winner of the duel's colour; an
+   outline when the attacker won it. */
+.strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin: 6px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.cell {
+  display: grid;
+  width: 24px;
+  height: 24px;
+  place-items: center;
+  border-radius: 6px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  text-decoration: none;
+}
+
+.first {
+  background: var(--tx);
+  color: var(--bg);
+}
+
+.second {
+  background: var(--bd);
+  color: var(--tx);
+}
+
+.attackWin {
+  box-shadow: inset 0 0 0 2px var(--re);
+}
+
+.cell:focus-visible {
+  outline: 2px solid var(--bl);
+  outline-offset: 2px;
+}
+
+.final {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 16px;
+  border: 1px solid var(--bd);
+  border-radius: var(--radius-md);
+}
+
+.finalLabel {
+  color: var(--mu);
+  font-size: 12px;
+}
+
+.champion {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--am);
+  font-family: var(--font-mono);
+  font-size: 16px;
+  font-weight: 600;
+}
+
+/* The two rankings, one under the other: their tables are wide. */
+.rankings {
+  display: grid;
+  grid-template-columns: 1fr;
+  column-gap: 14px;
+}
+
+.scroll {
+  margin-top: 14px;
+  overflow-x: auto;
+}
+
+.scroll:focus-visible {
+  outline-offset: -2px;
+}
+
+.table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13.5px;
+}
+
+.table th,
+.table td {
+  padding: 10px 10px;
+  border-top: 1px solid var(--bd);
+  text-align: left;
+  white-space: nowrap;
+}
+
+.table thead th {
+  border-top: none;
+  color: var(--mu);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.table tbody th {
+  font-weight: 400;
+}
+
+.number {
+  font-family: var(--font-mono);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+
+.top th,
+.top td {
+  font-weight: 600;
+}
+
+.rank {
+  display: inline-grid;
+  width: 24px;
+  height: 24px;
+  place-items: center;
+  border-radius: 999px;
+  background: var(--sf2);
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+
+.gold {
+  background: var(--am);
+  color: var(--bg);
+}
+
+.who {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-family: var(--font-mono);
+  font-size: 13px;
+}
+
+.tag {
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--sf2);
+  color: var(--mu);
+  font-family: var(--font-sans);
+  font-size: 11.5px;
+}
+
+@media (min-width: 768px) {
+  .bracket {
+    grid-template-columns: minmax(0, 2fr) 40px minmax(0, 1fr);
+  }
+
+  .connector {
+    display: block;
+    height: 2px;
+    background: var(--bd);
+  }
+}
+
+.legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 18px;
+  margin: 10px 0 0;
+  padding: 0;
+  color: var(--mu);
+  font-size: 12px;
+  list-style: none;
+}
+
+.legend li {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.swatch {
+  display: inline-block;
+  width: 12px;
+  height: 12px;
+  border-radius: 3px;
+}
+
+.swatch.attackWin {
+  background: transparent;
+}
+
+/* Attacks the model did not choose itself. */
+.warn {
+  color: var(--am);
+}

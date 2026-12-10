@@ -1033,3 +1033,17 @@ describe("Results: the rounds", () => {
     expect(links[0]?.getAttribute("href")).toMatch(/^\/replay\//);
   });
 });
+
+describe("Results: the standings of the series", () => {
+  it("shows the attackers and the defenders ranked", async () => {
+    await openResults(resultsPath(SAMPLE_AI));
+
+    const section = screen.getByRole("region", { name: "Classement" });
+    expect(
+      within(section).getByRole("heading", { name: "Meilleur en attaque" }),
+    ).toBeInTheDocument();
+    expect(
+      within(section).getByRole("heading", { name: "Meilleur en défense" }),
+    ).toBeInTheDocument();
+  });
+});
