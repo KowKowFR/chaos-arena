@@ -30,7 +30,7 @@ describe("the API layer in the app", () => {
         name: "Usage of the month",
       }),
     ).toBeInTheDocument();
-    expect(screen.getByText("Cluster prêt")).toBeInTheDocument();
+    expect(screen.getByText("Appli de démo")).toBeInTheDocument();
     expect(api.requests.map((request) => request.url)).toEqual([
       "/api/usage?period=month",
     ]);
@@ -42,7 +42,7 @@ describe("the API layer in the app", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent(
       "L'arbitre est injoignable",
     );
-    expect(screen.getByText("Cluster prêt")).toBeInTheDocument();
+    expect(screen.getByText("Appli de démo")).toBeInTheDocument();
   });
 
   it("names the missing answer when a test gives none", async () => {

@@ -29,19 +29,44 @@ export const en = {
   nav: {
     label: "Main",
     skipToContent: "Skip to content",
-    newMatch: "New match",
-    live: "Live",
-    tournaments: "Tournaments",
-    replays: "Replays",
-    usage: "Usage",
+    newMatch: "Start a match",
+    live: "Live match",
+    tournaments: "Standings",
+    replays: "Replay a round",
+    usage: "Costs",
     brand: "Brand",
     startMatch: "Start a match",
+    glossary: "Glossary",
+    hints: {
+      newMatch: "Pick two AIs and start",
+      live: "Follow the round being played",
+      tournaments: "Who wins, who is best",
+      replays: "The film of a round played",
+      usage: "What the AIs cost",
+      glossary: "The technical words explained",
+    },
   },
 
   // Cluster status card of the sidebar.
+  guide: {
+    label: "What this page is for",
+    glossary: "A word unclear? See the glossary",
+    screens: {
+      "new-match":
+        "Here you pick the two AIs that will face off, one that attacks (Red) and one that defends (Blue), then you start the match.",
+      live: "The round being played right now: Red attacks the demo app, Blue looks for the fault and fixes it. The charts show whether the site is fine (green) or suffering (red).",
+      results:
+        "The outcome of the matches: who won, which AI attacks best and which defends best. Start with the standings just below.",
+      replay:
+        "Watch a round already played, step by step: what Red broke and how Blue fixed it.",
+      usage:
+        "Every question asked to an AI costs money. Here you see what each match and each model cost.",
+    },
+  },
+
   cluster: {
-    ready: "Cluster ready",
-    detail: "k3d · arena · SLO green",
+    ready: "Demo app",
+    detail: "The playing field of the AIs",
     sample: "Sample data",
   },
 
@@ -155,9 +180,76 @@ export const en = {
       // Typed one after the other; the first one is what a screen reader hears.
       verbs: ["repairs.", "diagnoses.", "investigates.", "holds on."],
       subtitle:
-        "Red injects faults into a real Kubernetes infrastructure. Blue, an on-call agent powered by Claude, has to detect and fix them. A referee written in Rust keeps score.",
-      setUpMatch: "Set up a match",
+        "Chaos Arena pits two artificial intelligences against each other on a small demo web app. The Red AI tries to break it, the Blue AI has to find the fault and fix it. The goal: find out which AI is best at attacking, and which is best at defending.",
+      setUpMatch: "Start a match",
+      seeStandings: "See who wins",
       watchLive: "Watch the live match",
+    },
+    howItWorks: {
+      eyebrow: "How it works",
+      title: "A match in 3 steps",
+      steps: [
+        {
+          name: "You pick two AIs",
+          text: "One to attack (Red), one to defend (Blue). For example Claude Opus against Claude Haiku. They can swap roles every round.",
+        },
+        {
+          name: "Red breaks, Blue fixes",
+          text: "Red causes a fault on the demo app. Blue has to notice it, find what is wrong and fix it, on its own.",
+        },
+        {
+          name: "Points are counted",
+          text: "Every round has a winner. The standings show which AI attacks best and which defends best.",
+        },
+      ],
+    },
+    glossary: {
+      eyebrow: "Glossary",
+      title: "Words to know",
+      intro:
+        "The site uses a few technical words. Here they are in one sentence.",
+      terms: [
+        {
+          term: "Red",
+          text: "The AI that attacks: it picks a fault to break the app.",
+        },
+        {
+          term: "Blue",
+          text: "The AI that defends: it looks for the fault and fixes it, like a person on call.",
+        },
+        {
+          term: "Round",
+          text: "One attack and its repair, 10 minutes at most. A match (or tournament) has several.",
+        },
+        {
+          term: "Demo app",
+          text: "A small task-list site used as the playing field. It is not a real service.",
+        },
+        {
+          term: "Referee",
+          text: "The program that applies the faults, checks every action of the AIs and keeps score.",
+        },
+        {
+          term: 'SLO "green"',
+          text: "The quality goal of the site: it answers fast and without errors. Green means all is well; red means the site suffers.",
+        },
+        {
+          term: "p95 latency",
+          text: "The response time of 95% of the visits. When it rises, the site gets slow.",
+        },
+        {
+          term: "Pod",
+          text: 'A piece of the app running on the server. "Pod killed": that piece stops at once.',
+        },
+        {
+          term: "Cluster (Kubernetes)",
+          text: "The server that runs the demo app and its pieces.",
+        },
+        {
+          term: "Replay",
+          text: "The film of a round already played: what each AI did, step by step.",
+        },
+      ],
     },
     preview: {
       label: "Live match preview",
@@ -230,7 +322,7 @@ export const en = {
     cta: {
       title: "Does your agent hold up against chaos?",
       text: "Pick the Claude models and the rules, and let the arena decide.",
-      setUpMatch: "Set up a match",
+      setUpMatch: "Start a match",
     },
     footer: {
       about: "Chaos Arena · a DevOps and AI learning project",

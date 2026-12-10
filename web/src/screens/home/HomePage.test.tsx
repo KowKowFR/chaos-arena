@@ -95,6 +95,10 @@ describe("Home page: structure and copy", () => {
 
     expect(title()).toHaveAccessibleName(TITLE);
     expect(outline.slice(1)).toEqual([
+      "H2 Un match en 3 étapes",
+      "H3 Tu choisis deux IA",
+      "H3 Rouge casse, Bleu répare",
+      "H3 On compte les points",
       "H2 Dix minutes. Six phases. Un vainqueur.",
       "H3 Calme",
       "H3 Attaque",
@@ -103,6 +107,7 @@ describe("Home page: structure and copy", () => {
       "H3 Retour au vert",
       "H3 Révélation",
       "H2 Aucune IA ne touche au cluster.",
+      "H2 Les mots à connaître",
       "H2 Construit avec",
       "H2 Votre agent tient-il face au chaos ?",
     ]);
@@ -113,8 +118,8 @@ describe("Home page: structure and copy", () => {
 
     expect(screen.getByRole("main")).toContainElement(title());
     expect(
-      screen.getByRole("link", { name: "Lancer un match" }),
-    ).toBeInTheDocument();
+      screen.getByRole("banner").querySelector('a[href="/new-match"]'),
+    ).toHaveTextContent("Lancer un match");
   });
 
   it("links to the other screens through the route table", async () => {
@@ -126,21 +131,23 @@ describe("Home page: structure and copy", () => {
 
     expect(links).toEqual([
       ["En direct Manche 07 · Blue 538 – Red 412", "/live"],
-      ["Préparer un match", "/new-match"],
-      ["Suivre le match en direct", "/live"],
+      ["Lancer un match", "/new-match"],
+      ["Voir le match en direct", "/live"],
+      ["Voir qui gagne", "/results"],
       ["Revoir une manche", "/replay"],
-      ["Préparer un match", "/new-match"],
+      ["Lancer un match", "/new-match"],
     ]);
   });
 
   it.each([
     { link: /Manche 07/, path: "/live", screenTitle: "En direct" },
     {
-      link: "Suivre le match en direct",
+      link: "Voir le match en direct",
       path: "/live",
       screenTitle: "En direct",
     },
     { link: "Revoir une manche", path: "/replay", screenTitle: "Replay" },
+    { link: "Voir qui gagne", path: "/results", screenTitle: "Résultats" },
   ])("goes to $path through $link", async ({ link, path, screenTitle }) => {
     const router = await openHome();
 
@@ -156,7 +163,7 @@ describe("Home page: structure and copy", () => {
     for (const index of [0, 1]) {
       const router = await openHome();
       const actions = within(screen.getByRole("main")).getAllByRole("link", {
-        name: "Préparer un match",
+        name: "Lancer un match",
       });
       expect(actions).toHaveLength(2);
 
@@ -180,7 +187,7 @@ describe("Home page: structure and copy", () => {
     );
     expect(
       screen.getByText(
-        "Red injecte des pannes dans une vraie infrastructure Kubernetes. Blue, un agent d'astreinte propulsé par Claude, doit les détecter et les corriger. Un arbitre écrit en Rust compte les points.",
+        "Chaos Arena fait s'affronter deux intelligences artificielles sur une petite appli web de démo. L'IA Rouge essaie de la casser, l'IA Bleue doit trouver la panne et la réparer. Le but : savoir quelle IA est la meilleure pour attaquer, et laquelle est la meilleure pour défendre.",
       ),
     ).toBeInTheDocument();
   });
@@ -312,9 +319,10 @@ describe("Home page: structure and copy", () => {
         "Choisissez les modèles Claude et les règles, et laissez l'arène trancher.",
       ),
     ).toBeInTheDocument();
-    expect(
-      band.getByRole("link", { name: "Préparer un match" }),
-    ).toHaveAttribute("href", "/new-match");
+    expect(band.getByRole("link", { name: "Lancer un match" })).toHaveAttribute(
+      "href",
+      "/new-match",
+    );
     expect(
       screen.getByText("Chaos Arena · un projet d'apprentissage DevOps et IA"),
     ).toBeInTheDocument();
@@ -646,9 +654,9 @@ describe("Home page: reduced motion", () => {
     await openHome();
 
     expect(title()).toHaveAccessibleName(TITLE);
-    expect(screen.getAllByRole("heading")).toHaveLength(11);
+    expect(screen.getAllByRole("heading")).toHaveLength(16);
     expect(within(screen.getByRole("main")).getAllByRole("link")).toHaveLength(
-      5,
+      6,
     );
     expect(screen.getAllByText("Données d'exemple")).toHaveLength(2);
     expect(stats()).toHaveLength(4);

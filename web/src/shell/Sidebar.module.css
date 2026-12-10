@@ -56,6 +56,25 @@
   flex: none;
 }
 
+/* The name of the screen, and under it what the screen is for. */
+.text {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.hint {
+  color: var(--mu);
+  font-size: 11.5px;
+  font-weight: 400;
+  line-height: 1.3;
+}
+
+/* The glossary, apart from the screens. */
+.help {
+  margin-top: 8px;
+}
+
 /* `.pending` is set by the router while the target screen loads. */
 .item:hover,
 .item:global(.pending) {

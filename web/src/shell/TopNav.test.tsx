@@ -34,9 +34,9 @@ describe("TopNav", () => {
     );
 
     expect(controls).toEqual([
-      ["En direct", "/live"],
-      ["Tournois", "/results"],
-      ["Consommation", "/usage"],
+      ["Match en direct", "/live"],
+      ["Classement", "/results"],
+      ["Coûts", "/usage"],
       ["Charte", "/brand"],
       ["Thème sombre", null],
       ["Lancer un match", "/new-match"],
@@ -47,13 +47,11 @@ describe("TopNav", () => {
     const header = renderTopNav();
 
     const dot = header
-      .getByRole("link", { name: "En direct" })
+      .getByRole("link", { name: "Match en direct" })
       .querySelector(".ca-live");
     expect(dot).toHaveAttribute("aria-hidden", "true");
     expect(
-      header
-        .getByRole("link", { name: "Consommation" })
-        .querySelector(".ca-live"),
+      header.getByRole("link", { name: "Coûts" }).querySelector(".ca-live"),
     ).toBeNull();
   });
 

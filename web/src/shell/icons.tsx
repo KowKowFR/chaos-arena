@@ -54,3 +54,12 @@ export function UsageIcon() {
     </svg>
   );
 }
+
+export function HelpIcon() {
+  return (
+    <svg {...iconProps}>
+      <circle cx="12" cy="12" r="10" />
+      <path d="M9.1 9a3 3 0 015.8 1c0 2-3 3-3 3M12 17h.01" />
+    </svg>
+  );
+}

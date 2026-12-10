@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 import { Outlet } from "react-router";
 import styles from "./AppLayout.module.css";
 import { MainContent } from "./MainContent.tsx";
+import { ScreenGuide } from "./ScreenGuide.tsx";
 import { Sidebar } from "./Sidebar.tsx";
 
 function AppShell({ children }: { children?: ReactNode }) {
@@ -21,6 +22,7 @@ function AppShell({ children }: { children?: ReactNode }) {
 export function AppLayout() {
   return (
     <AppShell>
+      <ScreenGuide />
       <Outlet />
     </AppShell>
   );

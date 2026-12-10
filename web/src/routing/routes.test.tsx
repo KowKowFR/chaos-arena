@@ -9,6 +9,16 @@ import { apiWrapper, renderApp } from "../test/renderApp.tsx";
 import { paths, replayPath, resultsPath } from "./paths.ts";
 import { routes } from "./routes.tsx";
 
+/** The text of an element without the decorative hint of a sidebar link. */
+function visibleName(element: Element | null): string | null {
+  if (element === null) {
+    return null;
+  }
+  const hint = element.querySelector("span[aria-hidden='true']");
+  const text = element.textContent ?? "";
+  return hint === null ? text : text.replace(hint.textContent ?? "", "");
+}
+
 const heading = (name: string) =>
   screen.findByRole("heading", { level: 1, name });
 // The Home page is titled by its hero, not by its screen name.
@@ -17,9 +27,8 @@ const mainNav = () => screen.getByRole("navigation", { name: "Principale" });
 const navLink = (name: string) => within(mainNav()).getByRole("link", { name });
 
 // What only the sidebar has, and what only the top navigation has.
-const sidebarMarker = () => screen.queryByText("Cluster prêt");
-const topNavMarker = () =>
-  screen.queryByRole("link", { name: "Lancer un match" });
+const sidebarMarker = () => screen.queryByText("Le terrain de jeu des IA");
+const topNavMarker = () => screen.queryByRole("link", { name: "Charte" });
 
 beforeEach(() => {
   document.title = "";
@@ -83,7 +92,7 @@ describe("routes", () => {
   it("shows the layout at once, before the code of the screen has loaded", () => {
     renderApp("/usage");
 
-    expect(navLink("Consommation")).toBeInTheDocument();
+    expect(navLink("Coûts")).toBeInTheDocument();
     expect(screen.getByRole("main")).toBeEmptyDOMElement();
   });
 
@@ -111,7 +120,7 @@ describe("routes", () => {
     });
 
     expect(await heading("Consommation")).toBeInTheDocument();
-    expect(navLink("Consommation")).toHaveAttribute("aria-current", "page");
+    expect(navLink("Coûts")).toHaveAttribute("aria-current", "page");
 
     router.dispose();
     window.history.replaceState(null, "", "/");
@@ -120,11 +129,11 @@ describe("routes", () => {
 
 describe("sidebar navigation", () => {
   it.each([
-    { link: "Nouveau match", title: "Nouveau match", path: "/new-match" },
-    { link: "En direct", title: "En direct", path: "/live" },
-    { link: "Tournois", title: "Résultats", path: "/results" },
-    { link: "Replays", title: "Replay", path: "/replay" },
-    { link: "Consommation", title: "Consommation", path: "/usage" },
+    { link: "Lancer un match", title: "Nouveau match", path: "/new-match" },
+    { link: "Match en direct", title: "En direct", path: "/live" },
+    { link: "Classement", title: "Résultats", path: "/results" },
+    { link: "Revoir une manche", title: "Replay", path: "/replay" },
+    { link: "Coûts", title: "Consommation", path: "/usage" },
   ])("goes to $title through $link", async ({ link, title, path }) => {
     // Start from another app screen than the target.
     const router = renderApp(path === "/live" ? "/usage" : "/live");
@@ -145,19 +154,19 @@ describe("sidebar navigation", () => {
       within(mainNav())
         .getAllByRole("link")
         .filter((link) => link.getAttribute("aria-current") === "page")
-        .map((link) => link.textContent);
+        .map((link) => visibleName(link));
 
-    expect(current()).toEqual(["En direct"]);
+    expect(current()).toEqual(["Match en direct"]);
 
-    await userEvent.click(navLink("Consommation"));
+    await userEvent.click(navLink("Coûts"));
     await heading("Consommation");
 
-    expect(current()).toEqual(["Consommation"]);
+    expect(current()).toEqual(["Coûts"]);
   });
 
   it.each([
-    { path: "/results/4", link: "Tournois" },
-    { path: "/replay/round-05", link: "Replays" },
+    { path: "/results/4", link: "Classement" },
+    { path: "/replay/round-05", link: "Revoir une manche" },
   ])("marks $link at $path", async ({ path, link }) => {
     renderApp(path);
     await screen.findByRole("heading", { level: 1 });
@@ -178,9 +187,9 @@ describe("sidebar navigation", () => {
 
 describe("top navigation", () => {
   it.each([
-    { link: "En direct", title: "En direct", path: "/live" },
-    { link: "Tournois", title: "Résultats", path: "/results" },
-    { link: "Consommation", title: "Consommation", path: "/usage" },
+    { link: "Match en direct", title: "En direct", path: "/live" },
+    { link: "Classement", title: "Résultats", path: "/results" },
+    { link: "Coûts", title: "Consommation", path: "/usage" },
     { link: "Lancer un match", title: "Nouveau match", path: "/new-match" },
   ])(
     "goes from Home to $title through $link, into the sidebar layout",
@@ -234,19 +243,20 @@ describe("keyboard and focus", () => {
     await heading("En direct");
 
     const visited: (string | null)[] = [];
-    for (let stop = 0; stop < 8; stop += 1) {
+    for (let stop = 0; stop < 9; stop += 1) {
       await user.tab();
-      visited.push(document.activeElement?.textContent ?? null);
+      visited.push(visibleName(document.activeElement));
     }
 
     expect(visited).toEqual([
       "Aller au contenu",
       "Chaos Arena",
-      "Nouveau match",
-      "En direct",
-      "Tournois",
-      "Replays",
-      "Consommation",
+      "Lancer un match",
+      "Match en direct",
+      "Classement",
+      "Revoir une manche",
+      "Coûts",
+      "Lexique",
       "Mode sombre",
     ]);
   });
@@ -256,7 +266,7 @@ describe("keyboard and focus", () => {
     renderApp("/live");
     await heading("En direct");
 
-    navLink("Consommation").focus();
+    navLink("Coûts").focus();
     await user.keyboard("{Enter}");
 
     expect(await heading("Consommation")).toBeInTheDocument();
@@ -266,12 +276,12 @@ describe("keyboard and focus", () => {
   it("keeps focus in place when only the parameter of a screen changes", async () => {
     const router = renderApp(replayPath("round-05"));
     await heading("Replay");
-    navLink("Replays").focus();
+    navLink("Revoir une manche").focus();
 
     await act(() => router.navigate(replayPath("round-06")));
 
     expect(router.state.location.pathname).toBe("/replay/round-06");
-    expect(navLink("Replays")).toHaveFocus();
+    expect(navLink("Revoir une manche")).toHaveFocus();
   });
 
   it("scrolls back to the top on a new screen", async () => {
@@ -280,7 +290,7 @@ describe("keyboard and focus", () => {
     await heading("En direct");
     scrollTo.mockClear();
 
-    await userEvent.click(navLink("Consommation"));
+    await userEvent.click(navLink("Coûts"));
     await heading("Consommation");
 
     expect(scrollTo).toHaveBeenCalledWith(0, 0);
