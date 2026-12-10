@@ -31,7 +31,7 @@ import styles from "./Activity.module.css";
 // and how it decides to scroll, on a fake scroll geometry. How it looks is
 // a manual browser check.
 
-async function openLive(path = "/live") {
+async function openLive(path = "/live?vue=technique") {
   renderApp(path);
   await screen.findByRole("heading", { level: 1, name: "En direct" });
   await act(async () => {});
@@ -731,7 +731,7 @@ describe("Blue's activity, the state of the round", () => {
   });
 
   it("shows the sample round as live without a referee", async () => {
-    renderApp("/live?demo=1");
+    renderApp("/live?demo=1&vue=technique");
     await screen.findByRole("heading", { level: 1, name: "En direct" });
     await screen.findByText("Manche 07");
 

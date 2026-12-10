@@ -422,3 +422,13 @@
     height: 520px;
   }
 }
+
+/* A step opened from the simple view: room above it, and a highlight. */
+.step {
+  scroll-margin-top: 96px;
+}
+
+.step:target {
+  outline: 2px solid var(--am);
+  outline-offset: 2px;
+}

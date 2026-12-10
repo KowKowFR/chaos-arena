@@ -47,7 +47,7 @@ const NAMES: Record<Side, string> = { red: RED, blue: BLUE };
  * Opens the screen inside the real shell. The route is loaded with real
  * timers; time is then the test's, before any event is received.
  */
-async function openLive(path = "/live") {
+async function openLive(path = "/live?vue=technique") {
   renderApp(path);
   await screen.findByRole("heading", { level: 1, name: "En direct" });
   await act(async () => {});
@@ -524,7 +524,7 @@ describe("AgentCard, Red's reasoning", () => {
   });
 
   it("masks Red's reasoning and reconnaissance in the sample round too", async () => {
-    renderApp("/live?demo=1");
+    renderApp("/live?demo=1&vue=technique");
     await screen.findByRole("heading", { level: 1, name: "En direct" });
     await act(async () => {});
     expect(await screen.findByText("Manche 07")).toBeInTheDocument();
@@ -545,7 +545,7 @@ describe("AgentCard, Red's reasoning", () => {
   it("reveals it when the sample round is over, and masks the next one", () => {
     vi.useFakeTimers({ now: Date.UTC(2026, 11, 7, 14, 45, 0) });
     render(
-      <MemoryRouter initialEntries={["/live?demo=1"]}>
+      <MemoryRouter initialEntries={["/live?demo=1&vue=technique"]}>
         <AgentCard side="red" />
       </MemoryRouter>,
     );
@@ -678,7 +678,7 @@ describe("AgentCard, the state line", () => {
   });
 
   it("ignores the connection to the referee during the sample round", async () => {
-    renderApp("/live?demo=1");
+    renderApp("/live?demo=1&vue=technique");
     await screen.findByRole("heading", { level: 1, name: "En direct" });
     await act(async () => {});
 
@@ -875,7 +875,7 @@ describe("AgentCard, the cost of the round", () => {
   it("plays in the sample round, and starts over with the next one", () => {
     vi.useFakeTimers({ now: Date.UTC(2026, 11, 7, 14, 45, 0) });
     render(
-      <MemoryRouter initialEntries={["/live?demo=1"]}>
+      <MemoryRouter initialEntries={["/live?demo=1&vue=technique"]}>
         <AgentCard side="red" />
         <AgentCard side="blue" />
       </MemoryRouter>,
@@ -1016,7 +1016,7 @@ describe("AgentCard, the model of the side", () => {
 
   function renderCards(tournament: Tournament | null) {
     render(
-      <MemoryRouter initialEntries={["/live"]}>
+      <MemoryRouter initialEntries={["/live?vue=technique"]}>
         <AgentCard side="red" tournament={tournament} />
         <AgentCard side="blue" tournament={tournament} />
       </MemoryRouter>,

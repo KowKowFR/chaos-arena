@@ -30,7 +30,7 @@ import stripStyles from "./rounds/RoundsStrip.module.css";
  * Opens the screen inside the real shell. The route is loaded with real
  * timers; time is then the test's, before any event is received.
  */
-async function openLive(path = "/live") {
+async function openLive(path = "/live?vue=technique") {
   renderApp(path);
   await screen.findByRole("heading", { level: 1, name: "En direct" });
   // The heading can be found before the effects of the screen have run:
@@ -751,10 +751,34 @@ describe("LivePage, the blocks", () => {
     const agents = screen.getByRole("region", { name: "Red · attaque" })
       .parentElement as HTMLElement;
 
+    // Between the header and the fight: the switch of the view.
     expect(fight.previousElementSibling).toContainElement(
+      screen.getByRole("group", { name: "Affichage" }),
+    );
+    expect(
+      fight.previousElementSibling?.previousElementSibling,
+    ).toContainElement(
       screen.getByRole("heading", { level: 1, name: "En direct" }),
     );
     expect(agents.previousElementSibling).toBe(fight);
+  });
+});
+
+describe("LivePage, the simple view", () => {
+  it("opens by default on the fight and the round in plain words, without the technical cards", async () => {
+    renderApp("/live");
+    await screen.findByRole("heading", { level: 1, name: "En direct" });
+
+    expect(
+      screen.getByRole("region", { name: "Ce qui se passe" }),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("region", { name: ARENA })).toBeInTheDocument();
+    expect(
+      screen.queryByRole("region", { name: "Red · attaque" }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Simple", pressed: true }),
+    ).toBeInTheDocument();
   });
 });
 
@@ -767,7 +791,7 @@ describe("LivePage, the sample round", () => {
   });
 
   it("plays under a Sample data badge with ?demo=1", async () => {
-    renderApp("/live?demo=1");
+    renderApp("/live?demo=1&vue=technique");
     await screen.findByRole("heading", { level: 1, name: "En direct" });
     await act(async () => {});
 
@@ -786,7 +810,7 @@ describe("LivePage, the sample round", () => {
   });
 
   it("ignores any other value of the parameter", async () => {
-    await openLive("/live?demo=0");
+    await openLive("/live?demo=0&vue=technique");
 
     expect(page().queryByText("Données d'exemple")).not.toBeInTheDocument();
     expect(liveStore.getState().roundOrder).toEqual([]);

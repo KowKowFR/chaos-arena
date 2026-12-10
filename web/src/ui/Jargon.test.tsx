@@ -1,6 +1,7 @@
 import { render, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
-import { Jargon, explain } from "./Jargon.tsx";
+import { explain } from "./jargon.ts";
+import { Jargon } from "./Jargon.tsx";
 
 describe("Jargon", () => {
   it("explains the jargon words of a sentence, once each", () => {

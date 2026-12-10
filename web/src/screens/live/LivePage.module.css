@@ -56,3 +56,16 @@
     grid-template-columns: minmax(0, 1fr) 380px;
   }
 }
+
+/* Simple or technical view, under the header. */
+.view {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  align-items: center;
+}
+
+.viewHint {
+  color: var(--mu);
+  font-size: 13px;
+}

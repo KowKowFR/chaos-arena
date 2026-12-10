@@ -905,6 +905,24 @@ export const fr: Messages = {
   },
 
   live: {
+    story: {
+      title: "Ce qui se passe",
+      hint: "La manche en mots simples. « Détails » ouvre la vue technique sur ce moment-là.",
+      empty: "Rien pour l'instant : la manche n'a pas encore commencé.",
+      attack: "Rouge lance son attaque (elle reste secrète jusqu'à la fin).",
+      details: "Détails",
+      diagnosis: {
+        correct: "Bleu annonce la bonne panne ✓",
+        partial: "Bleu annonce une panne à moitié juste",
+        wrong: "Bleu se trompe de panne ✗",
+      },
+    },
+    view: {
+      label: "Affichage",
+      simple: "Simple",
+      technical: "Technique",
+      hint: "Simple : l'essentiel en mots de tous les jours. Technique : les commandes, les mesures et les coûts.",
+    },
     title: "En direct",
 
     status: {

@@ -892,6 +892,24 @@ export const en = {
 
   // --- Live (src/screens/live) ---
   live: {
+    story: {
+      title: "What is happening",
+      hint: "The round in plain words. « Details » opens the technical view on that moment.",
+      empty: "Nothing yet: the round has not started.",
+      attack: "Red launches its attack (it stays secret until the end).",
+      details: "Details",
+      diagnosis: {
+        correct: "Blue names the right fault ✓",
+        partial: "Blue names a half-right fault",
+        wrong: "Blue names the wrong fault ✗",
+      },
+    },
+    view: {
+      label: "View",
+      simple: "Simple",
+      technical: "Technical",
+      hint: "Simple: the essentials in everyday words. Technical: the commands, the measures and the costs.",
+    },
     title: "Live",
 
     // Header: the status badge and the sentence next to it, keyed by status

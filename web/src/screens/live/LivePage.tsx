@@ -1,3 +1,9 @@
+import { useEffect } from "react";
+import { useLocation } from "react-router";
+import { messages } from "../../i18n/index.ts";
+import { SegmentedControl } from "../../ui/SegmentedControl.tsx";
+import { RoundStory } from "./story/RoundStory.tsx";
+import { useViewMode } from "./story/viewMode.ts";
 /*
  * Live screen (design/DESIGN.md §6.4).
  *
@@ -59,29 +65,66 @@ export function LivePage() {
   const sample = searchParams.get(DEMO_PARAM) === "1";
   useSampleMatch(sample);
   const tournament = useLatestTournament();
+  const [view, setView] = useViewMode();
+  const { hash } = useLocation();
+
+  // A « Détails » link of the simple view opens the technical view on its
+  // step: scroll to it once it is drawn.
+  useEffect(() => {
+    if (view === "technical" && hash.startsWith("#step-")) {
+      document.getElementById(hash.slice(1))?.scrollIntoView();
+    }
+  }, [view, hash]);
 
   return (
     <div className={styles.page}>
       <LiveHeader sample={sample} tournament={tournament} />
 
-      <div className={`ca-up ${styles.delay1} ${styles.split}`}>
-        <FightCard tournament={tournament} />
-        <UsageCard />
+      <div className={styles.view}>
+        <SegmentedControl
+          label={messages.live.view.label}
+          options={[
+            { value: "simple", label: messages.live.view.simple },
+            { value: "technical", label: messages.live.view.technical },
+          ]}
+          value={view}
+          onChange={setView}
+        />
+        <span className={styles.viewHint}>{messages.live.view.hint}</span>
       </div>
 
-      <div className={`ca-up ${styles.delay2} ${styles.pair}`}>
-        <AgentCard side="red" tournament={tournament} />
-        <AgentCard side="blue" tournament={tournament} />
-      </div>
+      {view === "simple" ? (
+        <>
+          <div className={`ca-up ${styles.delay1} ${styles.split}`}>
+            <FightCard tournament={tournament} />
+            <RoundStory />
+          </div>
+          <div className={`ca-up ${styles.delay2}`}>
+            <RoundsStrip />
+          </div>
+        </>
+      ) : (
+        <>
+          <div className={`ca-up ${styles.delay1} ${styles.split}`}>
+            <FightCard tournament={tournament} />
+            <UsageCard />
+          </div>
 
-      <div className={`ca-up ${styles.delay3} ${styles.split}`}>
-        <LatencyChart />
-        <TrafficMap />
-      </div>
+          <div className={`ca-up ${styles.delay2} ${styles.pair}`}>
+            <AgentCard side="red" tournament={tournament} />
+            <AgentCard side="blue" tournament={tournament} />
+          </div>
 
-      <div className={`ca-up ${styles.delay3}`}>
-        <RoundsStrip />
-      </div>
+          <div className={`ca-up ${styles.delay3} ${styles.split}`}>
+            <LatencyChart />
+            <TrafficMap />
+          </div>
+
+          <div className={`ca-up ${styles.delay3}`}>
+            <RoundsStrip />
+          </div>
+        </>
+      )}
     </div>
   );
 }
