@@ -92,6 +92,46 @@ export const fr: Messages = {
     },
   },
 
+  // The fight of the two characters (src/fight): Red and Blue act out the
+  // round as a sport.
+  fight: {
+    title: "Le combat",
+    label: (sport: string, caption: string) =>
+      `Rouge contre Bleu, en ${sport}. ${caption}`,
+    still: "Image fixe : la 3D n'est pas disponible dans ce navigateur.",
+    demo: "Combat de démonstration",
+    sports: {
+      boxing: "boxe anglaise",
+      fencing: "escrime",
+      mma: "MMA",
+      hurdles: "saut de haies",
+      golf: "golf",
+    },
+    red: "Rouge · attaque",
+    blue: "Bleu · défense",
+    captions: {
+      waiting: (sport: string) =>
+        `Pas de manche en cours. Les deux IA s'échauffent (${sport}).`,
+      preparing: (sport: string) =>
+        `Rouge prépare son attaque (${sport}). Bleu attend, en garde.`,
+      attack: (sport: string) =>
+        `Rouge passe à l'attaque (${sport}) : une panne vient d'être lancée sur l'appli de démo.`,
+      suffering: (sport: string) =>
+        `Rouge touche (${sport}) : l'appli souffre, le site devient lent ou renvoie des erreurs.`,
+      wrongGuess: (sport: string) =>
+        `Bleu s'est trompé de diagnostic (${sport}) : il encaisse le coup.`,
+      investigating: (sport: string) =>
+        `Bleu enquête (${sport}) : il regarde les journaux et les mesures pour trouver la panne.`,
+      counter: (sport: string) =>
+        `Bleu a trouvé la panne et contre-attaque (${sport}) : l'appli revient au vert.`,
+      blueWins: (sport: string) =>
+        `Bleu a réparé l'appli à temps : il gagne la manche (${sport}).`,
+      redWins: (sport: string) =>
+        `Bleu n'a pas réparé à temps : Rouge gagne la manche (${sport}).`,
+      draw: (sport: string) => `Manche terminée sans vainqueur (${sport}).`,
+    },
+  },
+
   guide: {
     label: "À quoi sert cette page",
     glossary: "Un mot pas clair ? Voir le lexique",

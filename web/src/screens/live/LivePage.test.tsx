@@ -111,16 +111,16 @@ const cells = () =>
     .map((item) => item.textContent);
 const card = (name: string) => within(screen.getByRole("region", { name }));
 
-/** The 3D arena, alone in the row above the agent cards. */
-const ARENA = "Arène · la baie prend la couleur du meneur";
+/** The 3D fight, beside the usage card, above the agent cards. */
+const ARENA = "Le combat";
 
 const BLOCKS = [
+  ARENA,
+  "Consommation Claude",
   "Red · attaque",
   "Blue · défense",
   "Latence p95 · gateway",
   "Carte du trafic des services",
-  ARENA,
-  "Consommation Claude",
 ];
 
 beforeEach(() => {
@@ -706,7 +706,7 @@ describe("LivePage, Red's answer sheet", () => {
 });
 
 describe("LivePage, the blocks", () => {
-  it("places one titled card per block, the agents first", async () => {
+  it("places one titled card per block, the fight first", async () => {
     await openLive();
 
     const regions = screen
@@ -722,7 +722,7 @@ describe("LivePage, the blocks", () => {
     }
   });
 
-  it("pairs them in rows: agents, chart and map, arena and usage", async () => {
+  it("pairs them in rows: fight and usage, agents, chart and map", async () => {
     await openLive();
 
     const rowOf = (name: string) =>
@@ -743,15 +743,18 @@ describe("LivePage, the blocks", () => {
     }
   });
 
-  it("puts the agent cards, the main view, right under the header", async () => {
+  it("puts the fight right under the header, the agent cards under it", async () => {
     await openLive();
 
-    const row = screen.getByRole("region", { name: "Red · attaque" })
+    const fight = screen.getByRole("region", { name: ARENA })
+      .parentElement as HTMLElement;
+    const agents = screen.getByRole("region", { name: "Red · attaque" })
       .parentElement as HTMLElement;
 
-    expect(row.previousElementSibling).toContainElement(
+    expect(fight.previousElementSibling).toContainElement(
       screen.getByRole("heading", { level: 1, name: "En direct" }),
     );
+    expect(agents.previousElementSibling).toBe(fight);
   });
 });
 

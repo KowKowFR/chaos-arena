@@ -48,6 +48,46 @@ export const en = {
   },
 
   // Cluster status card of the sidebar.
+  // The fight of the two characters (src/fight): Red and Blue act out the
+  // round as a sport.
+  fight: {
+    title: "The fight",
+    label: (sport: string, caption: string) =>
+      `Red against Blue, in ${sport}. ${caption}`,
+    still: "Still picture: 3D is not available in this browser.",
+    demo: "Demonstration fight",
+    sports: {
+      boxing: "boxing",
+      fencing: "fencing",
+      mma: "MMA",
+      hurdles: "hurdles",
+      golf: "golf",
+    },
+    red: "Red · attack",
+    blue: "Blue · defence",
+    captions: {
+      waiting: (sport: string) =>
+        `No round being played. The two AIs warm up (${sport}).`,
+      preparing: (sport: string) =>
+        `Red prepares its attack (${sport}). Blue waits, on guard.`,
+      attack: (sport: string) =>
+        `Red attacks (${sport}): a fault was just started on the demo app.`,
+      suffering: (sport: string) =>
+        `Red lands a hit (${sport}): the app suffers, the site gets slow or answers with errors.`,
+      wrongGuess: (sport: string) =>
+        `Blue named the wrong fault (${sport}): it takes the blow.`,
+      investigating: (sport: string) =>
+        `Blue investigates (${sport}): it reads the logs and the measures to find the fault.`,
+      counter: (sport: string) =>
+        `Blue found the fault and strikes back (${sport}): the app gets back to green.`,
+      blueWins: (sport: string) =>
+        `Blue fixed the app in time: it wins the round (${sport}).`,
+      redWins: (sport: string) =>
+        `Blue did not fix the app in time: Red wins the round (${sport}).`,
+      draw: (sport: string) => `Round over without a winner (${sport}).`,
+    },
+  },
+
   guide: {
     label: "What this page is for",
     glossary: "A word unclear? See the glossary",

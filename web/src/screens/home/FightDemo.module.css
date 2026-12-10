@@ -1,0 +1,10 @@
+/* The demonstration fight, under the three steps. */
+.section {
+  margin-top: 28px;
+}
+
+.badge {
+  display: flex;
+  justify-content: flex-end;
+  margin-bottom: 8px;
+}
