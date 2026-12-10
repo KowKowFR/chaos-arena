@@ -2346,6 +2346,75 @@ export const fr: Messages = {
     numbersSamples: ["07:41 sur 10:00", "01:17 sur 10:00"],
   },
 
+  jargon: [
+    {
+      words: ["pods?"],
+      text: "Pod : une copie du programme qui tourne. Un service a un ou plusieurs pods.",
+    },
+    {
+      words: ["p95"],
+      text: "p95 : le temps de réponse sous lequel passent 95 % des requêtes. Plus il est haut, plus le site est lent.",
+    },
+    {
+      words: ["gateway"],
+      text: "Gateway : la porte d'entrée de l'appli, par où passent toutes les requêtes.",
+    },
+    {
+      words: ["SLOs?"],
+      text: "SLO : l'objectif de qualité du site (assez rapide, peu d'erreurs). Vert s'il est tenu, rouge sinon.",
+    },
+    {
+      words: ["tokens?"],
+      text: "Tokens : les morceaux de texte qu'une IA lit et écrit. On paie l'IA au nombre de tokens.",
+    },
+    {
+      words: ["replicas?"],
+      text: "Replicas : le nombre de copies (pods) d'un service.",
+    },
+    {
+      words: ["timeouts?"],
+      text: "Timeout : un temps d'attente maximum ; au-delà, on abandonne la requête.",
+    },
+    {
+      words: ["retry", "retries"],
+      text: "Retry : une nouvelle tentative automatique après un échec.",
+    },
+    {
+      words: ["Prometheus", "PromQL"],
+      text: "Prometheus : l'outil qui mesure l'appli (trafic, erreurs, lenteur). PromQL est sa langue de requête.",
+    },
+    {
+      words: ["CPU"],
+      text: "CPU : le processeur, le « cerveau » qui fait les calculs.",
+    },
+    {
+      words: ["RAM"],
+      text: "RAM : la mémoire vive, la « mémoire à court terme ».",
+    },
+    {
+      words: ["journaux", "logs?"],
+      text: "Journaux (logs) : ce que le programme écrit sur ce qu'il fait, avec l'heure.",
+    },
+    { words: ["rollback"], text: "Rollback : revenir à la version d'avant." },
+    { words: ["latence"], text: "Latence : le temps d'attente d'une réponse." },
+    {
+      words: ["namespace"],
+      text: "Namespace : un espace fermé dans le cluster ; les pannes restent dans « arena ».",
+    },
+    {
+      words: ["Kubernetes", "cluster"],
+      text: "Kubernetes (cluster) : le système qui fait tourner et surveille les programmes de l'appli.",
+    },
+    {
+      words: ["autoscaling"],
+      text: "Autoscaling : ajouter des copies automatiquement quand la charge monte.",
+    },
+    {
+      words: ["circuit breaker", "disjoncteur"],
+      text: "Disjoncteur : coupe les appels vers un service en panne pour ne pas tout bloquer.",
+    },
+  ],
+
   timing: {
     attack: (time: string) => `Rouge a attaqué en ${time}`,
     defence: (time: string) => `Bleu a eu ${time}`,

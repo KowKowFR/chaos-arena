@@ -1,3 +1,4 @@
+import { Jargon } from "../ui/Jargon.tsx";
 import { lazy, Suspense, useEffect, useState } from "react";
 import { messages } from "../i18n/index.ts";
 import { useMotionGate } from "../motion/useMotionGate.ts";
@@ -128,7 +129,7 @@ export function FightView({
         className={styles.caption}
         aria-live={announce ? "polite" : undefined}
       >
-        {beat.caption}
+        <Jargon text={beat.caption} />
         {callouts?.red && (
           <span className={styles.detail}>
             {" "}

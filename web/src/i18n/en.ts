@@ -2604,6 +2604,75 @@ export const en = {
   },
 
   // --- Not found (src/screens/not-found) ---
+  jargon: [
+    {
+      words: ["pods?"],
+      text: "Pod: one running copy of a program. A service has one or more pods.",
+    },
+    {
+      words: ["p95"],
+      text: "p95: the response time 95% of requests stay under. The higher, the slower the site.",
+    },
+    {
+      words: ["gateway"],
+      text: "Gateway: the front door of the app, every request goes through it.",
+    },
+    {
+      words: ["SLOs?"],
+      text: "SLO: the site's quality target (fast enough, few errors). Green when met, red otherwise.",
+    },
+    {
+      words: ["tokens?"],
+      text: "Tokens: the pieces of text an AI reads and writes. An AI is paid per token.",
+    },
+    {
+      words: ["replicas?"],
+      text: "Replicas: the number of copies (pods) of a service.",
+    },
+    {
+      words: ["timeouts?"],
+      text: "Timeout: the longest wait; past it, the request is given up.",
+    },
+    {
+      words: ["retry", "retries"],
+      text: "Retry: an automatic new attempt after a failure.",
+    },
+    {
+      words: ["Prometheus", "PromQL"],
+      text: "Prometheus: the tool that measures the app (traffic, errors, slowness). PromQL is its query language.",
+    },
+    {
+      words: ["CPU"],
+      text: "CPU: the processor, the « brain » that computes.",
+    },
+    { words: ["RAM"], text: "RAM: the memory, the « short-term memory »." },
+    {
+      words: ["logs?"],
+      text: "Logs: what the program writes about what it does, with the time.",
+    },
+    {
+      words: ["rollback"],
+      text: "Rollback: going back to the previous version.",
+    },
+    { words: ["latency"], text: "Latency: the time waited for an answer." },
+    {
+      words: ["namespace"],
+      text: "Namespace: a closed space in the cluster; faults stay in « arena ».",
+    },
+    {
+      words: ["Kubernetes", "cluster"],
+      text: "Kubernetes (cluster): the system that runs and watches the app's programs.",
+    },
+    {
+      words: ["autoscaling"],
+      text: "Autoscaling: adding copies automatically when load rises.",
+    },
+    {
+      words: ["circuit breaker"],
+      text: "Circuit breaker: stops calls to a failing service so nothing else blocks.",
+    },
+  ],
+
   timing: {
     attack: (time: string) => `Red attacked in ${time}`,
     defence: (time: string) => `Blue had ${time}`,

@@ -1,3 +1,4 @@
+import { Jargon } from "../ui/Jargon.tsx";
 import { useId } from "react";
 import { messages } from "../i18n/index.ts";
 import { classNames } from "../ui/classNames.ts";
@@ -140,7 +141,9 @@ export function BodyView({ input }: { input: BodyInput }) {
           {state.symptoms.length > 0 ? (
             <ul className={styles.symptoms}>
               {state.symptoms.map((symptom) => (
-                <li key={symptom}>{symptom}</li>
+                <li key={symptom}>
+                  <Jargon text={symptom} />
+                </li>
               ))}
             </ul>
           ) : (
@@ -148,7 +151,8 @@ export function BodyView({ input }: { input: BodyInput }) {
           )}
           {state.care !== null && (
             <p>
-              <b className={styles.blue}>{t.healing}</b> {state.care}
+              <b className={styles.blue}>{t.healing}</b>{" "}
+              <Jargon text={state.care} />
             </p>
           )}
           {state.drawersOpen && <p className={styles.muted}>{t.drawers}</p>}

@@ -1,3 +1,4 @@
+import { Jargon } from "../ui/Jargon.tsx";
 import { Link } from "react-router";
 import { paths } from "../routing/paths.ts";
 import { useId } from "react";
@@ -41,7 +42,9 @@ export function DefenceAdvice({
           <Heading className={styles.heading}>{t.counter}</Heading>
           <ul className={styles.list}>
             {advice.counters.map((counter) => (
-              <li key={counter}>{counter}</li>
+              <li key={counter}>
+                <Jargon text={counter} />
+              </li>
             ))}
           </ul>
           <Link to={paths.attacks} className={styles.more}>
@@ -54,7 +57,9 @@ export function DefenceAdvice({
             {advice.reasons.map((reason) => (
               <li key={reason.text} className={styles.reason}>
                 <Badge tone={TONE[reason.kind]}>{t.kinds[reason.kind]}</Badge>
-                <span>{reason.text}</span>
+                <span>
+                  <Jargon text={reason.text} />
+                </span>
               </li>
             ))}
           </ul>
