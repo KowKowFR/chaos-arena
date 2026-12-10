@@ -1720,6 +1720,7 @@ export const fr: Messages = {
       intro:
         "Tous les tournois de la série ensemble : qui a battu qui en 1 contre 1, et qui attaque et défend le mieux.",
       duels: {
+        roundShort: (n: number) => `Manche ${n} :`,
         title: "Duels",
         caption:
           "Deux modèles qui se sont affrontés en échangeant les rôles : un point par manche gagnée, en attaque ou en défense.",
@@ -2347,6 +2348,8 @@ export const fr: Messages = {
   timing: {
     attack: (time: string) => `Rouge a attaqué en ${time}`,
     defence: (time: string) => `Bleu a eu ${time}`,
+    repaired: (time: string) => `Bleu a réparé en ${time}`,
+    notRepaired: (time: string) => `Bleu n'a pas réparé en ${time}`,
     limit: (time: string) => `limite de la manche : ${time}`,
     blueInTime: "Bleu a réparé à temps",
     blueLate: "Bleu n'a pas réparé à temps",

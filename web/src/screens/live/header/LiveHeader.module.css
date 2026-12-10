@@ -50,3 +50,10 @@
   min-width: 0;
   max-width: 560px;
 }
+
+/* Red's and Blue's times of the round, in plain words. */
+.times {
+  margin: 4px 0 0;
+  color: var(--mu);
+  font-size: 13px;
+}

@@ -1,3 +1,4 @@
+import { timingText } from "../../rules/timing.ts";
 import { useMemo } from "react";
 import { Link } from "react-router";
 import { DefenceAdvice } from "../../fight/DefenceAdvice.tsx";
@@ -55,6 +56,12 @@ export function RoundReplay({ log }: RoundReplayProps) {
   const step = steps[player.index];
   const round = { over: !header.running, winner: log.summary.round?.winner };
   const summary = log.summary;
+  const times = timingText({
+    attackMs: summary.attack_ms ?? null,
+    defenceMs: summary.defence_ms ?? null,
+    limitMs: null,
+    winner: summary.round?.winner ?? null,
+  });
   const advice =
     header.running || summary.attack === null ? null : (
       <DefenceAdvice
@@ -95,6 +102,10 @@ export function RoundReplay({ log }: RoundReplayProps) {
           </span>
         </div>
       </div>
+
+      {times !== "" && (
+        <p className={`ca-up ${styles.delay1} ${styles.times}`}>{times}</p>
+      )}
 
       {header.running && (
         <p className={`ca-up ${styles.delay1} ${styles.note}`}>

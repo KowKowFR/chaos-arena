@@ -126,6 +126,24 @@ function DuelCard({ duel, limitMs }: { duel: Duel; limitMs: number | null }) {
           );
         })}
       </ol>
+      <ol className={styles.times} role="list">
+        {duel.rounds.map((round) => {
+          const text = timingText({
+            attackMs: round.attackMs,
+            defenceMs: round.defenceMs,
+            limitMs: null,
+            winner: round.side,
+          });
+          return text === "" ? null : (
+            <li key={round.id}>
+              <span className={styles.timesRound}>
+                {t.duels.roundShort(round.number)}
+              </span>{" "}
+              {text}
+            </li>
+          );
+        })}
+      </ol>
     </div>
   );
 }

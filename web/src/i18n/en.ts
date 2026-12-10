@@ -1858,6 +1858,7 @@ export const en = {
       intro:
         "Every tournament of the series together: who beat whom one on one, and who attacks and defends best.",
       duels: {
+        roundShort: (n: number) => `Round ${n} :`,
         title: "Duels",
         caption:
           "Two models that played each other, swapping sides: one point per round won, attacking or defending.",
@@ -2605,6 +2606,8 @@ export const en = {
   timing: {
     attack: (time: string) => `Red attacked in ${time}`,
     defence: (time: string) => `Blue had ${time}`,
+    repaired: (time: string) => `Blue repaired in ${time}`,
+    notRepaired: (time: string) => `Blue did not repair in ${time}`,
     limit: (time: string) => `round limit: ${time}`,
     blueInTime: "Blue repaired in time",
     blueLate: "Blue did not repair in time",

@@ -17,7 +17,7 @@ describe("round timing", () => {
         winner: "red",
       }),
     ).toBe(
-      "Rouge a attaqué en 1 min 04 · Bleu a eu 5 min · limite de la manche : 10 min · Bleu n'a pas réparé à temps",
+      "Rouge a attaqué en 1 min 04 · Bleu n'a pas réparé en 5 min · limite de la manche : 10 min",
     );
     expect(
       timingText({
