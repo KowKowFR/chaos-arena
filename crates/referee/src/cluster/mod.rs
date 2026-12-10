@@ -183,6 +183,11 @@ pub trait Cluster: Send + Sync {
 
     /// Creates a custom object. Fails with [`ClusterError::Conflict`] if an
     /// object of that kind and name already exists.
+    /// Sets the replicas of the spare copy of `service`, the deployment
+    /// `<service>-spare`: a preventive defence the referee sets up at the
+    /// start of a round. Git keeps it at 0.
+    async fn scale_spare(&self, service: Service, replicas: u32) -> Result<(), ClusterError>;
+
     async fn create_object(&self, object: &CustomObject) -> Result<(), ClusterError>;
 
     /// Deletes a custom object. Fails with [`ClusterError::NotFound`] if it

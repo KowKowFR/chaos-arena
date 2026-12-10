@@ -814,7 +814,10 @@ impl<'r> Walk<'r> {
         // it had time to do.
         let attacked = matches!(
             outcome,
-            Outcome::Recovered | Outcome::InProgressTimedOut | Outcome::RecoveringTimedOut
+            Outcome::Recovered
+                | Outcome::InProgressTimedOut
+                | Outcome::RecoveringTimedOut
+                | Outcome::Parried
         );
         let effective = attacked
             .then(|| self.attack_at.map(|_| self.breached_enough()))
@@ -848,6 +851,9 @@ impl<'r> Walk<'r> {
             // Nobody won or lost: the points earned until the stop stand,
             // and the end adds none.
             Outcome::Stopped => {}
+            // The defences absorbed the fault: Blue wins the round, and an
+            // attack that did no harm is scored like any ineffective one.
+            Outcome::Parried => {}
         }
     }
 
@@ -871,7 +877,10 @@ impl<'r> Walk<'r> {
         match self.furthest {
             Phase::Open => Some(Outcome::OpenTimedOut),
             Phase::Attack => Some(Outcome::AttackTimedOut),
-            Phase::InProgress => Some(Outcome::InProgressTimedOut),
+            Phase::InProgress => match winner {
+                Side::Blue => Some(Outcome::Parried),
+                Side::Red => Some(Outcome::InProgressTimedOut),
+            },
             Phase::Recovering => match winner {
                 Side::Blue => Some(Outcome::Recovered),
                 Side::Red => Some(Outcome::RecoveringTimedOut),

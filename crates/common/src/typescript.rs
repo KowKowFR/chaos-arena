@@ -34,9 +34,9 @@ use ts_rs::{Config, TypeVisitor, TS};
 
 use crate::read_api::samples as read_api_samples;
 use crate::read_api::{
-    Actor, Connection, Contender, ErrorBody, ErrorCode, IntensityLevel, ModelSpeed, RoundOutcome,
-    RoundSummary, Rules, RulesPreset, SloColour, TournamentStatus, UsageBucket, UsagePeriod,
-    UsageQuery,
+    Actor, Connection, Contender, Defences, ErrorBody, ErrorCode, IntensityLevel, ModelSpeed,
+    RoundOutcome, RoundSummary, Rules, RulesPreset, SloColour, TournamentStatus, UsageBucket,
+    UsagePeriod, UsageQuery,
 };
 use crate::testing::{round_id, timestamp, tool_call_id, tournament_id};
 use crate::{
@@ -367,6 +367,7 @@ fn read_api(bindings: &mut Bindings) {
         Rules::default(),
         Rules::of(RulesPreset::Restricted),
     ]);
+    bindings.add([Defences::ALL, Defences::default()]);
     bindings.add(TournamentStatus::ALL);
     bindings.add(RoundOutcome::ALL);
     bindings.add(Actor::ALL);
@@ -787,6 +788,7 @@ fn every_public_wire_type_is_exported_once() {
             "CreditBalance",
             "CreditBudget",
             "DefenceStats",
+            "Defences",
             "Diagnosis",
             "DiagnosisOutcome",
             "ErrorBody",

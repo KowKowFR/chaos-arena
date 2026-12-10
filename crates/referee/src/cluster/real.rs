@@ -149,6 +149,11 @@ impl KubeCluster {
     }
 }
 
+/// The name of the spare deployment of `service`.
+fn spare_name(service: Service) -> String {
+    format!("{}-spare", service.as_str())
+}
+
 #[async_trait]
 impl Cluster for KubeCluster {
     fn namespace(&self) -> &str {
@@ -238,6 +243,20 @@ impl Cluster for KubeCluster {
 
         self.patch_deployment(service, &Patch::Merge(scale_patch(replicas)))
             .await
+    }
+
+    async fn scale_spare(&self, service: Service, replicas: u32) -> Result<(), ClusterError> {
+        let replicas = replica_count(replicas)?;
+        let name = spare_name(service);
+        self.api::<KubeDeployment>()
+            .patch(
+                &name,
+                &PatchParams::default(),
+                &Patch::Merge(scale_patch(replicas)),
+            )
+            .await
+            .map(drop)
+            .map_err(|error| api_error(&error, Some(("Deployment", name.as_str()))))
     }
 
     async fn restart(&self, service: Service) -> Result<(), ClusterError> {
@@ -814,6 +833,22 @@ mod tests {
             .map(|revision| (revision.revision, revision.current))
             .collect();
         assert_eq!(revisions, [(2, false), (3, true)]);
+    }
+
+    #[tokio::test]
+    async fn scale_spare_patches_the_replicas_of_the_spare_deployment() {
+        let (cluster, requests) = cluster(vec![ok(fixtures::deployment())]);
+
+        cluster.scale_spare(Service::Tasks, 1).await.unwrap();
+
+        assert_eq!(
+            sent(&requests),
+            [Sent::patch(
+                "/apis/apps/v1/namespaces/arena/deployments/tasks-spare?",
+                "application/merge-patch+json",
+                json!({ "spec": { "replicas": 1 } }),
+            )]
+        );
     }
 
     #[tokio::test]

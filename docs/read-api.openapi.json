@@ -819,6 +819,27 @@
           }
         }
       },
+      "Defences": {
+        "type": "object",
+        "description": "The preventive defences of the demo app: countermeasures put in place\nbefore Red attacks, so that some faults do no harm. The referee switches\nthem on at the start of each round, and the sync of the round's end puts\nthe app back to Git, where they are off.\n\n| Defence | What it does | Parries |\n|---|---|---|\n| `spare_copies` | a spare copy of `gateway` and of `tasks`, out of reach of the faults of the main copy; the gateway calls each copy of `tasks` and sets a failing one aside | every fault on `tasks`; `pod_kill` and `scale_to_zero` on `gateway` |\n| `notify_queue` | `tasks` answers once the task is stored and sends the notification afterwards, with retries | every fault on `notifier` |\n| `config_guard` | each service replaces an absurd timing setting by its safe default | `bad_config` |\n\nNothing parries `network_latency`, `packet_loss`, `http_error` or\n`cpu_stress` on `gateway`: the front door has no copy in front of it.",
+        "properties": {
+          "spare_copies": {
+            "type": "boolean",
+            "description": "Spare copies of `gateway` and `tasks`, and calls to each copy.",
+            "default": false
+          },
+          "notify_queue": {
+            "type": "boolean",
+            "description": "Notifications sent after the answer, with retries.",
+            "default": false
+          },
+          "config_guard": {
+            "type": "boolean",
+            "description": "Absurd timing settings replaced by safe defaults.",
+            "default": false
+          }
+        }
+      },
       "Diagnosis": {
         "type": "object",
         "description": "Blue's claim about the fault of the round: which service is hit, by which\nkind of fault.\n\nThis is the body Blue submits to `POST /agents/rounds/{id}/diagnosis`. The\nreferee compares it with Red's `Attack` and answers with a\n`GradedDiagnosis`.\n\n```json\n{ \"service\": \"tasks\", \"kind\": \"packet_loss\" }\n```",
@@ -1662,7 +1683,8 @@
           "attack_timed_out",
           "in_progress_timed_out",
           "recovering_timed_out",
-          "stopped"
+          "stopped",
+          "parried"
         ]
       },
       "RoundPlayers": {
@@ -2282,6 +2304,10 @@
           "rules": {
             "$ref": "#/components/schemas/Rules",
             "description": "How hard each side may go. The standard rules when left out."
+          },
+          "defences": {
+            "$ref": "#/components/schemas/Defences",
+            "description": "The preventive defences of the demo app, set up by the referee at the\nstart of each round. None when left out."
           }
         }
       },

@@ -1911,6 +1911,10 @@ mod tests {
             self.0.set_env_var(service, name, value).await
         }
 
+        async fn scale_spare(&self, service: Service, replicas: u32) -> Result<(), ClusterError> {
+            self.0.scale_spare(service, replicas).await
+        }
+
         async fn create_object(&self, object: &CustomObject) -> Result<(), ClusterError> {
             self.0.create_object(object).await
         }

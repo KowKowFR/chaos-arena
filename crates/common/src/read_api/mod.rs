@@ -66,8 +66,8 @@ mod tournament;
 mod usage;
 
 pub use config::{
-    AiPlayer, BlueBudget, BluePlayer, ConfigError, Connection, IntensityLevel, RedPlayer,
-    Defences, RoundPlayers, Rules, RulesPreset, TournamentConfig,
+    AiPlayer, BlueBudget, BluePlayer, ConfigError, Connection, Defences, IntensityLevel, RedPlayer,
+    RoundPlayers, Rules, RulesPreset, TournamentConfig,
 };
 pub use error::{ErrorBody, ErrorCode, ErrorDetail};
 pub use log::{Actor, MarkerDetail, RoundLog, RoundMarker, RoundStep, SloColour, StepDetail};

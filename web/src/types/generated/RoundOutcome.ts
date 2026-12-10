@@ -18,4 +18,4 @@
  * The winner column is the referee's rule and travels in
  * [`Round::winner`]; it is repeated here for readers only.
  */
-export type RoundOutcome = "recovered" | "open_timed_out" | "attack_timed_out" | "in_progress_timed_out" | "recovering_timed_out" | "stopped";
+export type RoundOutcome = "recovered" | "open_timed_out" | "attack_timed_out" | "in_progress_timed_out" | "recovering_timed_out" | "stopped" | "parried";

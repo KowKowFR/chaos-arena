@@ -165,6 +165,11 @@ impl Cluster for Slow {
         self.inner.set_env_var(service, name, value).await
     }
 
+    async fn scale_spare(&self, service: Service, replicas: u32) -> Result<(), ClusterError> {
+        self.pass(Operation::ScaleSpare).await;
+        self.inner.scale_spare(service, replicas).await
+    }
+
     async fn create_object(&self, object: &CustomObject) -> Result<(), ClusterError> {
         self.pass(Operation::CreateObject).await;
         self.inner.create_object(object).await

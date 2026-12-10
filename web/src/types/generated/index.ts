@@ -12,6 +12,7 @@ export type { Contender } from "./Contender.ts";
 export type { CreditBalance } from "./CreditBalance.ts";
 export type { CreditBudget } from "./CreditBudget.ts";
 export type { DefenceStats } from "./DefenceStats.ts";
+export type { Defences } from "./Defences.ts";
 export type { Diagnosis } from "./Diagnosis.ts";
 export type { DiagnosisOutcome } from "./DiagnosisOutcome.ts";
 export type { ErrorBody } from "./ErrorBody.ts";

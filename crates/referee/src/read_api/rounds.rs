@@ -122,7 +122,8 @@ impl RoundRecord {
         Some(match (self.attack.is_some(), self.round.winner) {
             (false, None) => RoundOutcome::OpenTimedOut,
             (false, Some(_)) => RoundOutcome::AttackTimedOut,
-            (true, Some(Side::Blue)) => RoundOutcome::Recovered,
+            (true, Some(Side::Blue)) if diagnosed => RoundOutcome::Recovered,
+            (true, Some(Side::Blue)) => RoundOutcome::Parried,
             (true, _) if diagnosed => RoundOutcome::RecoveringTimedOut,
             (true, _) => RoundOutcome::InProgressTimedOut,
         })

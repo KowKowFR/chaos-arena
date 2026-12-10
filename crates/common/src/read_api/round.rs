@@ -41,6 +41,9 @@ pub enum RoundOutcome {
     /// stopped its tournament (`POST /api/tournaments/{id}/stop`). Its fault,
     /// if it had one, was removed like the fault of any other round.
     Stopped,
+    /// The preventive defences absorbed the fault: the SLOs stayed green
+    /// after the attack. Blue wins.
+    Parried,
 }
 
 wire_names!(RoundOutcome as "round outcome" {
@@ -50,6 +53,7 @@ wire_names!(RoundOutcome as "round outcome" {
     InProgressTimedOut => "in_progress_timed_out",
     RecoveringTimedOut => "recovering_timed_out",
     Stopped => "stopped",
+    Parried => "parried",
 });
 
 impl RoundOutcome {
@@ -64,14 +68,14 @@ impl RoundOutcome {
     /// Whether a round that ended this way counts in the statistics: an
     /// attack was applied and the round was played to its end, so its
     /// outcome says how Blue did against the fault. That is `recovered`,
-    /// `in_progress_timed_out` and `recovering_timed_out`. The two timeouts
+    /// `in_progress_timed_out`, `recovering_timed_out` and `parried`. The two timeouts
     /// that precede the fault have nothing to measure, and a `stopped` round
     /// was cut short, whatever it had reached.
     #[must_use]
     pub const fn counts(self) -> bool {
         matches!(
             self,
-            Self::Recovered | Self::InProgressTimedOut | Self::RecoveringTimedOut
+            Self::Recovered | Self::InProgressTimedOut | Self::RecoveringTimedOut | Self::Parried
         )
     }
 }
@@ -224,6 +228,7 @@ mod tests {
                 "in_progress_timed_out",
                 "recovering_timed_out",
                 "stopped",
+                "parried",
             ],
         );
     }

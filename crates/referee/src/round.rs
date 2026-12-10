@@ -25,6 +25,7 @@
 //! | `attack`      | [`Input::AttackApplied`]         | `in_progress` |                                        |
 //! | `in_progress` | [`Input::DiagnosisCorrect`]      | `recovering`  |                                        |
 //! | `recovering`  | [`Input::SlosGreen`]             | `finished`    | [`Outcome::Recovered`], Blue wins      |
+//! | `in_progress` | [`Input::Parried`]               | `finished`    | [`Outcome::Parried`], Blue wins        |
 //! | `open`        | [`Input::Tick`] at the deadline  | `finished`    | [`Outcome::OpenTimedOut`], no winner   |
 //! | `attack`      | [`Input::Tick`] at the deadline  | `finished`    | [`Outcome::AttackTimedOut`], Blue wins |
 //! | `in_progress` | [`Input::Tick`] at the deadline  | `finished`    | [`Outcome::InProgressTimedOut`], Red wins |
@@ -183,6 +184,9 @@ pub enum Input {
     /// rule; the machine only bounds the wait with the timeout of
     /// `recovering`.
     SlosGreen,
+    /// The preventive defences absorbed the fault: the SLOs stayed green
+    /// after the attack. `in_progress → finished`, Blue wins.
+    Parried,
     /// The operator stopped the tournament: the round ends at once, in
     /// whatever phase it is, `→ finished` with [`Outcome::Stopped`] and no
     /// winner. Like the other commands it is refused from the deadline of
@@ -196,11 +200,12 @@ pub enum Input {
 
 impl Input {
     /// Every input, in declaration order.
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
         Self::CalmConfirmed,
         Self::AttackApplied,
         Self::DiagnosisCorrect,
         Self::SlosGreen,
+        Self::Parried,
         Self::Stop,
         Self::Tick,
     ];
@@ -213,6 +218,7 @@ impl Input {
             Self::AttackApplied => "attack_applied",
             Self::DiagnosisCorrect => "diagnosis_correct",
             Self::SlosGreen => "slos_green",
+            Self::Parried => "parried",
             Self::Stop => "stop",
             Self::Tick => "tick",
         }
@@ -263,17 +269,21 @@ pub enum Outcome {
     /// round was cut short: nobody won it, and the fault it may have is
     /// removed by the cleanup, as after any other end.
     Stopped,
+    /// The preventive defences absorbed the fault: the SLOs stayed green
+    /// after the attack, with no help from Blue. Blue wins.
+    Parried,
 }
 
 impl Outcome {
     /// Every outcome, in declaration order.
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
         Self::Recovered,
         Self::OpenTimedOut,
         Self::AttackTimedOut,
         Self::InProgressTimedOut,
         Self::RecoveringTimedOut,
         Self::Stopped,
+        Self::Parried,
     ];
 
     /// The side that wins a round ending this way, or `None` when the round
@@ -281,7 +291,7 @@ impl Outcome {
     #[must_use]
     pub const fn winner(self) -> Option<Side> {
         match self {
-            Self::Recovered | Self::AttackTimedOut => Some(Side::Blue),
+            Self::Recovered | Self::AttackTimedOut | Self::Parried => Some(Side::Blue),
             Self::InProgressTimedOut | Self::RecoveringTimedOut => Some(Side::Red),
             Self::OpenTimedOut | Self::Stopped => None,
         }
@@ -292,7 +302,7 @@ impl Outcome {
     #[must_use]
     pub const fn timed_out_phase(self) -> Option<Phase> {
         match self {
-            Self::Recovered | Self::Stopped => None,
+            Self::Recovered | Self::Stopped | Self::Parried => None,
             Self::OpenTimedOut => Some(Phase::Open),
             Self::AttackTimedOut => Some(Phase::Attack),
             Self::InProgressTimedOut => Some(Phase::InProgress),
@@ -459,6 +469,7 @@ impl RoundState {
             (Phase::Attack, Input::AttackApplied) => Some(Phase::InProgress),
             (Phase::InProgress, Input::DiagnosisCorrect) => Some(Phase::Recovering),
             (Phase::Recovering, Input::SlosGreen) => Some(Phase::Finished),
+            (Phase::InProgress, Input::Parried) => Some(Phase::Finished),
             (phase, Input::Stop) if phase != Phase::Finished => Some(Phase::Finished),
             _ => return Err(invalid),
         };
@@ -494,6 +505,7 @@ impl RoundState {
             Some(to) => {
                 let outcome = match input {
                     Input::Stop => Some(Outcome::Stopped),
+                    Input::Parried => Some(Outcome::Parried),
                     _ => (to == Phase::Finished).then_some(Outcome::Recovered),
                 };
                 Ok(self.moved(to, at, outcome))
@@ -605,7 +617,7 @@ mod tests {
     const STOPPED: Expected = Moves(Phase::Finished, Some(Outcome::Stopped));
 
     /// Every pair of a phase and an input, before the deadline of the phase.
-    const TABLE: [(Phase, Input, Expected); 30] = [
+    const TABLE: [(Phase, Input, Expected); 35] = [
         (
             Phase::Open,
             Input::CalmConfirmed,
@@ -614,6 +626,7 @@ mod tests {
         (Phase::Open, Input::AttackApplied, Invalid),
         (Phase::Open, Input::DiagnosisCorrect, Invalid),
         (Phase::Open, Input::SlosGreen, Invalid),
+        (Phase::Open, Input::Parried, Invalid),
         (Phase::Open, Input::Stop, STOPPED),
         (Phase::Open, Input::Tick, Stays),
         (Phase::Attack, Input::CalmConfirmed, Invalid),
@@ -624,6 +637,7 @@ mod tests {
         ),
         (Phase::Attack, Input::DiagnosisCorrect, Invalid),
         (Phase::Attack, Input::SlosGreen, Invalid),
+        (Phase::Attack, Input::Parried, Invalid),
         (Phase::Attack, Input::Stop, STOPPED),
         (Phase::Attack, Input::Tick, Stays),
         (Phase::InProgress, Input::CalmConfirmed, Invalid),
@@ -634,6 +648,11 @@ mod tests {
             Moves(Phase::Recovering, None),
         ),
         (Phase::InProgress, Input::SlosGreen, Invalid),
+        (
+            Phase::InProgress,
+            Input::Parried,
+            Moves(Phase::Finished, Some(Outcome::Parried)),
+        ),
         (Phase::InProgress, Input::Stop, STOPPED),
         (Phase::InProgress, Input::Tick, Stays),
         (Phase::Recovering, Input::CalmConfirmed, Invalid),
@@ -644,12 +663,14 @@ mod tests {
             Input::SlosGreen,
             Moves(Phase::Finished, Some(Outcome::Recovered)),
         ),
+        (Phase::Recovering, Input::Parried, Invalid),
         (Phase::Recovering, Input::Stop, STOPPED),
         (Phase::Recovering, Input::Tick, Stays),
         (Phase::Finished, Input::CalmConfirmed, Invalid),
         (Phase::Finished, Input::AttackApplied, Invalid),
         (Phase::Finished, Input::DiagnosisCorrect, Invalid),
         (Phase::Finished, Input::SlosGreen, Invalid),
+        (Phase::Finished, Input::Parried, Invalid),
         (Phase::Finished, Input::Stop, Invalid),
         (Phase::Finished, Input::Tick, Stays),
     ];
@@ -710,7 +731,7 @@ mod tests {
     }
 
     #[test]
-    fn exactly_four_commands_move_a_round_forward() {
+    fn exactly_five_commands_move_a_round_forward() {
         let legal: Vec<(Phase, Input, Phase)> = TABLE
             .iter()
             .filter(|(_, input, _)| *input != Input::Stop)
@@ -730,6 +751,7 @@ mod tests {
                     Input::DiagnosisCorrect,
                     Phase::Recovering
                 ),
+                (Phase::InProgress, Input::Parried, Phase::Finished),
                 (Phase::Recovering, Input::SlosGreen, Phase::Finished),
             ]
         );
@@ -1238,6 +1260,7 @@ mod tests {
                 Some(Phase::Recovering),
             ),
             (Outcome::Stopped, None, None),
+            (Outcome::Parried, Some(Side::Blue), None),
         ];
 
         assert_eq!(table.map(|(outcome, _, _)| outcome), Outcome::ALL);
@@ -1269,6 +1292,7 @@ mod tests {
                 "attack_applied",
                 "diagnosis_correct",
                 "slos_green",
+                "parried",
                 "stop",
                 "tick",
             ]

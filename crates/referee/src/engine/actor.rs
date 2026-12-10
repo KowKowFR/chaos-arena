@@ -140,6 +140,14 @@ enum Stage {
     Ending { stop_reason: Option<String> },
 }
 
+/// How long the SLOs must stay green after an attack, with preventive
+/// defences in place, for the round to end as parried.
+pub(super) const PARRY_PERIOD: Duration = Duration::from_secs(60);
+
+/// How long the rollout of the preventive defences may take before the
+/// round opens.
+const DEFENCES_ROLLOUT: Duration = Duration::from_secs(45);
+
 struct Waiting {
     number: u32,
     /// Past it, the tournament stops.
@@ -153,6 +161,12 @@ struct Waiting {
     /// The round after which the sync of `arena` runs: until it is done,
     /// no reading counts towards the green period.
     syncing: Option<RoundId>,
+    /// Whether the preventive defences of the tournament were set up for
+    /// this round (once `arena` is back to Git).
+    defended: bool,
+    /// Once defences were set up: the round does not open before, so that
+    /// their rollout is over when Red attacks.
+    settled_at: Option<Timestamp>,
 }
 
 /// Why the next round is not opened yet.
@@ -446,6 +460,8 @@ impl Actor {
                 streak: GreenStreak::default(),
                 problem: WaitProblem::NothingYet,
                 syncing: None,
+                defended: false,
+                settled_at: None,
             }),
             Some(StoredRound { round, .. }) if round.phase == Phase::Finished => {
                 // The cleanup may not have run, or not to its end: it runs
@@ -672,15 +688,23 @@ impl Actor {
     }
 
     /// In `open`, green long enough is the calm Red waits for; in
-    /// `recovering`, it is the recovery Blue waits for.
+    /// `recovering`, it is the recovery Blue waits for; in `in_progress`,
+    /// with preventive defences, it is a parried attack.
     async fn observe_play(&mut self, now: Timestamp, green: bool) {
         let settings = self.deps.settings;
+        let defended = self
+            .run
+            .as_ref()
+            .is_some_and(|run| !run.tournament.config.defences.is_none());
         let Some(live) = self.live_mut() else {
             return;
         };
         let (period, input) = match live.state.phase {
             Phase::Open => (settings.calm_period, Input::CalmConfirmed),
             Phase::Recovering => (settings.recovery_period, Input::SlosGreen),
+            // With preventive defences, SLOs that stay green after the attack
+            // mean the defences absorbed it.
+            Phase::InProgress if defended => (PARRY_PERIOD, Input::Parried),
             _ => return,
         };
         live.streak.observe(now, green);
@@ -706,10 +730,24 @@ impl Actor {
             }
             return;
         }
+        if !waiting.defended {
+            waiting.defended = true;
+            if self.set_up_defences(now).await {
+                return;
+            }
+        }
+        let Some(Run {
+            stage: Stage::Waiting(waiting),
+            ..
+        }) = &mut self.run
+        else {
+            return;
+        };
         waiting.streak.observe(now, green);
         let ready = waiting
             .green_for
-            .is_none_or(|period| waiting.streak.reached(now, period));
+            .is_none_or(|period| waiting.streak.reached(now, period))
+            && waiting.settled_at.is_none_or(|settled| now >= settled);
 
         if ready {
             match self.load_generator_running().await {
@@ -735,6 +773,34 @@ impl Actor {
         if expired {
             self.give_up_waiting(now).await;
         }
+    }
+
+    /// Sets the preventive defences of the tournament up before the next
+    /// round; `true` when it did, and the green period starts over.
+    async fn set_up_defences(&mut self, now: Timestamp) -> bool {
+        let Some(Run { tournament, .. }) = &self.run else {
+            return false;
+        };
+        let defences = tournament.config.defences;
+        if defences.is_none() {
+            return false;
+        }
+        let cluster = Arc::clone(&self.deps.cluster);
+        if let Err(error) = within(crate::defences::set_up(cluster.as_ref(), defences)).await {
+            tracing::warn!(%error, "the preventive defences could not all be set up");
+        }
+        let settings = self.deps.settings;
+        if let Some(Run {
+            stage: Stage::Waiting(waiting),
+            ..
+        }) = &mut self.run
+        {
+            waiting.streak = GreenStreak::default();
+            waiting.green_for = Some(settings.green_period);
+            waiting.settled_at = Some(after(now, DEFENCES_ROLLOUT));
+        }
+        tracing::info!(?defences, "preventive defences set up");
+        true
     }
 
     fn set_wait_problem(&mut self, problem: WaitProblem) {
@@ -1135,6 +1201,8 @@ impl Actor {
                             streak: GreenStreak::default(),
                             problem: WaitProblem::NothingYet,
                             syncing: Some(round.id),
+                            defended: false,
+                            settled_at: None,
                         })
                     };
                 }
@@ -1576,6 +1644,8 @@ impl Actor {
                 streak: GreenStreak::default(),
                 problem: WaitProblem::NothingYet,
                 syncing: None,
+                defended: false,
+                settled_at: None,
             }),
             tournament: tournament.clone(),
             stopped: false,

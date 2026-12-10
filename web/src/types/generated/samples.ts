@@ -13,6 +13,7 @@ import type {
   CreditBalance,
   CreditBudget,
   DefenceStats,
+  Defences,
   Diagnosis,
   DiagnosisOutcome,
   ErrorBody,
@@ -284,6 +285,18 @@ export const samples = {
       "useless_actions": 0,
       "blue_tokens": 0,
       "blue_tokens_per_resolved_round": null
+    },
+  ],
+  Defences: [
+    {
+      "spare_copies": true,
+      "notify_queue": true,
+      "config_guard": true
+    },
+    {
+      "spare_copies": false,
+      "notify_queue": false,
+      "config_guard": false
     },
   ],
   Diagnosis: [
@@ -2144,6 +2157,7 @@ export const samples = {
     "in_progress_timed_out",
     "recovering_timed_out",
     "stopped",
+    "parried",
   ],
   RoundPlayers: [
     {
@@ -5609,6 +5623,7 @@ export const samples = {
   CreditBalance: CreditBalance[];
   CreditBudget: CreditBudget[];
   DefenceStats: DefenceStats[];
+  Defences: Defences[];
   Diagnosis: Diagnosis[];
   DiagnosisOutcome: DiagnosisOutcome[];
   ErrorBody: ErrorBody[];

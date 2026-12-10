@@ -59,6 +59,10 @@ impl Cluster for UnavailableCluster {
         self.fail()
     }
 
+    async fn scale_spare(&self, _service: Service, _replicas: u32) -> Result<(), ClusterError> {
+        self.fail()
+    }
+
     async fn rollout_history(&self, _service: Service) -> Result<Vec<Revision>, ClusterError> {
         self.fail()
     }

@@ -39,6 +39,8 @@ pub enum Operation {
     SetMemoryLimit,
     /// [`Cluster::set_env_var`].
     SetEnvVar,
+    /// [`Cluster::scale_spare`].
+    ScaleSpare,
     /// [`Cluster::create_object`].
     CreateObject,
     /// [`Cluster::delete_object`].
@@ -87,6 +89,13 @@ pub enum Call {
         /// The requested value, `None` to remove the variable.
         value: Option<String>,
     },
+    /// [`Cluster::scale_spare`].
+    ScaleSpare {
+        /// The service whose spare copy is scaled.
+        service: Service,
+        /// The requested number of replicas.
+        replicas: u32,
+    },
     /// [`Cluster::create_object`].
     CreateObject(CustomObject),
     /// [`Cluster::delete_object`].
@@ -120,6 +129,7 @@ impl Call {
             Self::Rollback(_) => Operation::Rollback,
             Self::SetMemoryLimit { .. } => Operation::SetMemoryLimit,
             Self::SetEnvVar { .. } => Operation::SetEnvVar,
+            Self::ScaleSpare { .. } => Operation::ScaleSpare,
             Self::CreateObject(_) => Operation::CreateObject,
             Self::DeleteObject { .. } => Operation::DeleteObject,
             Self::ListObjects { .. } => Operation::ListObjects,
@@ -664,6 +674,15 @@ impl Cluster for FakeCluster {
 
         replica_count(replicas)?;
         state.fake_deployment(service)?.replicas = replicas;
+        state.tick();
+        Ok(())
+    }
+
+    async fn scale_spare(&self, service: Service, replicas: u32) -> Result<(), ClusterError> {
+        let mut state = self.state();
+        state.begin(Call::ScaleSpare { service, replicas })?;
+
+        replica_count(replicas)?;
         state.tick();
         Ok(())
     }
