@@ -98,7 +98,12 @@ export const fr: Messages = {
     title: "Le combat",
     label: (sport: string, caption: string) =>
       `Rouge contre Bleu, en ${sport}. ${caption}`,
-    still: "Image fixe : la 3D n'est pas disponible dans ce navigateur.",
+    still: "Image fixe : ce navigateur n'a pas la 3D (WebGL désactivé).",
+    loadFailed:
+      "La 3D n'a pas pu se charger, souvent juste après une mise à jour du site.",
+    drawFailed:
+      "La 3D s'est arrêtée sur cet appareil : voici le dessin à la place.",
+    reload: "Recharger la page",
     demo: "Combat de démonstration",
     sports: {
       boxing: "boxe anglaise",

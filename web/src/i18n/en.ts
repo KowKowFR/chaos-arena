@@ -54,7 +54,11 @@ export const en = {
     title: "The fight",
     label: (sport: string, caption: string) =>
       `Red against Blue, in ${sport}. ${caption}`,
-    still: "Still picture: 3D is not available in this browser.",
+    still: "Still picture: this browser has no 3D (WebGL is off).",
+    loadFailed:
+      "The 3D could not load, often right after the site was updated.",
+    drawFailed: "The 3D stopped on this device: here is the drawing instead.",
+    reload: "Reload the page",
     demo: "Demonstration fight",
     sports: {
       boxing: "boxing",

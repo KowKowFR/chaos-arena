@@ -33,14 +33,76 @@
   }
 }
 
+/* The drawing shown in place of the 3D. */
 .still {
-  display: grid;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 40px 24px 16px;
+}
+
+.illustration {
+  width: min(100%, 460px);
+  height: auto;
+  max-height: 78%;
+}
+
+.mat {
+  fill: var(--sf2);
+}
+
+.ropes line {
+  stroke: var(--bd);
+  stroke-width: 3;
+  stroke-linecap: round;
+}
+
+.redFill {
+  fill: var(--re);
+}
+
+.blueFill {
+  fill: var(--bl);
+}
+
+.skin {
+  fill: #e0b48c;
+}
+
+.shorts {
+  fill: var(--tx);
+  opacity: 0.55;
+}
+
+.leg,
+.arm {
+  stroke: #e0b48c;
+  stroke-width: 7;
+  stroke-linecap: round;
+}
+
+.shadow {
+  fill: #000;
+  opacity: 0.25;
+}
+
+.note {
   margin: 0;
-  padding: 24px;
-  place-items: center;
   color: var(--mu);
-  font-size: 14px;
+  font-size: 13px;
   text-align: center;
+}
+
+.reload {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--tx);
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
 }
 
 .corner,
