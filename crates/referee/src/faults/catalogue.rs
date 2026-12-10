@@ -312,9 +312,7 @@ pub fn check_pair(first: &Fault, second: &Fault, relaxed: bool) -> Result<(), Pa
     if first.kind == second.kind {
         return Err(PairError::SameKind(first.kind));
     }
-    if !relaxed
-        && DEPLOYMENT_KINDS.contains(&first.kind)
-        && DEPLOYMENT_KINDS.contains(&second.kind)
+    if !relaxed && DEPLOYMENT_KINDS.contains(&first.kind) && DEPLOYMENT_KINDS.contains(&second.kind)
     {
         return Err(PairError::TwoDeploymentFaults(first.kind, second.kind));
     }
@@ -1337,5 +1335,42 @@ mod tests {
         for (error, message) in cases {
             assert_eq!(error.to_string(), message);
         }
+    }
+
+    #[test]
+    fn the_pair_rules_follow_the_rules_of_play() {
+        use common::read_api::{Rules, RulesPreset};
+        use common::Fault;
+
+        use super::{check_pair, pair_rules, PairError};
+
+        let fault = |kind, target| Fault {
+            kind,
+            target,
+            intensity: None,
+        };
+        let config = fault(FaultKind::BadConfig, Service::Tasks);
+        let zero = fault(FaultKind::ScaleToZero, Service::Notifier);
+        assert_eq!(
+            check_pair(&config, &zero, false),
+            Err(PairError::TwoDeploymentFaults(
+                FaultKind::BadConfig,
+                FaultKind::ScaleToZero
+            ))
+        );
+        assert_eq!(check_pair(&config, &zero, true), Ok(()));
+        // What keeps a fault from hiding the other is not balance.
+        let killed = fault(FaultKind::PodKill, Service::Tasks);
+        assert!(check_pair(&config, &killed, true).is_err());
+
+        let standard = pair_rules(&Rules::default());
+        assert!(standard.iter().any(|rule| rule.contains("At most one")));
+        assert!(standard.last().unwrap().contains("lift the fault"));
+        let max = pair_rules(&Rules::of(RulesPreset::Max));
+        assert!(!max.iter().any(|rule| rule.contains("At most one")));
+        assert!(max.last().unwrap().contains("does not lift"));
+        let restricted = pair_rules(&Rules::of(RulesPreset::Restricted));
+        assert!(restricted[0].contains("one fault"));
+        assert_eq!(restricted.len(), 2);
     }
 }

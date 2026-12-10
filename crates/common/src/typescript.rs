@@ -35,7 +35,8 @@ use ts_rs::{Config, TypeVisitor, TS};
 use crate::read_api::samples as read_api_samples;
 use crate::read_api::{
     Actor, Connection, Contender, ErrorBody, ErrorCode, IntensityLevel, ModelSpeed, RoundOutcome,
-    RoundSummary, Rules, RulesPreset, SloColour, TournamentStatus, UsageBucket, UsagePeriod, UsageQuery,
+    RoundSummary, Rules, RulesPreset, SloColour, TournamentStatus, UsageBucket, UsagePeriod,
+    UsageQuery,
 };
 use crate::testing::{round_id, timestamp, tool_call_id, tournament_id};
 use crate::{

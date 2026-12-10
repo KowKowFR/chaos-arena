@@ -712,8 +712,8 @@ mod tests {
     use serde_json::json;
 
     use super::{
-        AiPlayer, BlueBudget, BluePlayer, ConfigError, Connection, IntensityLevel, RedPlayer, Rules,
-        RulesPreset,
+        AiPlayer, BlueBudget, BluePlayer, ConfigError, Connection, IntensityLevel, RedPlayer,
+        Rules, RulesPreset,
     };
     use crate::read_api::samples;
     use crate::read_api::TournamentConfig;
@@ -1209,7 +1209,10 @@ mod tests {
             },
             ..TournamentConfig::default()
         };
-        assert_eq!(config.problems(), [ConfigError::MaxFaults { max_faults: 3 }]);
+        assert_eq!(
+            config.problems(),
+            [ConfigError::MaxFaults { max_faults: 3 }]
+        );
         assert_eq!(
             ConfigError::MaxFaults { max_faults: 0 }.to_string(),
             "rules.max_faults must be 1 or 2, got 0"

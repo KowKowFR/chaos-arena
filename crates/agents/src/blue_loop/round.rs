@@ -7,7 +7,7 @@ use std::time::Duration;
 use common::agent_api::{Budget, RoundStatus, ToolRequest, ToolResponse};
 use common::{
     DiagnosisOutcome, GradedDiagnosis, Phase, RefusalReason, RoundId, Side, Timestamp, ToolKind,
-    ToolName, ToolVerdict, ANOTHER_FAULT_ACTIVE,
+    ToolName, ToolVerdict, ANOTHER_FAULT_ACTIVE, REPAIR_REQUIRED,
 };
 use serde_json::{Map, Value};
 use tokio::time::Instant;
@@ -149,6 +149,9 @@ pub(super) struct Play<'a, L, R> {
     budget: Budget,
     turns: u32,
     reminders: u32,
+    /// Every fault is named and the referee left them in place: Blue repairs
+    /// the service until the SLOs are healthy or the round ends.
+    repairing: bool,
     calls: CallStats,
     refusals: Vec<RefusedCall>,
     diagnoses: Vec<GradedDiagnosis>,
@@ -179,6 +182,7 @@ impl<'a, L: Llm, R: Referee> Play<'a, L, R> {
             budget: status.budget,
             turns: 0,
             reminders: 0,
+            repairing: false,
             calls: CallStats::default(),
             refusals: Vec::new(),
             diagnoses: Vec::new(),
@@ -211,7 +215,12 @@ impl<'a, L: Llm, R: Referee> Play<'a, L, R> {
             return Ok(RoundEnd::TimedOut);
         }
 
-        let opening = messages::opening(&status.round, &self.budget, self.time_left());
+        let opening = messages::opening(
+            &status.round,
+            &self.budget,
+            self.time_left(),
+            status.rules.as_ref(),
+        );
         let mut conversation =
             Conversation::new(agent.system.clone(), agent.tools.clone(), opening);
         let mut retries_left = config.model_retries;
@@ -276,6 +285,9 @@ impl<'a, L: Llm, R: Referee> Play<'a, L, R> {
                         return Ok(end);
                     }
                 }
+                // Blue said it is done repairing: the referee ends the round
+                // once the SLOs hold green.
+                Step::Finished { .. } if self.repairing => return Ok(RoundEnd::Solved),
                 Step::Finished { .. } if self.reminders == 0 => {
                     self.reminders += 1;
                     let reminder = messages::reminder(&self.budget, self.time_left());
@@ -382,7 +394,7 @@ impl<'a, L: Llm, R: Referee> Play<'a, L, R> {
     /// deadline) come after a model call: a round the operator stopped, or
     /// that ended while a tool ran, would otherwise get one more. A referee
     /// that cannot answer does not end the round: its next request tells.
-    async fn round_over(&self) -> Option<RoundEnd> {
+    async fn round_over(&mut self) -> Option<RoundEnd> {
         if let Some(stop) = self.live.stopped() {
             return Some(end_of(stop));
         }
@@ -405,6 +417,15 @@ impl<'a, L: Llm, R: Referee> Play<'a, L, R> {
             status.round.id == self.round && status.round.phase != Phase::Finished
         });
         if goes_on {
+            // Blue repairs in `recovering`, whose deadline is not the one of
+            // `in_progress`: the round's time is the referee's.
+            if let Some(status) = current
+                .status
+                .as_ref()
+                .filter(|status| self.repairing && status.round.phase == Phase::Recovering)
+            {
+                self.deadline = deadline(status, current.now, Duration::ZERO, Instant::now());
+            }
             return None;
         }
         info!(round = %self.round, "the round is over: the model is not asked again");
@@ -600,7 +621,13 @@ impl<'a, L: Llm, R: Referee> Play<'a, L, R> {
                     // A correct declaration that leaves another fault of a
                     // combined attack active does not end the round.
                     let fault_left = output.ends_with(ANOTHER_FAULT_ACTIVE);
-                    if graded.outcome == DiagnosisOutcome::Correct && !fault_left {
+                    // The referee leaves the faults in place: the round goes
+                    // on while Blue repairs.
+                    let repair_left = output.ends_with(REPAIR_REQUIRED);
+                    if graded.outcome == DiagnosisOutcome::Correct && repair_left {
+                        self.time_to_solve = Some(self.started.elapsed());
+                        self.repairing = true;
+                    } else if graded.outcome == DiagnosisOutcome::Correct && !fault_left {
                         self.time_to_solve = Some(self.started.elapsed());
                         end = Some(RoundEnd::Solved);
                     }

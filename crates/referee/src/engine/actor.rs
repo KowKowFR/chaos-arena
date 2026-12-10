@@ -1366,12 +1366,10 @@ impl Actor {
     /// those of a failed attack whose removal failed too, of a cleanup that
     /// gave up, of a referee that stopped.
     async fn sweep(&mut self, now: Timestamp) {
-        let active = self
-            .live()
-            .and_then(|live| {
-                matches!(live.state.phase, Phase::InProgress | Phase::Recovering)
-                    .then_some(live.round.id)
-            });
+        let active = self.live().and_then(|live| {
+            matches!(live.state.phase, Phase::InProgress | Phase::Recovering)
+                .then_some(live.round.id)
+        });
         let cleaning = match &self.run {
             Some(Run {
                 stage: Stage::Cleaning(cleaning),
@@ -1546,10 +1544,12 @@ impl Actor {
         // A tournament whose referee does not lift faults is scored so: a
         // fault Blue names still counts against it until Blue repairs it.
         let scoring: Arc<dyn Scoring> = match self.deps.scoring.rules() {
-            Some(rules) if !tournament.config.rules.referee_repairs => Arc::new(crate::scoring::ScoringRules {
-                referee_repairs: false,
-                ..rules.clone()
-            }),
+            Some(rules) if !tournament.config.rules.referee_repairs => {
+                Arc::new(crate::scoring::ScoringRules {
+                    referee_repairs: false,
+                    ..rules.clone()
+                })
+            }
             _ => Arc::clone(&self.deps.scoring),
         };
         self.deps

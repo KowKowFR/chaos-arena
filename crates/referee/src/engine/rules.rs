@@ -174,10 +174,12 @@ impl AttackRules<'_> {
     /// the kind with gentle intensities, the maximum of the catalogue
     /// otherwise. `None` for a kind that takes no intensity.
     fn max_intensity(&self, spec: &FaultSpec) -> Option<u32> {
-        spec.intensity.as_ref().map(|intensity| match self.game.intensity {
-            IntensityLevel::Gentle => intensity.default.max(intensity.min),
-            IntensityLevel::Full => intensity.max,
-        })
+        spec.intensity
+            .as_ref()
+            .map(|intensity| match self.game.intensity {
+                IntensityLevel::Gentle => intensity.default.max(intensity.min),
+                IntensityLevel::Full => intensity.max,
+            })
     }
 
     /// Judges an attack, with the checks of the contract in their order: the
@@ -234,9 +236,11 @@ impl AttackRules<'_> {
         };
         let first_valid = self.judge_fault(&first, first_rule)?;
         let second_valid = self.judge_fault(&second, second_rule)?;
-        crate::faults::check_pair(&first, &second, self.game.relaxed_pairs).map_err(|error| AttackRefusal {
-            reason: AttackRefusalReason::PairNotAllowed,
-            message: error.to_string(),
+        crate::faults::check_pair(&first, &second, self.game.relaxed_pairs).map_err(|error| {
+            AttackRefusal {
+                reason: AttackRefusalReason::PairNotAllowed,
+                message: error.to_string(),
+            }
         })?;
         Ok(vec![first_valid, second_valid])
     }
@@ -274,9 +278,7 @@ impl AttackRules<'_> {
                 );
             }
         }
-        if let (Some(intensity), Some(cap), Some(value)) =
-            (&spec.intensity, cap, fault.intensity)
-        {
+        if let (Some(intensity), Some(cap), Some(value)) = (&spec.intensity, cap, fault.intensity) {
             if value > cap && intensity.contains(value) {
                 return refuse(
                     AttackRefusalReason::OutOfBounds,
@@ -813,6 +815,84 @@ mod tests {
             .unwrap_err();
         assert_eq!(reason, AttackRefusalReason::OutOfBounds);
         assert!(message.contains("packet_loss"), "{message}");
+    }
+
+    #[test]
+    fn the_rules_of_play_cap_the_attack_and_lift_the_balance_rules() {
+        let catalogue = Catalogue::standard();
+        let allowed = every_kind();
+        let previous = [FaultKind::BadConfig];
+        let with = |game: Rules| AttackRules {
+            catalogue: &catalogue,
+            allowed: &allowed,
+            previous: &previous,
+            imposed: None,
+            game,
+        };
+        let two_deployments = combined(
+            (FaultKind::BadConfig, Service::Tasks, None),
+            (FaultKind::ScaleToZero, Service::Notifier, None),
+        );
+        let latency_at_the_top = combined(
+            (FaultKind::NetworkLatency, Service::Tasks, Some(1000)),
+            (FaultKind::HttpError, Service::Notifier, None),
+        );
+
+        // Standard: two deployment faults and a repeated kind are refused.
+        let standard = with(Rules::default());
+        assert!(standard.judge_attack(&two_deployments).is_err());
+        // Max lifts both balance rules, and keeps the others.
+        let max = with(Rules::of(RulesPreset::Max));
+        assert_eq!(max.judge_attack(&two_deployments).unwrap().len(), 2);
+        let same_service = combined(
+            (FaultKind::ScaleToZero, Service::Tasks, None),
+            (FaultKind::PodKill, Service::Tasks, None),
+        );
+        assert_eq!(
+            max.judge_attack(&same_service).unwrap_err().reason,
+            AttackRefusalReason::PairNotAllowed
+        );
+
+        // Restricted: one fault, at most the default intensity.
+        let restricted = with(Rules::of(RulesPreset::Restricted));
+        assert_eq!(
+            restricted
+                .judge_attack(&latency_at_the_top)
+                .unwrap_err()
+                .reason,
+            AttackRefusalReason::PairNotAllowed
+        );
+        let strong = Attack {
+            second: None,
+            ..latency_at_the_top.clone()
+        };
+        let refusal = restricted.judge_attack(&strong).unwrap_err();
+        assert_eq!(refusal.reason, AttackRefusalReason::OutOfBounds);
+        assert!(
+            refusal.message.contains("capped at 600 ms"),
+            "{}",
+            refusal.message
+        );
+        let gentle = Attack {
+            intensity: Some(600),
+            ..strong.clone()
+        };
+        assert!(restricted.judge_attack(&gentle).is_ok());
+        assert!(with(Rules::default()).judge_attack(&strong).is_ok());
+
+        // The briefing shows the capped bounds and no combinable kind.
+        let entries = restricted.entries();
+        let latency = entries
+            .iter()
+            .find(|entry| entry.kind == FaultKind::NetworkLatency)
+            .unwrap();
+        assert_eq!(latency.intensity.as_ref().unwrap().max, 600);
+        assert!(entries.iter().all(|entry| !entry.combinable));
+        let custom = Rules {
+            intensity: IntensityLevel::Gentle,
+            ..Rules::of(RulesPreset::Custom)
+        };
+        assert!(with(custom).entries().iter().any(|entry| entry.combinable));
     }
 
     #[test]
