@@ -135,6 +135,10 @@ pub struct RoundStatus {
     /// standard rules.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rules: Option<Rules>,
+    /// The preventive defences in place in the demo app, told to Blue only.
+    /// `null` (or left out) when there is none, and always for Red.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub defences: Option<crate::read_api::Defences>,
 }
 
 impl RoundStatus {
@@ -309,6 +313,7 @@ mod tests {
             side,
             now: timestamp("2026-12-07T14:47:00Z"),
             status: Some(RoundStatus {
+                defences: None,
                 round: Round {
                     id: round_id(),
                     tournament_id: tournament_id(),

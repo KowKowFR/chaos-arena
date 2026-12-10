@@ -215,12 +215,16 @@ impl<'a, L: Llm, R: Referee> Play<'a, L, R> {
             return Ok(RoundEnd::TimedOut);
         }
 
-        let opening = messages::opening(
+        let mut opening = messages::opening(
             &status.round,
             &self.budget,
             self.time_left(),
             status.rules.as_ref(),
         );
+        if let Some(brief) = status.defences.and_then(|defences| defences.blue_brief()) {
+            opening.push_str("\n\n");
+            opening.push_str(&brief);
+        }
         let mut conversation =
             Conversation::new(agent.system.clone(), agent.tools.clone(), opening);
         let mut retries_left = config.model_retries;
@@ -762,6 +766,7 @@ mod tests {
 
     fn status(phase_deadline: Option<Timestamp>) -> RoundStatus {
         RoundStatus {
+            defences: None,
             round: Round {
                 id: RoundId(uuid::Uuid::nil()),
                 tournament_id: TournamentId(uuid::Uuid::nil()),

@@ -245,6 +245,8 @@ pub struct Snapshot {
     pub blue_player: Option<BluePlayer>,
     /// The rules of that round's tournament.
     pub rules: Option<common::read_api::Rules>,
+    /// The preventive defences of that round's tournament.
+    pub defences: Option<common::read_api::Defences>,
 }
 
 impl Snapshot {
@@ -283,6 +285,10 @@ impl Snapshot {
                     Side::Blue => self.blue_player.clone().map(Into::into),
                 },
                 rules: self.rules,
+                defences: match side {
+                    Side::Red => None,
+                    Side::Blue => self.defences.filter(|defences| !defences.is_none()),
+                },
             }),
         }
     }

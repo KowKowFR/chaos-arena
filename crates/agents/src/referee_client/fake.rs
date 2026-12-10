@@ -481,6 +481,7 @@ struct State {
     /// Who plays each side, as the status tells it; Red first.
     players: [Option<Player>; 2],
     game_rules: Option<common::read_api::Rules>,
+    defences: Option<common::read_api::Defences>,
 }
 
 impl State {
@@ -499,6 +500,7 @@ impl State {
             calls_recorded: 0,
             players: [None, None],
             game_rules: None,
+            defences: None,
         }
     }
 
@@ -569,6 +571,10 @@ impl State {
 
     fn current(&self, side: Side) -> CurrentRound {
         let status = self.rounds.last().map(|current| RoundStatus {
+            defences: match side {
+                Side::Blue => self.defences,
+                Side::Red => None,
+            },
             round: current.round.clone(),
             phase_deadline: current.phase_deadline,
             budget: current.budgets[index(side)],
@@ -1181,6 +1187,11 @@ impl FakeReferee {
     /// default, is a referee that does not tell.
     pub fn set_rules(&self, rules: Option<common::read_api::Rules>) {
         self.script(|state| state.game_rules = rules);
+    }
+
+    /// Sets the preventive defences the status of the round tells Blue.
+    pub fn set_defences(&self, defences: Option<common::read_api::Defences>) {
+        self.script(|state| state.defences = defences);
     }
 
     /// Sets the referee's clock: the `now` of its answers and the opening

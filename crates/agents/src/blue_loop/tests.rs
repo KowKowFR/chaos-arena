@@ -1922,3 +1922,28 @@ async fn a_round_whose_player_is_the_runbook_is_played_by_the_runbook_and_the_ne
     assert_eq!(referee.usages().len(), 2);
     table.assert_fair();
 }
+
+#[tokio::test(start_paused = true)]
+async fn blue_is_told_the_preventive_defences_in_place() {
+    let table = Table::new(Rules::default());
+    table
+        .referee
+        .set_defences(Some(common::read_api::Defences::ALL));
+    table
+        .referee
+        .start_round_with_fault(fault(FaultKind::PacketLoss, Service::Tasks));
+    table.model.script([
+        declare("tasks", "packet_loss").reasoning("The loss is on tasks."),
+        ScriptedTurn::answer("Named."),
+    ]);
+    let mut blue = table.blue(config());
+
+    table.play(&mut blue).await;
+
+    let opening = text_of(&table.model.requests()[0].messages[0]);
+    assert!(
+        opening.contains("Preventive defences are in place"),
+        "{opening}"
+    );
+    assert!(opening.contains("tasks-spare"), "{opening}");
+}

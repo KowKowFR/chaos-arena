@@ -375,6 +375,7 @@ impl Actor {
                         shown.red_player = Some(players.red);
                         shown.blue_player = Some(players.blue);
                         shown.rules = Some(config.rules);
+                        shown.defences = Some(config.defences);
                     }
                     shown.round = Some(stored.round);
                 }
@@ -2228,6 +2229,7 @@ impl Actor {
             red_player: Some(players.red),
             blue_player: Some(players.blue),
             rules: Some(config.rules),
+            defences: Some(config.defences),
         }
     }
 

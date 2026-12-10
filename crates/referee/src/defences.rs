@@ -45,44 +45,6 @@ pub async fn set_up(cluster: &dyn Cluster, defences: Defences) -> Result<(), Clu
     Ok(())
 }
 
-/// What Blue is told about the defences in place, in the brief of a round;
-/// `None` when there is none.
-#[must_use]
-pub fn brief(defences: Defences) -> Option<String> {
-    if defences.is_none() {
-        return None;
-    }
-    let mut lines = vec!["Preventive defences are in place in the demo app:".to_owned()];
-    if defences.spare_copies {
-        lines.push(
-            "- spare copies: deployments `gateway-spare` and `tasks-spare` (1 replica each) \
-             serve next to the main copies and are out of reach of Red's faults; the gateway \
-             calls each copy of tasks directly and sets a failing one aside for 10 s."
-                .to_owned(),
-        );
-    }
-    if defences.notify_queue {
-        lines.push(
-            "- notification queue: tasks answers once a task is stored and sends the \
-             notification afterwards, with retries, so a notifier fault no longer fails creates."
-                .to_owned(),
-        );
-    }
-    if defences.config_guard {
-        lines.push(
-            "- config guard: each service replaces an absurd timing setting (a timeout under \
-             100 ms, a delay over 1 s) by its safe default."
-                .to_owned(),
-        );
-    }
-    lines.push(
-        "A fault these defences absorb leaves the SLOs green: if they stay green after the \
-         attack, the round ends as parried and you win it. You may still name the fault."
-            .to_owned(),
-    );
-    Some(lines.join("\n"))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -93,7 +55,6 @@ mod tests {
         let cluster = FakeCluster::healthy();
         set_up(&cluster, Defences::default()).await.unwrap();
         assert!(cluster.calls().is_empty());
-        assert_eq!(brief(Defences::default()), None);
     }
 
     #[tokio::test]
@@ -126,9 +87,5 @@ mod tests {
                 "{name} on {service:?}"
             );
         }
-        let brief = brief(Defences::ALL).unwrap();
-        assert!(brief.contains("spare copies"));
-        assert!(brief.contains("notification queue"));
-        assert!(brief.contains("config guard"));
     }
 }

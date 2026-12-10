@@ -451,6 +451,45 @@ impl Defences {
             .count()
     }
 
+    /// What Blue is told about the defences in place, in the brief of a round;
+    /// `None` when there is none.
+    #[must_use]
+    pub fn blue_brief(self) -> Option<String> {
+        let defences = self;
+        if defences.is_none() {
+            return None;
+        }
+        let mut lines = vec!["Preventive defences are in place in the demo app:".to_owned()];
+        if defences.spare_copies {
+            lines.push(
+                "- spare copies: deployments `gateway-spare` and `tasks-spare` (1 replica each) \
+                 serve next to the main copies and are out of reach of Red's faults; the gateway \
+                 calls each copy of tasks directly and sets a failing one aside for 10 s."
+                    .to_owned(),
+            );
+        }
+        if defences.notify_queue {
+            lines.push(
+                "- notification queue: tasks answers once a task is stored and sends the \
+                 notification afterwards, with retries, so a notifier fault no longer fails creates."
+                    .to_owned(),
+            );
+        }
+        if defences.config_guard {
+            lines.push(
+                "- config guard: each service replaces an absurd timing setting (a timeout under \
+                 100 ms, a delay over 1 s) by its safe default."
+                    .to_owned(),
+            );
+        }
+        lines.push(
+            "A fault these defences absorb leaves the SLOs green: if they stay green after the \
+             attack, the round ends as parried and you win it. You may still name the fault."
+                .to_owned(),
+        );
+        Some(lines.join("\n"))
+    }
+
     /// Whether these defences keep `fault` on `target` from doing harm.
     #[must_use]
     pub fn parries(&self, fault: FaultKind, target: crate::Service) -> bool {
@@ -785,8 +824,8 @@ mod tests {
     use serde_json::json;
 
     use super::{
-        AiPlayer, BlueBudget, BluePlayer, ConfigError, Connection, IntensityLevel, RedPlayer,
-        Rules, RulesPreset,
+        AiPlayer, BlueBudget, BluePlayer, ConfigError, Connection, Defences, IntensityLevel,
+        RedPlayer, Rules, RulesPreset,
     };
     use crate::read_api::samples;
     use crate::read_api::TournamentConfig;
@@ -1119,6 +1158,31 @@ mod tests {
             blank_model.validate(),
             Err(ConfigError::BlankModel { side: Side::Blue })
         );
+    }
+
+    #[test]
+    fn blue_is_told_each_defence_in_place() {
+        assert_eq!(Defences::default().blue_brief(), None);
+        let brief = Defences::ALL.blue_brief().unwrap();
+        assert!(brief.contains("spare copies"));
+        assert!(brief.contains("notification queue"));
+        assert!(brief.contains("config guard"));
+        assert!(brief.contains("parried"));
+    }
+
+    #[test]
+    fn defences_parry_what_they_cover_and_nothing_else() {
+        use crate::Service;
+        let all = Defences::ALL;
+        for kind in FaultKind::ALL {
+            assert!(all.parries(kind, Service::Tasks), "{kind:?}");
+            assert!(all.parries(kind, Service::Notifier), "{kind:?}");
+        }
+        assert!(all.parries(FaultKind::PodKill, Service::Gateway));
+        assert!(all.parries(FaultKind::BadConfig, Service::Gateway));
+        assert!(!all.parries(FaultKind::NetworkLatency, Service::Gateway));
+        assert!(!Defences::default().parries(FaultKind::PodKill, Service::Tasks));
+        assert_eq!(all.count(), 3);
     }
 
     #[test]
