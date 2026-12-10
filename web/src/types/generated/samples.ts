@@ -25,6 +25,7 @@ import type {
   FaultStats,
   GradedDiagnosis,
   HeadToHead,
+  IntensityLevel,
   JsonValue,
   LlmUsage,
   MarkerDetail,
@@ -48,6 +49,8 @@ import type {
   RoundStep,
   RoundSummary,
   RoundsWon,
+  Rules,
+  RulesPreset,
   Score,
   ScoreUpdate,
   Service,
@@ -761,6 +764,10 @@ export const samples = {
       "winner": "b"
     },
   ],
+  IntensityLevel: [
+    "gentle",
+    "full",
+  ],
   JsonValue: [
     null,
     true,
@@ -841,7 +848,14 @@ export const samples = {
             "bad_config",
             "scale_to_zero"
           ],
-          "alternate_roles": false
+          "alternate_roles": false,
+          "rules": {
+            "preset": "standard",
+            "max_faults": 2,
+            "intensity": "full",
+            "referee_repairs": true,
+            "relaxed_pairs": false
+          }
         },
         "status": "running",
         "created_at": "2026-12-07T14:40:00Z",
@@ -1367,7 +1381,14 @@ export const samples = {
           "bad_config",
           "scale_to_zero"
         ],
-        "alternate_roles": false
+        "alternate_roles": false,
+        "rules": {
+          "preset": "standard",
+          "max_faults": 2,
+          "intensity": "full",
+          "referee_repairs": true,
+          "relaxed_pairs": false
+        }
       },
       "round_duration_estimate_ms": 1080000
     },
@@ -2626,6 +2647,35 @@ export const samples = {
       "none": 0
     },
   ],
+  Rules: [
+    {
+      "preset": "max",
+      "max_faults": 2,
+      "intensity": "full",
+      "referee_repairs": false,
+      "relaxed_pairs": true
+    },
+    {
+      "preset": "standard",
+      "max_faults": 2,
+      "intensity": "full",
+      "referee_repairs": true,
+      "relaxed_pairs": false
+    },
+    {
+      "preset": "restricted",
+      "max_faults": 1,
+      "intensity": "gentle",
+      "referee_repairs": true,
+      "relaxed_pairs": false
+    },
+  ],
+  RulesPreset: [
+    "max",
+    "standard",
+    "restricted",
+    "custom",
+  ],
   Score: [
     {
       "red": 0,
@@ -2940,7 +2990,14 @@ export const samples = {
           "bad_config",
           "scale_to_zero"
         ],
-        "alternate_roles": false
+        "alternate_roles": false,
+        "rules": {
+          "preset": "standard",
+          "max_faults": 2,
+          "intensity": "full",
+          "referee_repairs": true,
+          "relaxed_pairs": false
+        }
       },
       "status": "running",
       "created_at": "2026-12-07T14:40:00Z",
@@ -2976,7 +3033,14 @@ export const samples = {
           "bad_config",
           "scale_to_zero"
         ],
-        "alternate_roles": false
+        "alternate_roles": false,
+        "rules": {
+          "preset": "standard",
+          "max_faults": 2,
+          "intensity": "full",
+          "referee_repairs": true,
+          "relaxed_pairs": false
+        }
       },
       "status": "finished",
       "created_at": "2026-12-07T13:00:00Z",
@@ -3013,7 +3077,14 @@ export const samples = {
           "bad_config",
           "scale_to_zero"
         ],
-        "alternate_roles": false
+        "alternate_roles": false,
+        "rules": {
+          "preset": "standard",
+          "max_faults": 2,
+          "intensity": "full",
+          "referee_repairs": true,
+          "relaxed_pairs": false
+        }
       },
       "status": "stopped",
       "created_at": "2026-12-07T09:00:00Z",
@@ -3051,7 +3122,14 @@ export const samples = {
         "bad_config",
         "scale_to_zero"
       ],
-      "alternate_roles": false
+      "alternate_roles": false,
+      "rules": {
+        "preset": "standard",
+        "max_faults": 2,
+        "intensity": "full",
+        "referee_repairs": true,
+        "relaxed_pairs": false
+      }
     },
     {
       "name": "Red AI vs Blue runbook",
@@ -3080,7 +3158,14 @@ export const samples = {
         "bad_config",
         "scale_to_zero"
       ],
-      "alternate_roles": false
+      "alternate_roles": false,
+      "rules": {
+        "preset": "standard",
+        "max_faults": 2,
+        "intensity": "full",
+        "referee_repairs": true,
+        "relaxed_pairs": false
+      }
     },
     {
       "name": "Random Red vs Blue AI",
@@ -3110,7 +3195,14 @@ export const samples = {
         "bad_config",
         "scale_to_zero"
       ],
-      "alternate_roles": false
+      "alternate_roles": false,
+      "rules": {
+        "preset": "standard",
+        "max_faults": 2,
+        "intensity": "full",
+        "referee_repairs": true,
+        "relaxed_pairs": false
+      }
     },
   ],
   TournamentId: [
@@ -3150,7 +3242,14 @@ export const samples = {
                 "bad_config",
                 "scale_to_zero"
               ],
-              "alternate_roles": false
+              "alternate_roles": false,
+              "rules": {
+                "preset": "standard",
+                "max_faults": 2,
+                "intensity": "full",
+                "referee_repairs": true,
+                "relaxed_pairs": false
+              }
             },
             "status": "finished",
             "created_at": "2026-12-07T13:00:00Z",
@@ -3517,7 +3616,14 @@ export const samples = {
                 "bad_config",
                 "scale_to_zero"
               ],
-              "alternate_roles": false
+              "alternate_roles": false,
+              "rules": {
+                "preset": "standard",
+                "max_faults": 2,
+                "intensity": "full",
+                "referee_repairs": true,
+                "relaxed_pairs": false
+              }
             },
             "status": "running",
             "created_at": "2026-12-07T14:40:00Z",
@@ -4193,7 +4299,14 @@ export const samples = {
             "bad_config",
             "scale_to_zero"
           ],
-          "alternate_roles": false
+          "alternate_roles": false,
+          "rules": {
+            "preset": "standard",
+            "max_faults": 2,
+            "intensity": "full",
+            "referee_repairs": true,
+            "relaxed_pairs": false
+          }
         },
         "status": "running",
         "created_at": "2026-12-07T14:40:00Z",
@@ -4591,7 +4704,14 @@ export const samples = {
             "bad_config",
             "scale_to_zero"
           ],
-          "alternate_roles": false
+          "alternate_roles": false,
+          "rules": {
+            "preset": "standard",
+            "max_faults": 2,
+            "intensity": "full",
+            "referee_repairs": true,
+            "relaxed_pairs": false
+          }
         },
         "status": "running",
         "created_at": "2026-12-07T14:40:00Z",
@@ -5465,6 +5585,7 @@ export const samples = {
   FaultStats: FaultStats[];
   GradedDiagnosis: GradedDiagnosis[];
   HeadToHead: HeadToHead[];
+  IntensityLevel: IntensityLevel[];
   JsonValue: JsonValue[];
   LlmUsage: LlmUsage[];
   MarkerDetail: MarkerDetail[];
@@ -5488,6 +5609,8 @@ export const samples = {
   RoundStep: RoundStep[];
   RoundSummary: RoundSummary[];
   RoundsWon: RoundsWon[];
+  Rules: Rules[];
+  RulesPreset: RulesPreset[];
   Score: Score[];
   ScoreUpdate: ScoreUpdate[];
   Service: Service[];

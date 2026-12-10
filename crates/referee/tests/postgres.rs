@@ -2614,6 +2614,7 @@ async fn record_running(store: &PgGameStore, n: u128, call: &ToolCall) {
             recovering_since: None,
             answer: keyed(n, "tools", json!("lost")),
             lifted: None,
+            keeps_faults: false,
         })
         .await
         .unwrap();

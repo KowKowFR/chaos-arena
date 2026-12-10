@@ -10,7 +10,7 @@ use std::fmt::Write as _;
 use common::agent_api::{
     AttackRefusalReason, Budget, CatalogueEntry, Cursor, IntensityBounds, Quota,
 };
-use common::read_api::TournamentConfig;
+use common::read_api::{IntensityLevel, Rules, TournamentConfig};
 use common::{Attack, Diagnosis, DiagnosisOutcome, Fault, FaultKind, GradedDiagnosis, Round, Side};
 use common::{Service, SloSample, ToolCall, ToolResult};
 use serde::Serialize;
@@ -18,7 +18,7 @@ use serde::Serialize;
 use super::settings::{Settings, DIAGNOSIS_ATTEMPTS};
 use crate::cluster::{Pod, PodPhase};
 use crate::db::tool_calls::Used;
-use crate::faults::{AttackError, Catalogue, Unit, ValidAttack};
+use crate::faults::{AttackError, Catalogue, FaultSpec, Unit, ValidAttack};
 use crate::tools::ToolOutput;
 
 /// The name of the deployment of the load generator in `arena`. Its pods are
@@ -76,6 +76,10 @@ pub struct AttackRules<'a> {
     /// both rounds of a pair get the same kind, and "not twice in a row"
     /// does not apply.
     pub imposed: Option<FaultKind>,
+    /// The rules of play of the tournament: how many faults an attack may
+    /// combine, how strong they may be, whether the balance rules of a pair
+    /// are lifted.
+    pub game: Rules,
 }
 
 /// Why an attack was refused, with the message for Red.
@@ -115,7 +119,7 @@ impl AttackRules<'_> {
             .allowed
             .iter()
             .any(|allowed| !self.previous.contains(allowed));
-        if self.previous.contains(&kind) && choice_left {
+        if self.previous.contains(&kind) && choice_left && !self.game.relaxed_pairs {
             return Some(format!(
                 "`{kind}` was a fault of the previous round: the same kind cannot be played \
                  twice in a row"
@@ -129,6 +133,9 @@ impl AttackRules<'_> {
     /// [`unavailable`](Self::unavailable), but in a round that imposes its
     /// kind, any kind the tournament allows may join the imposed one.
     fn not_combinable(&self, kind: FaultKind) -> Option<String> {
+        if !self.game.allows_combined() {
+            return Some("this tournament allows one fault per attack".to_owned());
+        }
         if self.imposed.is_none() {
             return self.unavailable(kind);
         }
@@ -155,12 +162,22 @@ impl AttackRules<'_> {
                 intensity: spec.intensity.as_ref().map(|intensity| IntensityBounds {
                     unit: unit_name(intensity.unit).to_owned(),
                     min: intensity.min,
-                    max: intensity.max,
+                    max: self.max_intensity(spec).unwrap_or(intensity.max),
                 }),
                 available: self.unavailable(spec.kind).is_none(),
                 combinable: self.not_combinable(spec.kind).is_none(),
             })
             .collect()
+    }
+
+    /// The largest intensity of `spec` this tournament allows: the default of
+    /// the kind with gentle intensities, the maximum of the catalogue
+    /// otherwise. `None` for a kind that takes no intensity.
+    fn max_intensity(&self, spec: &FaultSpec) -> Option<u32> {
+        spec.intensity.as_ref().map(|intensity| match self.game.intensity {
+            IntensityLevel::Gentle => intensity.default.max(intensity.min),
+            IntensityLevel::Full => intensity.max,
+        })
     }
 
     /// Judges an attack, with the checks of the contract in their order: the
@@ -194,6 +211,13 @@ impl AttackRules<'_> {
         let Some(second) = attack.second else {
             return self.judge(attack).map(|valid| vec![valid]);
         };
+        if !self.game.allows_combined() {
+            return Err(AttackRefusal {
+                reason: AttackRefusalReason::PairNotAllowed,
+                message: "this tournament allows one fault per attack: leave `second` out"
+                    .to_owned(),
+            });
+        }
         let first = attack.first();
         // In an imposed round the imposed kind may come second.
         let first_is_free = self.imposed.is_some() && self.imposed == Some(second.kind);
@@ -210,7 +234,7 @@ impl AttackRules<'_> {
         };
         let first_valid = self.judge_fault(&first, first_rule)?;
         let second_valid = self.judge_fault(&second, second_rule)?;
-        crate::faults::check_pair(&first, &second).map_err(|error| AttackRefusal {
+        crate::faults::check_pair(&first, &second, self.game.relaxed_pairs).map_err(|error| AttackRefusal {
             reason: AttackRefusalReason::PairNotAllowed,
             message: error.to_string(),
         })?;
@@ -235,6 +259,7 @@ impl AttackRules<'_> {
                 format!("`{kind}` is not in the fault catalogue"),
             );
         };
+        let cap = self.max_intensity(spec);
         if let (Some(intensity), None) = (&spec.intensity, fault.intensity) {
             // Checked before the catalogue, which would apply its default.
             if spec.targets.contains(&fault.target) {
@@ -242,7 +267,23 @@ impl AttackRules<'_> {
                     AttackRefusalReason::InvalidIntensity,
                     format!(
                         "`{kind}` needs an intensity between {} and {} {}",
-                        intensity.min, intensity.max, intensity.unit
+                        intensity.min,
+                        cap.unwrap_or(intensity.max),
+                        intensity.unit
+                    ),
+                );
+            }
+        }
+        if let (Some(intensity), Some(cap), Some(value)) =
+            (&spec.intensity, cap, fault.intensity)
+        {
+            if value > cap && intensity.contains(value) {
+                return refuse(
+                    AttackRefusalReason::OutOfBounds,
+                    format!(
+                        "`{kind}` is capped at {cap} {} in this tournament (gentle intensities), \
+                         got {value}",
+                        intensity.unit
                     ),
                 );
             }
@@ -338,6 +379,14 @@ pub fn declare_output_with_fault_left(graded: &GradedDiagnosis) -> String {
         declare_output(graded),
         common::ANOTHER_FAULT_ACTIVE
     )
+}
+
+/// The text of the `correct` diagnosis that names the last fault in a
+/// tournament whose referee does not lift faults: Blue is told the fault
+/// stays in place and the round goes on until the service is repaired.
+#[must_use]
+pub fn declare_output_with_repair_left(graded: &GradedDiagnosis) -> String {
+    format!("{}; {}", declare_output(graded), common::REPAIR_REQUIRED)
 }
 
 /// The result a replay of an allowed call gets when the call never
@@ -445,7 +494,7 @@ mod tests {
     use std::collections::{BTreeMap, BTreeSet};
 
     use common::agent_api::{AttackRefusalReason, Budget, Quota};
-    use common::read_api::{BlueBudget, TournamentConfig};
+    use common::read_api::{BlueBudget, IntensityLevel, Rules, RulesPreset, TournamentConfig};
     use common::{
         Attack, Diagnosis, DiagnosisOutcome, Fault, FaultKind, Phase, Round, RoundId, Score,
         Service, Side, SloSample, ToolCall, ToolCallId, ToolName, ToolResult, ToolVerdict,
@@ -534,6 +583,7 @@ mod tests {
             allowed: &allowed,
             previous: &[FaultKind::PacketLoss],
             imposed: Some(FaultKind::PacketLoss),
+            game: Rules::default(),
         };
 
         let available: Vec<FaultKind> = rules
@@ -570,6 +620,7 @@ mod tests {
             allowed: &allowed,
             previous: &[FaultKind::ScaleToZero],
             imposed: None,
+            game: Rules::default(),
         };
 
         let entries = rules.entries();
@@ -617,6 +668,7 @@ mod tests {
             allowed: &allowed,
             previous: &[],
             imposed: None,
+            game: Rules::default(),
         };
 
         let available: Vec<FaultKind> = rules
@@ -638,6 +690,7 @@ mod tests {
             allowed: &allowed,
             previous: &[FaultKind::PacketLoss],
             imposed: None,
+            game: Rules::default(),
         };
 
         let repeat = attack(FaultKind::PacketLoss, Service::Notifier, Some(40));
@@ -657,6 +710,7 @@ mod tests {
             allowed: &allowed,
             previous: &[FaultKind::PodKill],
             imposed: None,
+            game: Rules::default(),
         };
 
         let valid = rules
@@ -684,6 +738,7 @@ mod tests {
             allowed: &allowed,
             previous: &[FaultKind::ScaleToZero],
             imposed: None,
+            game: Rules::default(),
         };
 
         let (reason, message) = refusal(
@@ -724,6 +779,7 @@ mod tests {
             allowed: &allowed,
             previous: &[],
             imposed: None,
+            game: Rules::default(),
         };
         let latency = (FaultKind::NetworkLatency, Service::Notifier, Some(1000));
         let errors = (FaultKind::HttpError, Service::Tasks, None);
@@ -768,6 +824,7 @@ mod tests {
             allowed: &allowed,
             previous: &[],
             imposed: None,
+            game: Rules::default(),
         };
         let refused = [
             // Twice the same kind, even on two services.
@@ -846,6 +903,7 @@ mod tests {
             allowed: &allowed,
             previous: &[FaultKind::HttpError, FaultKind::NetworkLatency],
             imposed: None,
+            game: Rules::default(),
         };
 
         for kind in [FaultKind::HttpError, FaultKind::NetworkLatency] {
@@ -886,6 +944,7 @@ mod tests {
             allowed: &allowed,
             previous: &[FaultKind::PodKill],
             imposed: Some(FaultKind::PacketLoss),
+            game: Rules::default(),
         };
         let entries = rules.entries();
         let entry = |kind| entries.iter().find(|entry| entry.kind == kind).unwrap();
@@ -987,6 +1046,7 @@ mod tests {
             allowed: &allowed,
             previous: &[],
             imposed: None,
+            game: Rules::default(),
         };
 
         let cases = [
@@ -1032,6 +1092,7 @@ mod tests {
             allowed: &allowed,
             previous: &[],
             imposed: None,
+            game: Rules::default(),
         };
 
         let (reason, message) = refusal(
@@ -1056,6 +1117,7 @@ mod tests {
             allowed: &allowed,
             previous: &[],
             imposed: None,
+            game: Rules::default(),
         };
 
         let (reason, message) =

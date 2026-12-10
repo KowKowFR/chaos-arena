@@ -480,6 +480,7 @@ struct State {
     calls_recorded: u128,
     /// Who plays each side, as the status tells it; Red first.
     players: [Option<Player>; 2],
+    game_rules: Option<common::read_api::Rules>,
 }
 
 impl State {
@@ -497,6 +498,7 @@ impl State {
             replies: HashMap::new(),
             calls_recorded: 0,
             players: [None, None],
+            game_rules: None,
         }
     }
 
@@ -571,6 +573,7 @@ impl State {
             phase_deadline: current.phase_deadline,
             budget: current.budgets[index(side)],
             player: self.players[index(side)].clone(),
+            rules: self.game_rules,
         });
         let cursor = match &status {
             Some(status) => format!("{}:{}", status.round.id, status.round.phase),
@@ -1163,6 +1166,12 @@ impl FakeReferee {
     /// included. `None`, the default, is a referee that names no player.
     pub fn set_player(&self, side: Side, player: Option<Player>) {
         self.script(|state| state.players[index(side)] = player);
+    }
+
+    /// Sets the rules the status of the round tells both sides. `None`, the
+    /// default, is a referee that does not tell.
+    pub fn set_rules(&self, rules: Option<common::read_api::Rules>) {
+        self.script(|state| state.game_rules = rules);
     }
 
     /// Sets the referee's clock: the `now` of its answers and the opening

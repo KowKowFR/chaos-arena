@@ -1013,6 +1013,14 @@
           }
         }
       },
+      "IntensityLevel": {
+        "type": "string",
+        "description": "How strong a fault may be.\n\nIn JSON: `\"gentle\"` or `\"full\"`.",
+        "enum": [
+          "gentle",
+          "full"
+        ]
+      },
       "LlmUsage": {
         "type": "object",
         "description": "The usage of one model call made by an agent.\n\nAn agent reports exactly one record per call to `POST /agents/usage`; the\nreferee stores it and re-emits it as the `llm.usage` event.\n\nThe four token counts mirror the `usage` object of the Claude Messages API\nand do not overlap: `input_tokens` excludes the tokens written to or read\nfrom the prompt cache. Models without a prompt cache report `0` for both\ncache counts.\n\n```json\n{\n  \"round_id\": \"0193a0c2-7d1e-7b3a-9c4f-5e6a7b8c9d01\",\n  \"side\": \"blue\",\n  \"model\": \"claude-opus-5-5\",\n  \"input_tokens\": 3120,\n  \"output_tokens\": 240,\n  \"cache_creation_input_tokens\": 0,\n  \"cache_read_input_tokens\": 1800,\n  \"duration_ms\": 2150,\n  \"cost_micro_usd\": 17640\n}\n```",
@@ -1848,6 +1856,49 @@
           }
         }
       },
+      "Rules": {
+        "type": "object",
+        "description": "How hard each side may go: the rules of play a tournament picks, beside\nBlue's budget and the kinds of fault.\n\n```json\n{ \"preset\": \"max\", \"max_faults\": 2, \"intensity\": \"full\", \"referee_repairs\": false, \"relaxed_pairs\": true }\n```\n\nWhatever the rules, the safety floor of the referee stays: faults only\never target the demo application's namespace, every round has a deadline\nand every fault is removed when its round ends.",
+        "properties": {
+          "preset": {
+            "$ref": "#/components/schemas/RulesPreset",
+            "description": "The preset the rules were picked from, for people. `standard` when\nleft out. The other fields are the rules; the preset only names them.",
+            "default": "standard"
+          },
+          "max_faults": {
+            "type": "integer",
+            "format": "int32",
+            "description": "How many faults one attack may combine: 1 or 2. 2 when left out.",
+            "default": 2,
+            "minimum": 0
+          },
+          "intensity": {
+            "$ref": "#/components/schemas/IntensityLevel",
+            "description": "How strong a fault may be. `full` when left out.",
+            "default": "full"
+          },
+          "referee_repairs": {
+            "type": "boolean",
+            "description": "Whether a correct diagnosis makes the referee lift the fault it names.\n`true` when left out. When `false`, Blue has to repair the service with\nits own actions after naming the fault, and the faults stay in place\nuntil the round ends; the referee removes them then.",
+            "default": true
+          },
+          "relaxed_pairs": {
+            "type": "boolean",
+            "description": "Whether the balance rules of a combined attack are lifted: two faults\nthat both patch a deployment (on two services), and the same kind\ntwice in a row. The rules that keep a fault from hiding or ending the\nother stay. `false` when left out.",
+            "default": false
+          }
+        }
+      },
+      "RulesPreset": {
+        "type": "string",
+        "description": "The named sets of `Rules` of the New match screen.\n\nIn JSON: `\"max\"`, `\"standard\"`, `\"restricted\"` or `\"custom\"`.",
+        "enum": [
+          "max",
+          "standard",
+          "restricted",
+          "custom"
+        ]
+      },
       "Score": {
         "type": "object",
         "description": "The points of both sides, for one round or summed over a tournament.\n\nPoints are signed: penalties (a wrong diagnosis, a useless action) can take\na side below zero. How points are earned is the referee's scoring table,\nnot part of this crate.\n\n```json\n{ \"red\": 135, \"blue\": 40 }\n```",
@@ -2209,6 +2260,10 @@
           "alternate_roles": {
             "type": "boolean",
             "description": "Whether the two models swap sides every round, to compare them head\nto head: `red`'s model attacks and\n`blue`'s defends in the odd rounds, and the reverse in\nthe even rounds. Both players must be models and `rounds` even.\n`false` when left out.\n\nSo that both orders face the same faults, each pair of rounds (1 and\n2, 3 and 4, ...) is played with one kind of fault, the same for both\nattackers: the kinds of `faults` in turn, in their\norder (`TournamentConfig::pair_fault`)."
+          },
+          "rules": {
+            "$ref": "#/components/schemas/Rules",
+            "description": "How hard each side may go. The standard rules when left out."
           }
         }
       },

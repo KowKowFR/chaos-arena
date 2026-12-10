@@ -3,6 +3,7 @@ import type { BlueBudget } from "./BlueBudget.ts";
 import type { BluePlayer } from "./BluePlayer.ts";
 import type { FaultKind } from "./FaultKind.ts";
 import type { RedPlayer } from "./RedPlayer.ts";
+import type { Rules } from "./Rules.ts";
 
 /**
  * The configuration of a tournament: who plays each side, and the rules.
@@ -113,4 +114,8 @@ faults: Array<FaultKind>,
  * attackers: the kinds of [`faults`](Self::faults) in turn, in their
  * order ([`TournamentConfig::pair_fault`]).
  */
-alternate_roles: boolean, };
+alternate_roles: boolean, 
+/**
+ * How hard each side may go. The standard rules when left out.
+ */
+rules: Rules, };

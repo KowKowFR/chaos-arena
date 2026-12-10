@@ -284,7 +284,8 @@ struct Call {
 #[derive(Debug, Clone, Copy)]
 struct FaultState {
     fault: Fault,
-    /// Named by a correct diagnosis, which lifted it.
+    /// Named by a correct diagnosis, which lifted it when the referee lifts
+    /// faults.
     lifted: bool,
     /// Repaired by an action of Blue.
     repaired: bool,
@@ -413,7 +414,11 @@ impl<'r> Walk<'r> {
                 }
                 Phase::Recovering => {
                     self.reach(Phase::Recovering);
-                    self.lift();
+                    // When Blue repairs, `recovering` only means every fault
+                    // is named: they act until Blue repairs them.
+                    if self.rules.referee_repairs {
+                        self.lift();
+                    }
                 }
                 Phase::Finished => self.end(),
             },
@@ -493,11 +498,7 @@ impl<'r> Walk<'r> {
             return false;
         }
         // An attack that is not known cannot be repaired.
-        self.faults.is_empty()
-            || self
-                .faults
-                .iter()
-                .any(|state| !state.lifted && !state.repaired)
+        self.faults.is_empty() || self.faults.iter().any(|state| !self.cleared(state))
     }
 
     /// Whether fault `index` of the attack is active: applied, not lifted,
@@ -509,7 +510,15 @@ impl<'r> Walk<'r> {
             && self
                 .faults
                 .get(index)
-                .is_some_and(|state| !state.lifted && !state.repaired)
+                .is_some_and(|state| !self.cleared(state))
+    }
+
+    /// Whether a fault no longer acts: repaired by Blue, or lifted by the
+    /// referee on a correct diagnosis. When the referee does not lift faults
+    /// ([`ScoringRules::referee_repairs`]), a fault Blue named still acts
+    /// until Blue repairs it.
+    fn cleared(&self, state: &FaultState) -> bool {
+        state.repaired || (state.lifted && self.rules.referee_repairs)
     }
 
     fn on_attack(&mut self, attack: &Attack) {
@@ -660,7 +669,9 @@ impl<'r> Walk<'r> {
                 if self.faults.iter().all(|state| state.lifted) {
                     self.diagnosed = true;
                     self.reach(Phase::Recovering);
-                    self.lift();
+                    if self.rules.referee_repairs {
+                        self.lift();
+                    }
                 }
             }
             DiagnosisOutcome::Partial => {

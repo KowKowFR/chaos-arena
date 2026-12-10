@@ -751,6 +751,7 @@ mod tests {
                 ..Budget::default()
             },
             player: None,
+            rules: None,
         }
     }
 

@@ -177,6 +177,123 @@ impl Default for BlueBudget {
     }
 }
 
+/// How hard each side may go: the rules of play a tournament picks, beside
+/// Blue's budget and the kinds of fault.
+///
+/// ```json
+/// { "preset": "max", "max_faults": 2, "intensity": "full", "referee_repairs": false, "relaxed_pairs": true }
+/// ```
+///
+/// Whatever the rules, the safety floor of the referee stays: faults only
+/// ever target the demo application's namespace, every round has a deadline
+/// and every fault is removed when its round ends.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(default)]
+pub struct Rules {
+    /// The preset the rules were picked from, for people. `standard` when
+    /// left out. The other fields are the rules; the preset only names them.
+    pub preset: RulesPreset,
+    /// How many faults one attack may combine: 1 or 2. 2 when left out.
+    pub max_faults: u8,
+    /// How strong a fault may be. `full` when left out.
+    pub intensity: IntensityLevel,
+    /// Whether a correct diagnosis makes the referee lift the fault it names.
+    /// `true` when left out. When `false`, Blue has to repair the service with
+    /// its own actions after naming the fault, and the faults stay in place
+    /// until the round ends; the referee removes them then.
+    pub referee_repairs: bool,
+    /// Whether the balance rules of a combined attack are lifted: two faults
+    /// that both patch a deployment (on two services), and the same kind
+    /// twice in a row. The rules that keep a fault from hiding or ending the
+    /// other stay. `false` when left out.
+    pub relaxed_pairs: bool,
+}
+
+impl Rules {
+    /// Smallest [`Rules::max_faults`].
+    pub const MIN_FAULTS: u8 = 1;
+    /// Largest [`Rules::max_faults`]: an attack holds two faults at most.
+    pub const MAX_FAULTS: u8 = 2;
+
+    /// The rules of a preset. `custom` gives the standard rules, to be
+    /// changed field by field.
+    #[must_use]
+    pub const fn of(preset: RulesPreset) -> Self {
+        match preset {
+            RulesPreset::Max => Self {
+                preset,
+                max_faults: Self::MAX_FAULTS,
+                intensity: IntensityLevel::Full,
+                referee_repairs: false,
+                relaxed_pairs: true,
+            },
+            RulesPreset::Restricted => Self {
+                preset,
+                max_faults: 1,
+                intensity: IntensityLevel::Gentle,
+                referee_repairs: true,
+                relaxed_pairs: false,
+            },
+            RulesPreset::Standard | RulesPreset::Custom => Self {
+                preset,
+                max_faults: Self::MAX_FAULTS,
+                intensity: IntensityLevel::Full,
+                referee_repairs: true,
+                relaxed_pairs: false,
+            },
+        }
+    }
+
+    /// Whether an attack may combine two faults.
+    #[must_use]
+    pub const fn allows_combined(&self) -> bool {
+        self.max_faults >= 2
+    }
+}
+
+impl Default for Rules {
+    fn default() -> Self {
+        Self::of(RulesPreset::Standard)
+    }
+}
+
+/// The named sets of [`Rules`] of the New match screen.
+///
+/// In JSON: `"max"`, `"standard"`, `"restricted"` or `"custom"`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum RulesPreset {
+    /// Both sides at full strength: two faults at once, the balance rules
+    /// lifted, and Blue repairs by itself.
+    Max,
+    /// The rules of the game before presets existed.
+    #[default]
+    Standard,
+    /// One gentle fault per round, lifted by a correct diagnosis.
+    Restricted,
+    /// Rules changed one by one.
+    Custom,
+}
+
+/// How strong a fault may be.
+///
+/// In JSON: `"gentle"` or `"full"`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum IntensityLevel {
+    /// Up to the default intensity of each kind.
+    Gentle,
+    /// Up to the maximum of the catalogue.
+    #[default]
+    Full,
+}
+
 /// The configuration of a tournament: who plays each side, and the rules.
 ///
 /// It is the body of `POST /api/tournaments`, the content of the
@@ -275,6 +392,9 @@ pub struct TournamentConfig {
     /// order ([`TournamentConfig::pair_fault`]).
     #[serde(default)]
     pub alternate_roles: bool,
+    /// How hard each side may go. The standard rules when left out.
+    #[serde(default)]
+    pub rules: Rules,
 }
 
 /// Who played each side of one round: the players of the configuration, or
@@ -359,6 +479,7 @@ impl TournamentConfig {
             blue_budget: BlueBudget::default(),
             faults: all_faults(),
             alternate_roles: false,
+            rules: Rules::default(),
         }
     }
 
@@ -433,6 +554,7 @@ impl TournamentConfig {
     /// | `faults` is not empty | [`ConfigError::NoFault`] |
     /// | with `alternate_roles`, both players are models | [`ConfigError::AlternateRolesNeedModels`] |
     /// | with `alternate_roles`, `rounds` is even | [`ConfigError::AlternateRolesOddRounds`] |
+    /// | `rules.max_faults` is 1 or 2 | [`ConfigError::MaxFaults`] |
     ///
     /// `blue_budget.actions` may be zero: Blue then only observes and
     /// declares.
@@ -476,6 +598,11 @@ impl TournamentConfig {
                     rounds: self.rounds,
                 });
             }
+        }
+        if !(Rules::MIN_FAULTS..=Rules::MAX_FAULTS).contains(&self.rules.max_faults) {
+            problems.push(ConfigError::MaxFaults {
+                max_faults: self.rules.max_faults,
+            });
         }
 
         problems
@@ -544,6 +671,12 @@ pub enum ConfigError {
         /// The rejected value.
         rounds: u32,
     },
+    /// `rules.max_faults` is not 1 or 2.
+    #[error("rules.max_faults must be 1 or 2, got {max_faults}")]
+    MaxFaults {
+        /// The rejected value.
+        max_faults: u8,
+    },
     /// The model of an AI player is not in the catalogue.
     #[error("{side}.model `{model}` is not a model of the catalogue")]
     UnknownModel {
@@ -578,7 +711,10 @@ mod tests {
 
     use serde_json::json;
 
-    use super::{AiPlayer, BlueBudget, BluePlayer, ConfigError, Connection, RedPlayer};
+    use super::{
+        AiPlayer, BlueBudget, BluePlayer, ConfigError, Connection, IntensityLevel, RedPlayer, Rules,
+        RulesPreset,
+    };
     use crate::read_api::samples;
     use crate::read_api::TournamentConfig;
     use crate::testing::{assert_json, assert_wire_names};
@@ -698,7 +834,14 @@ mod tests {
                     "bad_config",
                     "scale_to_zero"
                 ],
-                "alternate_roles": false
+                "alternate_roles": false,
+                "rules": {
+                    "preset": "standard",
+                    "max_faults": 2,
+                    "intensity": "full",
+                    "referee_repairs": true,
+                    "relaxed_pairs": false
+                }
             }),
         );
     }
@@ -920,6 +1063,10 @@ mod tests {
             },
             faults: BTreeSet::new(),
             alternate_roles: true,
+            rules: Rules {
+                max_faults: 0,
+                ..Rules::default()
+            },
         };
 
         assert_eq!(
@@ -932,6 +1079,7 @@ mod tests {
                 ConfigError::ToolCalls,
                 ConfigError::NoFault,
                 ConfigError::AlternateRolesNeedModels,
+                ConfigError::MaxFaults { max_faults: 0 },
             ]
         );
         assert_eq!(config.validate(), Err(ConfigError::Label { field: "name" }));
@@ -1035,6 +1183,37 @@ mod tests {
         }))
         .unwrap();
         assert!(!read.alternate_roles);
+    }
+
+    #[test]
+    fn the_presets_set_every_rule_and_the_standard_ones_are_the_default() {
+        assert_eq!(Rules::default(), Rules::of(RulesPreset::Standard));
+        let max = Rules::of(RulesPreset::Max);
+        assert!(!max.referee_repairs && max.relaxed_pairs && max.allows_combined());
+        let restricted = Rules::of(RulesPreset::Restricted);
+        assert_eq!(restricted.max_faults, 1);
+        assert_eq!(restricted.intensity, IntensityLevel::Gentle);
+        assert!(!restricted.allows_combined());
+        // A partial object keeps the standard value of every field left out.
+        let read: Rules = serde_json::from_value(json!({ "referee_repairs": false })).unwrap();
+        assert_eq!(read.max_faults, 2);
+        assert!(!read.referee_repairs);
+    }
+
+    #[test]
+    fn max_faults_is_one_or_two() {
+        let config = TournamentConfig {
+            rules: Rules {
+                max_faults: 3,
+                ..Rules::default()
+            },
+            ..TournamentConfig::default()
+        };
+        assert_eq!(config.problems(), [ConfigError::MaxFaults { max_faults: 3 }]);
+        assert_eq!(
+            ConfigError::MaxFaults { max_faults: 0 }.to_string(),
+            "rules.max_faults must be 1 or 2, got 0"
+        );
     }
 
     #[test]

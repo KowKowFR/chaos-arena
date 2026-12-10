@@ -7,6 +7,7 @@
 
 use std::fmt;
 
+use common::read_api::Rules;
 use common::{Attack, Fault, FaultKind, Service, ToolName};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -299,14 +300,22 @@ pub const DEPLOYMENT_KINDS: [FaultKind; 2] = [FaultKind::BadConfig, FaultKind::S
 /// order of [`pair_rules`]. Each fault is checked on its own by
 /// [`Catalogue::validate_fault`].
 ///
+/// `relaxed` lifts the balance rule, at most one fault that patches a
+/// deployment ([`Rules::relaxed_pairs`](common::read_api::Rules::relaxed_pairs)).
+/// The other rules are not balance: they keep one fault from hiding or ending
+/// the other, which would make the round unplayable, and they always apply.
+///
 /// # Errors
 ///
 /// The first rule the pair breaks.
-pub fn check_pair(first: &Fault, second: &Fault) -> Result<(), PairError> {
+pub fn check_pair(first: &Fault, second: &Fault, relaxed: bool) -> Result<(), PairError> {
     if first.kind == second.kind {
         return Err(PairError::SameKind(first.kind));
     }
-    if DEPLOYMENT_KINDS.contains(&first.kind) && DEPLOYMENT_KINDS.contains(&second.kind) {
+    if !relaxed
+        && DEPLOYMENT_KINDS.contains(&first.kind)
+        && DEPLOYMENT_KINDS.contains(&second.kind)
+    {
         return Err(PairError::TwoDeploymentFaults(first.kind, second.kind));
     }
     if first.target != second.target {
@@ -335,24 +344,49 @@ pub fn check_pair(first: &Fault, second: &Fault) -> Result<(), PairError> {
 }
 
 /// The pair rules, one sentence each, as Red's briefing shows them: what
-/// [`check_pair`] refuses.
+/// [`check_pair`] refuses under `rules`, and what a correct declaration does.
 #[must_use]
-pub fn pair_rules() -> Vec<String> {
-    [
+pub fn pair_rules(rules: &Rules) -> Vec<String> {
+    if !rules.allows_combined() {
+        return vec![
+            "An attack is one fault: this tournament does not allow combined attacks, so leave \
+             `second` out."
+                .to_owned(),
+            lifting_rule(rules).to_owned(),
+        ];
+    }
+    let mut lines = vec![
         "An attack is one fault, or a combination of two faults given in `second`; each fault \
-         follows the catalogue (available or combinable kind, allowed target, bounds).",
-        "The two faults are of two different kinds.",
-        "At most one of them is `bad_config` or `scale_to_zero`.",
-        "On the same service, `pod_kill`, `scale_to_zero`, `bad_config` and `memory_stress` \
-         combine with nothing: they stop, replace or restart the pods, which would hide or end \
-         the other fault. Put them on two services.",
-        "On the same service, `network_latency` and `packet_loss` cannot be combined: they are \
-         the same mechanism.",
-        "Blue has to name each fault in a declaration of its own; each correct declaration \
-         lifts its fault.",
-    ]
-    .map(str::to_owned)
-    .to_vec()
+         follows the catalogue (available or combinable kind, allowed target, bounds)."
+            .to_owned(),
+        "The two faults are of two different kinds.".to_owned(),
+    ];
+    if !rules.relaxed_pairs {
+        lines.push("At most one of them is `bad_config` or `scale_to_zero`.".to_owned());
+    }
+    lines.extend(
+        [
+            "On the same service, `pod_kill`, `scale_to_zero`, `bad_config` and `memory_stress` \
+             combine with nothing: they stop, replace or restart the pods, which would hide or \
+             end the other fault. Put them on two services.",
+            "On the same service, `network_latency` and `packet_loss` cannot be combined: they \
+             are the same mechanism.",
+            "Blue has to name each fault in a declaration of its own.",
+            lifting_rule(rules),
+        ]
+        .map(str::to_owned),
+    );
+    lines
+}
+
+/// What a correct declaration does to the fault it names, as Red is told.
+const fn lifting_rule(rules: &Rules) -> &'static str {
+    if rules.referee_repairs {
+        "A correct declaration makes the referee lift the fault it names."
+    } else {
+        "The referee does not lift a fault Blue names: Blue has to repair the service with its \
+         own actions before the deadline, or the round is yours."
+    }
 }
 
 /// An attack that passed [`Catalogue::validate`].

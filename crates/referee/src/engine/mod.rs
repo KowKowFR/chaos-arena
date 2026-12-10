@@ -243,6 +243,8 @@ pub struct Snapshot {
     pub red_player: Option<RedPlayer>,
     /// Who plays Blue in that round.
     pub blue_player: Option<BluePlayer>,
+    /// The rules of that round's tournament.
+    pub rules: Option<common::read_api::Rules>,
 }
 
 impl Snapshot {
@@ -280,6 +282,7 @@ impl Snapshot {
                     Side::Red => self.red_player.clone().map(Into::into),
                     Side::Blue => self.blue_player.clone().map(Into::into),
                 },
+                rules: self.rules,
             }),
         }
     }

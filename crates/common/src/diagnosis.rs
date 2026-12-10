@@ -56,6 +56,18 @@ wire_names!(DiagnosisOutcome as "diagnosis outcome" {
 /// ```
 pub const ANOTHER_FAULT_ACTIVE: &str = "another fault is still active";
 
+/// The end of the output of a `correct` diagnosis in a tournament whose
+/// referee does not lift faults
+/// ([`Rules::referee_repairs`](crate::read_api::Rules::referee_repairs) is
+/// `false`): the fault stays in place, and Blue has to repair the service
+/// with its own actions. The round ends when the SLOs are healthy again, or
+/// at its deadline.
+///
+/// ```text
+/// correct: 2 attempt(s) left; the fault stays in place: repair the service
+/// ```
+pub const REPAIR_REQUIRED: &str = "the fault stays in place: repair the service";
+
 /// A [`Diagnosis`] once the referee has graded it.
 ///
 /// It is the referee's answer to Blue and the record it keeps of the attempt.
