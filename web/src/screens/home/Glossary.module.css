@@ -1,0 +1,42 @@
+/* The glossary of the Home page: one plain sentence per technical word. */
+.section {
+  margin-top: 96px;
+  scroll-margin-top: 80px;
+}
+
+.intro {
+  margin: 10px 0 0;
+  color: var(--mu);
+  font-size: 15px;
+}
+
+.terms {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 10px;
+  margin: 24px 0 0;
+}
+
+.entry {
+  padding: 16px 18px;
+  border: 1px solid var(--bd);
+  border-radius: var(--radius-md);
+  background: var(--sf);
+}
+
+.term {
+  font-weight: 600;
+}
+
+.text {
+  margin: 4px 0 0;
+  color: var(--mu);
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+@media (min-width: 768px) {
+  .terms {
+    grid-template-columns: 1fr 1fr;
+  }
+}

@@ -1,7 +1,10 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { useLocation } from "react-router";
 import { BuiltWith } from "./BuiltWith.tsx";
 import { CallToAction, HomeFooter } from "./CallToAction.tsx";
+import { GLOSSARY_ID, Glossary } from "./Glossary.tsx";
 import { Hero } from "./Hero.tsx";
+import { HowItWorks } from "./HowItWorks.tsx";
 import styles from "./HomePage.module.css";
 import { LivePreview } from "./LivePreview.tsx";
 import { RoundSteps } from "./RoundSteps.tsx";
@@ -13,8 +16,9 @@ import {
 } from "./useSampleMatch.ts";
 
 /**
- * Home (design/DESIGN.md §6.2): hero, live preview, stats, round steps,
- * security, "Built with" marquee, call-to-action band and footer. The top
+ * Home (design/DESIGN.md §6.2): hero, how a match works in three steps,
+ * live preview, stats, round steps,
+ * security, the glossary, "Built with" marquee, call-to-action band and footer. The top
  * navigation comes from the marketing layout.
  *
  * The match shown by the hero banner and the preview card is sample data
@@ -22,15 +26,25 @@ import {
  */
 export function HomePage() {
   const [sampleMatchClock] = useState(createSampleMatchClock);
+  const { hash } = useLocation();
+
+  // The "Glossary" link of the sidebar opens `/#glossary`: scroll to it.
+  useEffect(() => {
+    if (hash === `#${GLOSSARY_ID}`) {
+      document.getElementById(GLOSSARY_ID)?.scrollIntoView();
+    }
+  }, [hash]);
 
   return (
     <SampleMatchClockContext value={sampleMatchClock}>
       <div className={styles.page}>
         <Hero />
+        <HowItWorks />
         <LivePreview />
         <StatsRow />
         <RoundSteps />
         <SecurityBlock />
+        <Glossary />
         <BuiltWith />
         <CallToAction />
         <HomeFooter />

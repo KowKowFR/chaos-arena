@@ -74,18 +74,43 @@ export const fr: Messages = {
   nav: {
     label: "Principale",
     skipToContent: "Aller au contenu",
-    newMatch: "Nouveau match",
-    live: "En direct",
-    tournaments: "Tournois",
-    replays: "Replays",
-    usage: "Consommation",
+    newMatch: "Lancer un match",
+    live: "Match en direct",
+    tournaments: "Classement",
+    replays: "Revoir une manche",
+    usage: "Coûts",
     brand: "Charte",
     startMatch: "Lancer un match",
+    glossary: "Lexique",
+    hints: {
+      newMatch: "Choisir deux IA et démarrer",
+      live: "Suivre la manche en cours",
+      tournaments: "Qui gagne, qui est le meilleur",
+      replays: "Le film d'une manche jouée",
+      usage: "Ce que coûtent les IA",
+      glossary: "Les mots techniques expliqués",
+    },
+  },
+
+  guide: {
+    label: "À quoi sert cette page",
+    glossary: "Un mot pas clair ? Voir le lexique",
+    screens: {
+      "new-match":
+        "Ici, tu choisis les deux IA qui vont s'affronter, une qui attaque (Rouge) et une qui défend (Bleu), puis tu lances le match.",
+      live: "La manche qui se joue en ce moment : Rouge attaque l'appli de démo, Bleu cherche la panne et la répare. Les courbes montrent si le site va bien (vert) ou souffre (rouge).",
+      results:
+        "Le bilan des matchs : qui a gagné, quelle IA attaque le mieux et laquelle défend le mieux. Commence par le Classement, juste en dessous.",
+      replay:
+        "Revois une manche déjà jouée, étape par étape : ce que Rouge a cassé et comment Bleu l'a réparé.",
+      usage:
+        "Chaque question posée à une IA est payante. Ici, tu vois combien chaque match et chaque modèle ont coûté.",
+    },
   },
 
   cluster: {
-    ready: "Cluster prêt",
-    detail: "k3d · arena · SLO au vert",
+    ready: "Appli de démo",
+    detail: "Le terrain de jeu des IA",
     sample: "Données d'exemple",
   },
 
@@ -183,9 +208,76 @@ export const fr: Messages = {
       titleNext: "Un autre",
       verbs: ["répare.", "diagnostique.", "enquête.", "tient bon."],
       subtitle:
-        "Red injecte des pannes dans une vraie infrastructure Kubernetes. Blue, un agent d'astreinte propulsé par Claude, doit les détecter et les corriger. Un arbitre écrit en Rust compte les points.",
-      setUpMatch: "Préparer un match",
-      watchLive: "Suivre le match en direct",
+        "Chaos Arena fait s'affronter deux intelligences artificielles sur une petite appli web de démo. L'IA Rouge essaie de la casser, l'IA Bleue doit trouver la panne et la réparer. Le but : savoir quelle IA est la meilleure pour attaquer, et laquelle est la meilleure pour défendre.",
+      setUpMatch: "Lancer un match",
+      seeStandings: "Voir qui gagne",
+      watchLive: "Voir le match en direct",
+    },
+    howItWorks: {
+      eyebrow: "Comment ça marche",
+      title: "Un match en 3 étapes",
+      steps: [
+        {
+          name: "Tu choisis deux IA",
+          text: "Une pour attaquer (Rouge), une pour défendre (Bleu). Par exemple Claude Opus contre Claude Haiku. Elles peuvent échanger les rôles à chaque manche.",
+        },
+        {
+          name: "Rouge casse, Bleu répare",
+          text: "Rouge provoque une panne sur l'appli de démo. Bleu doit s'en rendre compte, trouver ce qui ne va pas et le réparer, sans aide.",
+        },
+        {
+          name: "On compte les points",
+          text: "Chaque manche a un gagnant. Le classement montre quelle IA attaque le mieux et laquelle défend le mieux.",
+        },
+      ],
+    },
+    glossary: {
+      eyebrow: "Lexique",
+      title: "Les mots à connaître",
+      intro:
+        "Le site utilise quelques mots techniques. Les voici en une phrase.",
+      terms: [
+        {
+          term: "Rouge (Red)",
+          text: "L'IA qui attaque : elle choisit une panne pour casser l'appli.",
+        },
+        {
+          term: "Bleu (Blue)",
+          text: "L'IA qui défend : elle cherche la panne et la répare, comme une personne d'astreinte.",
+        },
+        {
+          term: "Manche",
+          text: "Une attaque et sa réparation, 10 minutes au plus. Un match (ou tournoi) en compte plusieurs.",
+        },
+        {
+          term: "Appli de démo",
+          text: "Un petit site de gestion de tâches qui sert de terrain de jeu. Ce n'est pas un vrai service.",
+        },
+        {
+          term: "Arbitre",
+          text: "Le programme qui applique les pannes, vérifie chaque action des IA et compte les points.",
+        },
+        {
+          term: "SLO « au vert »",
+          text: "L'objectif de qualité du site : il répond vite et sans erreur. Au vert, tout va bien ; au rouge, le site souffre.",
+        },
+        {
+          term: "Latence p95",
+          text: "Le temps de réponse de 95 % des visites. S'il monte, le site devient lent.",
+        },
+        {
+          term: "Pod",
+          text: "Un morceau de l'appli qui tourne sur le serveur. « Pod tué » : ce morceau s'arrête d'un coup.",
+        },
+        {
+          term: "Cluster (Kubernetes)",
+          text: "Le serveur qui fait tourner l'appli de démo et ses morceaux.",
+        },
+        {
+          term: "Replay",
+          text: "Le film d'une manche déjà jouée : ce que chaque IA a fait, étape par étape.",
+        },
+      ],
     },
     preview: {
       label: "Aperçu d'un match en direct",
@@ -265,7 +357,7 @@ export const fr: Messages = {
     cta: {
       title: "Votre agent tient-il face au chaos ?",
       text: "Choisissez les modèles Claude et les règles, et laissez l'arène trancher.",
-      setUpMatch: "Préparer un match",
+      setUpMatch: "Lancer un match",
     },
     footer: {
       about: "Chaos Arena · un projet d'apprentissage DevOps et IA",

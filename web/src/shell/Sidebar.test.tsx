@@ -3,6 +3,16 @@ import { MemoryRouter } from "react-router";
 import { describe, expect, it } from "vitest";
 import { Sidebar } from "./Sidebar.tsx";
 
+/** The text of an element without the decorative hint of a sidebar link. */
+function visibleName(element: Element | null): string | null {
+  if (element === null) {
+    return null;
+  }
+  const hint = element.querySelector("span[aria-hidden='true']");
+  const text = element.textContent ?? "";
+  return hint === null ? text : text.replace(hint.textContent ?? "", "");
+}
+
 function renderSidebar(path = "/live") {
   render(
     <MemoryRouter initialEntries={[path]}>
@@ -28,14 +38,15 @@ describe("Sidebar", () => {
 
     const links = within(nav)
       .getAllByRole("link")
-      .map((link) => [link.textContent, link.getAttribute("href")]);
+      .map((link) => [visibleName(link), link.getAttribute("href")]);
 
     expect(links).toEqual([
-      ["Nouveau match", "/new-match"],
-      ["En direct", "/live"],
-      ["Tournois", "/results"],
-      ["Replays", "/replay"],
-      ["Consommation", "/usage"],
+      ["Lancer un match", "/new-match"],
+      ["Match en direct", "/live"],
+      ["Classement", "/results"],
+      ["Revoir une manche", "/replay"],
+      ["Coûts", "/usage"],
+      ["Lexique", "/#glossary"],
     ]);
   });
 
@@ -51,20 +62,20 @@ describe("Sidebar", () => {
   it("marks only the current screen", () => {
     const sidebar = renderSidebar("/usage");
 
-    expect(sidebar.getByRole("link", { name: "Consommation" })).toHaveAttribute(
+    expect(sidebar.getByRole("link", { name: "Coûts" })).toHaveAttribute(
       "aria-current",
       "page",
     );
     expect(
-      sidebar.getByRole("link", { name: "En direct" }),
+      sidebar.getByRole("link", { name: "Match en direct" }),
     ).not.toHaveAttribute("aria-current");
   });
 
   it("ends with the cluster status, flagged as sample data, and the labelled theme toggle", () => {
     const sidebar = renderSidebar();
 
-    expect(sidebar.getByText("Cluster prêt")).toBeInTheDocument();
-    expect(sidebar.getByText("k3d · arena · SLO au vert")).toBeInTheDocument();
+    expect(sidebar.getByText("Appli de démo")).toBeInTheDocument();
+    expect(sidebar.getByText("Le terrain de jeu des IA")).toBeInTheDocument();
     expect(sidebar.getByText("Données d'exemple")).toBeInTheDocument();
     expect(
       sidebar.getByRole("button", { name: "Mode sombre" }),

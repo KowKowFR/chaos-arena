@@ -62,7 +62,8 @@ function RotatingVerb({ running }: { running: boolean }) {
 /**
  * Hero of the Home page (design/DESIGN.md §6.2): animated mark, live score
  * banner linking to Live, the title with its typed, rotating verb, the
- * subtitle and two calls to action.
+ * subtitle, which says the goal in plain words, and three calls to action:
+ * start a match, watch it live, see who wins.
  */
 export function Hero() {
   const { observe, running, state } = useMotionGate<HTMLElement>();
@@ -99,6 +100,12 @@ export function Hero() {
           className={`${shared.button} ${shared.secondary}`}
         >
           {t.watchLive}
+        </Link>
+        <Link
+          to={paths.results}
+          className={`${shared.button} ${shared.secondary}`}
+        >
+          {t.seeStandings}
         </Link>
       </div>
     </section>

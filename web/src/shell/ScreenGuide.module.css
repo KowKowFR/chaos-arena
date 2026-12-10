@@ -1,0 +1,32 @@
+/* The sentence that says what an app screen shows. Its gutters are those of
+   the screens below it (24 px). */
+.guide {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  max-width: 1040px;
+  margin: 24px 24px 0;
+  padding: 12px 16px;
+  border: 1px solid var(--bd);
+  border-radius: var(--radius-md);
+  background: var(--sf);
+  color: var(--tx);
+}
+
+.guide svg {
+  flex: none;
+  margin-top: 2px;
+  color: var(--mu);
+}
+
+.text {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+.link {
+  color: var(--mu);
+  text-decoration: underline;
+  white-space: nowrap;
+}
