@@ -14,6 +14,7 @@ import {
   defenceRanking,
   duels,
   median,
+  specialities,
 } from "./standings.ts";
 
 const ai = (model: string) =>
@@ -252,5 +253,55 @@ describe("defenceRanking", () => {
       costPerWinMicroUsd: null,
       baseline: true,
     });
+  });
+});
+
+describe("specialities", () => {
+  it("names the best of each side on each fault kind and service", () => {
+    const opusFast = { detection: 5_000 };
+    const latency = (r: RoundSummary) => ({
+      ...r,
+      attack: {
+        ...r.attack!,
+        kind: "network_latency" as const,
+        target: "notifier" as const,
+      },
+    });
+    const { byFault, byService } = specialities(
+      series(
+        // Overall, Opus defends best (3/3); Haiku only on latency.
+        played(ai(HAIKU), ai(OPUS), "blue", opusFast),
+        played(ai(HAIKU), ai(OPUS), "blue", opusFast),
+        latency(played(ai(HAIKU), ai(OPUS), "blue", { detection: 30_000 })),
+        latency(played(ai(OPUS), ai(HAIKU), "blue", { detection: 9_000 })),
+        played(ai(OPUS), ai(HAIKU), "red"),
+        played(ai(OPUS), ai(HAIKU), "red", { fallback: true }),
+      ),
+    );
+
+    expect(byFault.map((row) => row.key)).toEqual([
+      "pod_kill",
+      "network_latency",
+    ]);
+    const pod = byFault[0];
+    expect(pod?.defence).toMatchObject({ key: OPUS, won: 2, played: 2 });
+    expect(pod?.defence?.specialist).toBe(false);
+    expect(pod?.attack).toMatchObject({ key: OPUS, won: 1, played: 2 });
+    // Haiku won no latency round as Red, Opus did not attack there.
+    expect(byFault[1]?.attack).toBeNull();
+
+    const lat = byFault[1];
+    expect(lat?.defence).toMatchObject({
+      key: HAIKU,
+      detectionMedianMs: 9_000,
+      tied: false,
+      specialist: true,
+    });
+
+    expect(byService.map((row) => row.key)).toEqual(["tasks", "notifier"]);
+  });
+
+  it("is empty without a counted round", () => {
+    expect(specialities(series())).toEqual({ byFault: [], byService: [] });
   });
 });
