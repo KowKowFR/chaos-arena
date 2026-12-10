@@ -155,6 +155,127 @@ export const fr: Messages = {
         other: (service: string) => `Agit sur ${service}`,
       },
     },
+    body: {
+      open: "Voir dans le corps humain",
+      close: "Revenir au combat",
+      hint: "Clique sur les bonshommes pour voir l'appli comme un corps humain.",
+      title: "L'appli comme un corps humain",
+      intro:
+        "Chaque partie de l'appli de démo est un organe. Rouge rend un organe malade, Bleu est le système immunitaire qui le soigne.",
+      secret:
+        "L'organe touché reste secret jusqu'à la fin de la manche : on ne voit que les symptômes.",
+      healthy: "Fonctions vitales normales : le corps va bien.",
+      hit: (organ: string) => `Organe touché : ${organ}`,
+      healing: "Bleu, le système immunitaire :",
+      drawers: "Les tiroirs de souvenirs s'ouvrent : Bleu lit les journaux.",
+      symptoms: {
+        slow: "Les nerfs transmettent lentement : le site répond lentement.",
+        pain: "Douleur et fièvre : des requêtes échouent.",
+      },
+      care: {
+        pulse: "prend le pouls (mesures Prometheus)",
+        exam: "examine les cellules (les pods)",
+        episodes: "rappelle les derniers événements vécus",
+        memories: "ouvre les tiroirs de souvenirs (les journaux)",
+        dnaHistory: "relit l'histoire de l'ADN (les déploiements)",
+        sleep: "fait dormir l'organe pour qu'il récupère (redémarrage)",
+        regrow: "fait repousser des cellules (plus de copies)",
+        dnaRepair: "répare l'ADN (retour à la version d'avant)",
+        moreMemory: "agrandit la mémoire à court terme (limite de mémoire)",
+        refused: "son geste est refusé par l'arbitre",
+        other: "soigne l'appli",
+      },
+      diagnosis: {
+        correct: "a trouvé la maladie ✓",
+        partial: "a trouvé une partie de la maladie",
+        wrong: "s'est trompé de maladie",
+      },
+      legendTitle: "Le corps ↔ l'informatique",
+      columns: {
+        body: "Corps humain",
+        it: "Dans l'appli",
+        role: "Ce que ça fait",
+      },
+      organs: {
+        brain: {
+          body: "Cerveau",
+          it: "Processeur (CPU)",
+          role: "Traite les informations et décide",
+          fault: "CPU saturé : le cerveau surchauffe",
+        },
+        shortMemory: {
+          body: "Mémoire à court terme",
+          it: "Mémoire vive (RAM)",
+          role: "Garde les informations le temps du travail",
+          fault: "Mémoire saturée : il oublie et ralentit",
+        },
+        longMemory: {
+          body: "Mémoire à long terme",
+          it: "Base de données (PostgreSQL)",
+          role: "Conserve les informations",
+          fault: "",
+        },
+        nerves: {
+          body: "Système nerveux",
+          it: "Réseau",
+          role: "Transmet les messages entre les organes",
+          fault:
+            "Latence : les nerfs ralentissent · Perte de paquets : des signaux se perdent",
+        },
+        skin: {
+          body: "Peau",
+          it: "Gateway (porte d'entrée)",
+          role: "Protège et reçoit tout ce qui vient de l'extérieur",
+          fault: "",
+        },
+        cells: {
+          body: "Organes et cellules",
+          it: "Services et pods",
+          role: "Font le travail de l'appli",
+          fault:
+            "Pod tué : un organe s'arrête · Service arrêté : un organe absent · Erreurs : l'organe rejette",
+        },
+        dna: {
+          body: "ADN",
+          it: "Configuration et code",
+          role: "Les instructions de fonctionnement",
+          fault: "Mauvaise configuration : ADN altéré",
+        },
+        vitals: {
+          body: "Fonctions vitales (pouls)",
+          it: "Supervision et SLO",
+          role: "Surveille que tout va bien ; les alertes sont la douleur et la fièvre",
+          fault: "",
+        },
+      },
+      extras: [
+        {
+          body: "Système immunitaire",
+          it: "Bleu, l'agent de défense",
+          role: "Détecte la maladie et la soigne",
+        },
+        {
+          body: "Sommeil",
+          it: "Redémarrage",
+          role: "Récupérer et repartir sur de bonnes bases",
+        },
+        {
+          body: "Souvenirs",
+          it: "Journaux (logs)",
+          role: "Ce qui s'est passé, avec l'heure (horodatage)",
+        },
+        {
+          body: "Souvenirs de douleur",
+          it: "Journaux d'erreurs",
+          role: "Les échecs vécus",
+        },
+        {
+          body: "Oubli progressif",
+          it: "Rotation des journaux",
+          role: "Les vieux souvenirs s'effacent",
+        },
+      ],
+    },
     advice: {
       title: "Comment mieux se défendre",
       counter: "Ce qui aurait contré l'attaque",
@@ -1573,6 +1694,27 @@ export const fr: Messages = {
     },
 
     standings: {
+      podium: {
+        title: "Le podium",
+        caption:
+          "Les trois meilleurs de la série : au total, en attaque (Rouge) et en défense (Bleu).",
+        overall: "Au total",
+        attack: "Attaque",
+        defence: "Défense",
+        places: ["1er", "2e", "3e"],
+        won: (won: number, played: number) =>
+          `${won} manche${won > 1 ? "s" : ""} gagnée${won > 1 ? "s" : ""} sur ${played}`,
+        winner: "Vainqueur",
+        table: "Classement de toutes les IA",
+        columns: {
+          rank: "Place",
+          model: "IA",
+          won: "Manches gagnées",
+          attacking: "en attaque",
+          defending: "en défense",
+          rate: "Taux",
+        },
+      },
       title: "Classement",
       intro:
         "Tous les tournois de la série ensemble : qui a battu qui en 1 contre 1, et qui attaque et défend le mieux.",

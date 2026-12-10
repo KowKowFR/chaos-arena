@@ -141,32 +141,87 @@
   line-height: 1.5;
 }
 
-/* The bubbles: what each side's move does, over its fighter. The text is
-   also in the caption, for screen readers (the scene is one image). */
+/* The bubbles: comic speech bubbles over each fighter, their tail pointing
+   down at the one who speaks. The text is also in the caption, for screen
+   readers (the scene is one image). */
 .bubble {
   position: absolute;
   z-index: 1;
-  top: 52px;
-  max-width: 42%;
-  padding: 6px 12px;
-  border: 1px solid currentColor;
-  border-radius: var(--radius-md);
+  top: 48px;
+  max-width: 40%;
+  padding: 8px 14px;
+  border: 2px solid currentColor;
+  border-radius: 18px;
   background: var(--sf);
+  box-shadow: 0 4px 14px rgb(0 0 0 / 25%);
+  color: var(--tx);
   font-size: 13px;
   font-weight: 500;
   line-height: 1.35;
   animation: pop 0.35s var(--ease-out) both;
 }
 
+/* The tail: a border-coloured triangle, and the fill over it. */
+.bubble::before,
+.bubble::after {
+  position: absolute;
+  top: 100%;
+  width: 0;
+  height: 0;
+  border-style: solid;
+  content: "";
+}
+
+.bubble::before {
+  border-width: 14px 10px 0;
+  border-color: currentColor transparent transparent;
+}
+
+.bubble::after {
+  margin-top: -3px;
+  border-width: 11px 7px 0;
+  border-color: var(--sf) transparent transparent;
+}
+
 .bubbleRed {
-  left: 12px;
+  left: 12%;
   color: var(--re);
 }
 
+.bubbleRed::before {
+  left: 28px;
+}
+
+.bubbleRed::after {
+  left: 31px;
+}
+
 .bubbleBlue {
-  right: 12px;
+  right: 12%;
   color: var(--bl);
   text-align: right;
+}
+
+.bubbleBlue::before {
+  right: 28px;
+}
+
+.bubbleBlue::after {
+  right: 31px;
+}
+
+.bubbleWho {
+  display: block;
+  margin-bottom: 2px;
+  color: currentColor;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.bubbleText {
+  color: var(--tx);
 }
 
 @keyframes pop {
@@ -188,4 +243,23 @@
 .blueText {
   color: var(--bl);
   font-weight: 500;
+}
+
+/* With the human-body view, the fighters open it on a click. */
+.clickable {
+  cursor: pointer;
+}
+
+.bodyToggle {
+  margin-top: 10px;
+  padding: 6px 12px;
+  border: 1px solid var(--bd);
+  border-radius: var(--radius-sm);
+  background: var(--sf);
+  color: var(--tx);
+  font-size: 13px;
+}
+
+.bodyToggle:hover {
+  background: var(--sf2);
 }

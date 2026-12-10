@@ -3,6 +3,7 @@
  * one sport after the other, so a newcomer sees what a match looks like
  * without a match being played.
  */
+import type { BodyInput } from "./body.ts";
 import type { Attack } from "../types/index.ts";
 import { callouts, type Callouts } from "./callouts.ts";
 import {
@@ -79,4 +80,24 @@ export function demoCallouts(step: number): Callouts {
     lastDiagnosis: beat.moment === "wrongGuess" ? "wrong" : null,
     revealed: over ? DEMO_ATTACK : null,
   });
+}
+
+/** The facts of the demo round at `step`, for the human-body view. */
+export function demoBody(step: number): BodyInput {
+  const beat = demoBeat(step);
+  const over = beat.moment === "blueWins" || beat.moment === "redWins";
+  const calm =
+    beat.moment === "waiting" ||
+    beat.moment === "preparing" ||
+    beat.moment === "attack";
+  return {
+    slo: {
+      gateway_error_rate: calm || over ? 0 : 0.1,
+      gateway_latency_p95_ms: calm || over ? 120 : 2200,
+      service_latency_p95_ms: {},
+    },
+    lastCall: calm ? null : { tool: "logs", service: "tasks", refused: false },
+    lastDiagnosis: beat.moment === "wrongGuess" ? "wrong" : null,
+    revealed: over ? DEMO_ATTACK : null,
+  };
 }

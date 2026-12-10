@@ -14,6 +14,7 @@ import {
   attackRanking,
   champion,
   defenceRanking,
+  overallRanking,
   duels,
   type AttackLine,
   type Contender,
@@ -23,6 +24,7 @@ import {
   type SpecialityRow,
   specialities,
 } from "./standings.ts";
+import { Podium } from "./Podium.tsx";
 import styles from "./Standings.module.css";
 
 const t = messages.results.standings;
@@ -476,6 +478,7 @@ export function Standings({ results, className }: StandingsProps) {
   const all = useMemo(() => duels(results), [results]);
   const attack = useMemo(() => attackRanking(results), [results]);
   const defence = useMemo(() => defenceRanking(results), [results]);
+  const overall = useMemo(() => overallRanking(results), [results]);
   if (all.length === 0 && attack.length === 0 && defence.length === 0) {
     return null;
   }
@@ -488,6 +491,12 @@ export function Standings({ results, className }: StandingsProps) {
         {t.title}
       </h2>
       <p className={styles.intro}>{t.intro}</p>
+      <Podium
+        overall={overall}
+        attack={attack}
+        defence={defence}
+        nameOf={nameOf}
+      />
       {all.length > 0 && <Bracket all={all} limitMs={null} />}
       <div className={styles.rankings}>
         {attack.length > 0 && (

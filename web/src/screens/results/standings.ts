@@ -548,3 +548,72 @@ export function specialities(results: TournamentResults): {
     ),
   };
 }
+
+// --- Overall ---------------------------------------------------------------
+
+/** One line of the overall ranking: rounds won attacking and defending. */
+export type OverallLine = Contender & {
+  rank: number;
+  played: number;
+  won: number;
+  wonAttacking: number;
+  wonDefending: number;
+  /** `won / played`, from 0 to 1. */
+  winRate: number;
+};
+
+/**
+ * Every model of the series, best first: the share of the rounds it won,
+ * whichever side it played, then the most rounds won. Baselines are left
+ * out: they are the yardstick, not contenders.
+ */
+export function overallRanking(results: TournamentResults): OverallLine[] {
+  const lines = new Map<string, OverallLine>();
+  const line = (contender: Contender) => {
+    const found = lines.get(contender.key);
+    if (found !== undefined) {
+      return found;
+    }
+    const created: OverallLine = {
+      ...contender,
+      rank: 0,
+      played: 0,
+      won: 0,
+      wonAttacking: 0,
+      wonDefending: 0,
+      winRate: 0,
+    };
+    lines.set(contender.key, created);
+    return created;
+  };
+  for (const round of seriesRounds(results)) {
+    for (const side of ["red", "blue"] as const) {
+      const contender = round[side];
+      if (contender.baseline) {
+        continue;
+      }
+      const entry = line(contender);
+      entry.played += 1;
+      if (round.winner === side) {
+        entry.won += 1;
+        if (side === "red") {
+          entry.wonAttacking += 1;
+        } else {
+          entry.wonDefending += 1;
+        }
+      }
+    }
+  }
+  for (const entry of lines.values()) {
+    entry.winRate = entry.played === 0 ? 0 : entry.won / entry.played;
+  }
+  return ranked(
+    [...lines.values()],
+    (a, b) => b.winRate - a.winRate || b.won - a.won,
+  );
+}
+
+/** The first three places of a ranking, ties sharing a step. */
+export function podium<T extends { rank: number }>(lines: readonly T[]): T[] {
+  return lines.filter((line) => line.rank <= 3);
+}

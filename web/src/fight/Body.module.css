@@ -1,0 +1,224 @@
+/* The app as a human body: a drawing, what is happening, and the legend. */
+.panel {
+  margin-top: 12px;
+  padding: 16px 18px;
+  border: 1px solid var(--bd);
+  border-radius: var(--radius-md);
+  background: var(--sf);
+}
+
+.title {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.intro,
+.muted {
+  margin: 4px 0 0;
+  color: var(--mu);
+  font-size: 13px;
+}
+
+.layout {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 16px;
+  align-items: center;
+  margin-top: 12px;
+}
+
+@media (min-width: 768px) {
+  .layout {
+    grid-template-columns: 220px 1fr;
+  }
+}
+
+.svg {
+  width: 100%;
+  max-width: 220px;
+  height: auto;
+  margin: 0 auto;
+}
+
+.skin path,
+.skin circle {
+  fill: var(--sf2);
+  stroke: var(--mu);
+  stroke-width: 2;
+}
+
+.hitSkin path,
+.hitSkin circle {
+  stroke: var(--re);
+}
+
+.nerves {
+  fill: none;
+  stroke: var(--am);
+  stroke-dasharray: 3 3;
+  stroke-width: 1.5;
+  opacity: 0.6;
+}
+
+.hitNerves {
+  stroke: var(--re);
+  opacity: 1;
+  animation: flicker 0.8s steps(2) infinite;
+}
+
+.organ {
+  fill: var(--mu);
+  opacity: 0.55;
+}
+
+.hit {
+  fill: var(--re);
+  opacity: 1;
+  animation: throb 1s var(--ease-in-out) infinite;
+}
+
+.dna {
+  fill: none;
+  stroke: var(--bl);
+  stroke-width: 1.5;
+}
+
+.hitDna {
+  stroke: var(--re);
+  animation: flicker 0.8s steps(2) infinite;
+}
+
+.heart {
+  fill: var(--gr);
+  animation: beat 1.2s ease-in-out infinite;
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+.fever {
+  fill: var(--re);
+  animation-duration: 0.5s;
+}
+
+.drawers rect {
+  fill: var(--sf);
+  stroke: var(--mu);
+  stroke-width: 1.2;
+  transition: transform 0.4s var(--ease-out);
+}
+
+.open rect {
+  stroke: var(--bl);
+}
+
+.open rect:nth-child(1) {
+  transform: translateX(8px);
+}
+
+.open rect:nth-child(2) {
+  transform: translateX(14px);
+}
+
+.open rect:nth-child(3) {
+  transform: translateX(6px);
+}
+
+.blood ellipse {
+  fill: #d33a3a;
+  animation: rush 1.2s var(--ease-in-out) infinite alternate;
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+@keyframes throb {
+  50% {
+    opacity: 0.55;
+  }
+}
+
+@keyframes flicker {
+  50% {
+    opacity: 0.3;
+  }
+}
+
+@keyframes beat {
+  15% {
+    transform: scale(1.15);
+  }
+}
+
+@keyframes rush {
+  to {
+    transform: translate(3px, -3px) scale(1.2);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hit,
+  .hitNerves,
+  .hitDna,
+  .heart,
+  .blood ellipse {
+    animation: none;
+  }
+}
+
+.status p {
+  margin: 6px 0 0;
+  font-size: 14px;
+}
+
+.hitLine {
+  color: var(--re);
+  font-weight: 600;
+}
+
+.symptoms {
+  margin: 6px 0 0;
+  padding-left: 18px;
+  font-size: 14px;
+}
+
+.blue {
+  color: var(--bl);
+}
+
+.legend {
+  width: 100%;
+  margin-top: 16px;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+
+.legendTitle {
+  margin-bottom: 6px;
+  font-weight: 600;
+  text-align: left;
+}
+
+.legend th,
+.legend td {
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--bd);
+  text-align: left;
+  vertical-align: top;
+}
+
+.legend thead th {
+  color: var(--mu);
+  font-size: 12px;
+  font-weight: 400;
+}
+
+.rowHit {
+  background: color-mix(in srgb, var(--re) 12%, transparent);
+}
+
+.fault {
+  display: block;
+  margin-top: 2px;
+  color: var(--re);
+  font-size: 12px;
+}

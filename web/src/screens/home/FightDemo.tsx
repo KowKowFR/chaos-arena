@@ -1,5 +1,10 @@
 import { useEffect, useState } from "react";
-import { DEMO_STEP_MS, demoBeat, demoCallouts } from "../../fight/demo.ts";
+import {
+  DEMO_STEP_MS,
+  demoBeat,
+  demoBody,
+  demoCallouts,
+} from "../../fight/demo.ts";
 import { FightView } from "../../fight/FightView.tsx";
 import { messages } from "../../i18n/index.ts";
 import { usePrefersReducedMotion } from "../../motion/usePrefersReducedMotion.ts";
@@ -44,6 +49,7 @@ export function FightDemo() {
       <FightView
         beat={demoBeat(shown)}
         callouts={demoCallouts(shown)}
+        body={demoBody(shown)}
         onRunningChange={setOnScreen}
       />
     </section>
