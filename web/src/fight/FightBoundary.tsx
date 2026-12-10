@@ -1,4 +1,5 @@
 import { Component, type ReactNode } from "react";
+import { isLoadError } from "./loadError.ts";
 
 interface FightBoundaryProps {
   /** Shown in place of `children` once they failed. */
@@ -8,14 +9,6 @@ interface FightBoundaryProps {
 
 interface FightBoundaryState {
   failed: "load" | "draw" | null;
-}
-
-/** Whether `error` is a chunk that did not download (often after a deploy). */
-export function isLoadError(error: unknown): boolean {
-  const text = error instanceof Error ? `${error.name} ${error.message}` : "";
-  return /dynamically imported module|Importing a module script failed|ChunkLoadError|Failed to fetch/i.test(
-    text,
-  );
 }
 
 /**

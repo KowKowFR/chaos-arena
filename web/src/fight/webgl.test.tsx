@@ -1,6 +1,6 @@
 import { render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { isLoadError } from "./FightBoundary.tsx";
+import { isLoadError } from "./loadError.ts";
 import { FightView } from "./FightView.tsx";
 import { createEngine } from "./stage.ts";
 import { beatOf } from "./story.ts";
