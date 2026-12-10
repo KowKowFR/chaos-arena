@@ -5,6 +5,7 @@ import {
   SegmentedControl,
   type SegmentedOption,
 } from "../../ui/SegmentedControl.tsx";
+import { DefenceToggles } from "./DefenceToggles.tsx";
 import { FaultToggles } from "./FaultToggles.tsx";
 import { GameMode } from "./GameModeCard.tsx";
 import { formatRoundDuration } from "./format.ts";
@@ -96,6 +97,7 @@ export function RulesCard() {
         </span>
       </button>
       <FaultToggles />
+      <DefenceToggles />
     </Card>
   );
 }

@@ -2069,6 +2069,8 @@ export const fr: Messages = {
           "Le diagnostic de Blue était correct, mais les SLO sont restés au rouge jusqu'à la fin.",
         stopped:
           "Le tournoi a été arrêté pendant cette manche : elle s'est terminée là, sans vainqueur, et sa panne a été retirée.",
+        parried:
+          "Les parades préparées à l'avance ont absorbé l'attaque : les SLO sont restés au vert, Blue gagne la manche.",
       },
       over: "La manche est terminée.",
       answerSheet: (fault: string, target: string) =>
@@ -2133,6 +2135,7 @@ export const fr: Messages = {
       in_progress_timed_out: "Pas de diagnostic correct à temps",
       recovering_timed_out: "SLO restés au rouge",
       stopped: "Arrêtée",
+      parried: "Attaque parée",
     },
   },
 
@@ -2363,6 +2366,42 @@ export const fr: Messages = {
     },
     numbersCaption: "Chiffres tabulaires : les compteurs gardent leur largeur",
     numbersSamples: ["07:41 sur 10:00", "01:17 sur 10:00"],
+  },
+
+  defences: {
+    title: "Parades préparées à l'avance",
+    hint: "Mises en place avant chaque manche. Une attaque qu'elles absorbent ne fait aucun dégât : la manche est « parée » et Bleu la gagne.",
+    count: (on: number, total: number) => `${on} / ${total}`,
+    all: "Toutes les parades",
+    none: "Aucune parade",
+    parriesLabel: "Pare :",
+    armour: "Armure de Bleu",
+    parried: "Attaque parée",
+    parriedLong:
+      "Les parades ont absorbé l'attaque : le site est resté en bonne santé, Bleu gagne la manche.",
+    items: {
+      spare_copies: {
+        label: "Copies de secours",
+        piece: "Bouclier",
+        does: "Une copie de secours de la gateway et de tasks tourne à l'écart des pannes ; la gateway appelle chaque copie et met de côté celle qui flanche (disjoncteur).",
+        parries:
+          "Toutes les pannes sur tasks ; pod tué et mise à zéro sur la gateway.",
+      },
+      notify_queue: {
+        label: "File d'attente des notifications",
+        piece: "Plastron",
+        does: "tasks répond dès la tâche enregistrée et envoie la notification ensuite, en réessayant.",
+        parries: "Toutes les pannes sur notifier.",
+      },
+      config_guard: {
+        label: "Contrôle des réglages",
+        piece: "Casque",
+        does: "Chaque service refuse un réglage absurde (délai trop court ou trop long) et garde sa valeur sûre.",
+        parries: "Les mauvais réglages, sur les trois services.",
+      },
+    },
+    unparried:
+      "Rien ne pare la lenteur, la perte de paquets, les erreurs HTTP ni la surcharge du processeur sur la gateway : c'est la porte d'entrée, sans copie devant elle.",
   },
 
   jargon: [

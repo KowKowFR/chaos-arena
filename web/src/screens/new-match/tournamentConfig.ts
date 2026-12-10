@@ -1,3 +1,4 @@
+import { defencesOn } from "../../rules/defences.ts";
 import type {
   BluePlayer,
   ModelCatalogue,
@@ -59,5 +60,7 @@ export function toTournamentConfig(
     faults: [...form.faults],
     alternate_roles: form.alternateRoles,
     rules: form.rules,
+    // Left out when none, as the referee reads a configuration without them.
+    ...(defencesOn(form.defences).length > 0 && { defences: form.defences }),
   };
 }

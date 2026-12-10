@@ -2243,6 +2243,8 @@ export const en = {
           "Blue's diagnosis was correct, but the SLOs stayed red until the end.",
         stopped:
           "The tournament was stopped while this round was played: the round ended there, without a winner, and its fault was removed.",
+        parried:
+          "The defences set up in advance absorbed the attack: the SLOs stayed green, Blue wins the round.",
       },
       over: "The round is over.",
       answerSheet: (fault: string, target: string) =>
@@ -2348,6 +2350,7 @@ export const en = {
       in_progress_timed_out: "No correct diagnosis in time",
       recovering_timed_out: "SLOs stayed red",
       stopped: "Stopped",
+      parried: "Attack parried",
     },
   },
 
@@ -2623,6 +2626,41 @@ export const en = {
   },
 
   // --- Not found (src/screens/not-found) ---
+  defences: {
+    title: "Defences set up in advance",
+    hint: "Put in place before each round. An attack they absorb does no harm: the round is « parried » and Blue wins it.",
+    count: (on: number, total: number) => `${on} / ${total}`,
+    all: "Every defence",
+    none: "No defence",
+    parriesLabel: "Parries:",
+    armour: "Blue's armour",
+    parried: "Attack parried",
+    parriedLong:
+      "The defences absorbed the attack: the site stayed healthy, Blue wins the round.",
+    items: {
+      spare_copies: {
+        label: "Spare copies",
+        piece: "Shield",
+        does: "A spare copy of gateway and tasks runs out of reach of the faults; the gateway calls each copy and sets a failing one aside (circuit breaker).",
+        parries: "Every fault on tasks; pod kill and scale to zero on gateway.",
+      },
+      notify_queue: {
+        label: "Notification queue",
+        piece: "Breastplate",
+        does: "tasks answers once the task is stored and sends the notification afterwards, with retries.",
+        parries: "Every fault on notifier.",
+      },
+      config_guard: {
+        label: "Config guard",
+        piece: "Helmet",
+        does: "Each service refuses an absurd setting (a timeout too short, a delay too long) and keeps its safe value.",
+        parries: "Bad settings, on the three services.",
+      },
+    },
+    unparried:
+      "Nothing parries slowness, packet loss, HTTP errors or CPU overload on gateway: it is the front door, with no copy in front of it.",
+  },
+
   jargon: [
     {
       words: ["pods?"],

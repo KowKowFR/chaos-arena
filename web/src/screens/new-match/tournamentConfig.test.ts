@@ -7,6 +7,8 @@ import {
   withSideKind,
   withSideModel,
   type MatchForm,
+  withAllDefences,
+  withDefence,
 } from "./matchForm.ts";
 import { catalogueWith, sampleCatalogue } from "./testing.ts";
 import { toTournamentConfig } from "./tournamentConfig.ts";
@@ -151,5 +153,23 @@ describe("toTournamentConfig", () => {
   it("does not share the list of faults with the form", () => {
     expect(config(form).faults).not.toBe(form.faults);
     expect(config(form).faults).toEqual(form.faults);
+  });
+});
+
+describe("toTournamentConfig, the preventive defences", () => {
+  it("leaves them out when none is on, and sends them otherwise", () => {
+    expect(config(form)).not.toHaveProperty("defences");
+
+    const one = withDefence(form, "notify_queue", true);
+    expect(config(one).defences).toEqual({
+      spare_copies: false,
+      notify_queue: true,
+      config_guard: false,
+    });
+    expect(config(withAllDefences(form)).defences).toEqual({
+      spare_copies: true,
+      notify_queue: true,
+      config_guard: true,
+    });
   });
 });

@@ -1,6 +1,12 @@
+import {
+  ALL_DEFENCES,
+  NO_DEFENCES,
+  type DefenceKey,
+} from "../../rules/defences.ts";
 import { budgetOf, rulesOf, rulesOfConfig } from "../../rules/presets.ts";
 import type {
   BlueBudget,
+  Defences,
   Connection,
   FaultKind,
   ModelCatalogue,
@@ -77,6 +83,8 @@ export interface MatchForm {
   rules: Rules;
   /** What Blue may spend in a round; the presets set it. */
   blueBudget: BlueBudget;
+  /** The preventive defences set up before each round. */
+  defences: Defences;
   /**
    * The rest of the default configuration, sent as it came. The screen shows
    * the maximum round duration; it does not change it.
@@ -117,6 +125,7 @@ export function matchFormFrom(catalogue: ModelCatalogue): MatchForm {
     alternateRoles: config.alternate_roles,
     rules: rulesOfConfig(config),
     blueBudget: config.blue_budget,
+    defences: config.defences ?? NO_DEFENCES,
     kept: {
       name: config.name,
       series: config.series,
@@ -226,4 +235,18 @@ export function withBlueBudget(
     blueBudget: { ...form.blueBudget, ...change },
     rules: { ...form.rules, preset: "custom" },
   };
+}
+
+/** Switches one preventive defence on or off. */
+export function withDefence(
+  form: MatchForm,
+  key: DefenceKey,
+  on: boolean,
+): MatchForm {
+  return { ...form, defences: { ...form.defences, [key]: on } };
+}
+
+/** Switches every preventive defence on. */
+export function withAllDefences(form: MatchForm): MatchForm {
+  return { ...form, defences: ALL_DEFENCES };
 }
