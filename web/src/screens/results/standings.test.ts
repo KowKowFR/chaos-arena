@@ -14,6 +14,8 @@ import {
   defenceRanking,
   duels,
   median,
+  overallRanking,
+  podium,
   specialities,
 } from "./standings.ts";
 
@@ -303,5 +305,59 @@ describe("specialities", () => {
 
   it("is empty without a counted round", () => {
     expect(specialities(series())).toEqual({ byFault: [], byService: [] });
+  });
+});
+
+describe("overallRanking", () => {
+  it("ranks every model by the share of rounds won, on either side", () => {
+    const ranking = overallRanking(
+      series(
+        played(ai(OPUS), ai(HAIKU), "red"),
+        played(ai(HAIKU), ai(OPUS), "blue"),
+        played(ai(OPUS), ai(SONNET), "blue"),
+        played(ai(SONNET), { kind: "runbook" }, "red"),
+      ),
+    );
+
+    expect(
+      ranking.map(({ key, rank, won, played, wonAttacking, wonDefending }) => ({
+        key,
+        rank,
+        won,
+        played,
+        wonAttacking,
+        wonDefending,
+      })),
+    ).toEqual([
+      {
+        key: SONNET,
+        rank: 1,
+        won: 2,
+        played: 2,
+        wonAttacking: 1,
+        wonDefending: 1,
+      },
+      {
+        key: OPUS,
+        rank: 2,
+        won: 2,
+        played: 3,
+        wonAttacking: 1,
+        wonDefending: 1,
+      },
+      {
+        key: HAIKU,
+        rank: 3,
+        won: 0,
+        played: 2,
+        wonAttacking: 0,
+        wonDefending: 0,
+      },
+    ]);
+  });
+
+  it("puts on the podium the first three places, ties included", () => {
+    const lines = [1, 2, 2, 4].map((rank) => ({ rank }));
+    expect(podium(lines)).toEqual([{ rank: 1 }, { rank: 2 }, { rank: 2 }]);
   });
 });

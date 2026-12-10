@@ -1720,6 +1720,27 @@ export const en = {
     // The standings of the series (src/screens/results/Standings.tsx): the
     // duels between two models, and the best attacker and defender.
     standings: {
+      podium: {
+        title: "The podium",
+        caption:
+          "The best three of the series: overall, attacking (Red) and defending (Blue).",
+        overall: "Overall",
+        attack: "Attack",
+        defence: "Defence",
+        places: ["1st", "2nd", "3rd"],
+        won: (won: number, played: number) =>
+          `${won} round${won === 1 ? "" : "s"} won out of ${played}`,
+        winner: "Winner",
+        table: "Ranking of every AI",
+        columns: {
+          rank: "Place",
+          model: "AI",
+          won: "Rounds won",
+          attacking: "attacking",
+          defending: "defending",
+          rate: "Rate",
+        },
+      },
       title: "Standings",
       intro:
         "Every tournament of the series together: who beat whom one on one, and who attacks and defends best.",

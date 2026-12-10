@@ -1573,6 +1573,27 @@ export const fr: Messages = {
     },
 
     standings: {
+      podium: {
+        title: "Le podium",
+        caption:
+          "Les trois meilleurs de la série : au total, en attaque (Rouge) et en défense (Bleu).",
+        overall: "Au total",
+        attack: "Attaque",
+        defence: "Défense",
+        places: ["1er", "2e", "3e"],
+        won: (won: number, played: number) =>
+          `${won} manche${won > 1 ? "s" : ""} gagnée${won > 1 ? "s" : ""} sur ${played}`,
+        winner: "Vainqueur",
+        table: "Classement de toutes les IA",
+        columns: {
+          rank: "Place",
+          model: "IA",
+          won: "Manches gagnées",
+          attacking: "en attaque",
+          defending: "en défense",
+          rate: "Taux",
+        },
+      },
       title: "Classement",
       intro:
         "Tous les tournois de la série ensemble : qui a battu qui en 1 contre 1, et qui attaque et défend le mieux.",
