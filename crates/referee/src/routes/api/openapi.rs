@@ -329,7 +329,10 @@ mod tests {
         let [finished_log, running_log] = log_tests::logs();
 
         let values = [
-            ("ModelCatalogue", serde_json::to_value(models::catalogue())),
+            (
+                "ModelCatalogue",
+                serde_json::to_value(models::catalogue(&[])),
+            ),
             ("Tournament", serde_json::to_value(&tournament)),
             ("Tournament", serde_json::to_value(&stopped)),
             (
@@ -370,7 +373,7 @@ mod tests {
     fn the_schema_check_rejects_what_the_schemas_do_not_describe() {
         let document: Value = serde_json::from_str(&document().unwrap()).unwrap();
         let validator = Validator::new(&document);
-        let catalogue = serde_json::to_value(models::catalogue()).unwrap();
+        let catalogue = serde_json::to_value(models::catalogue(&[])).unwrap();
         let mut wrong_speed = catalogue.clone();
         wrong_speed["models"][0]["speed"] = json!("warp");
         let mut missing = catalogue.clone();
