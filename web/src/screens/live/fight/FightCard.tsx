@@ -1,4 +1,6 @@
 import { useId, useMemo } from "react";
+import { callouts, serviceOfArgs } from "../../../fight/callouts.ts";
+import { DefenceAdvice } from "../../../fight/DefenceAdvice.tsx";
 import { FightView } from "../../../fight/FightView.tsx";
 import { fightBeat } from "../../../fight/story.ts";
 import { messages } from "../../../i18n/index.ts";
@@ -8,6 +10,7 @@ import {
   selectDiagnoses,
   selectLatestSlo,
   selectPhase,
+  selectRevealedAttack,
   selectToolCalls,
   selectWinner,
   useLive,
@@ -29,12 +32,12 @@ export function FightCard() {
   const winner = useLive(selectWinner(round));
   const attacked = useLive((state) => selectAttackedAt(round)(state) !== null);
   const slo = useLive(selectLatestSlo(round));
-  const blueSteps = useLive(
-    (state) => selectToolCalls(round, "blue")(state).length,
-  );
-  const lastDiagnosis = useLive(
-    (state) => selectDiagnoses(round)(state).at(-1)?.graded.outcome ?? null,
-  );
+  const blueCalls = useLive(selectToolCalls(round, "blue"));
+  const diagnoses = useLive(selectDiagnoses(round));
+  const revealed = useLive(selectRevealedAttack(round));
+  const blueSteps = blueCalls.length;
+  const lastDiagnosis = diagnoses.at(-1)?.graded.outcome ?? null;
+  const last = blueCalls.at(-1) ?? null;
   const sample = slo?.sample ?? null;
 
   const beat = useMemo(
@@ -51,12 +54,45 @@ export function FightCard() {
     [round, phase, winner, attacked, sample, blueSteps, lastDiagnosis],
   );
 
+  const bubbles = useMemo(
+    () =>
+      callouts({
+        moment: beat.moment,
+        slo: sample,
+        lastDiagnosis,
+        revealed,
+        lastCall:
+          last === null
+            ? null
+            : {
+                tool: last.call.tool,
+                service: serviceOfArgs(last.call.args),
+                refused: last.call.verdict.status === "refused",
+              },
+      }),
+    [beat.moment, sample, lastDiagnosis, revealed, last],
+  );
+
   return (
     <Card as="section" aria-labelledby={titleId} className={styles.card}>
       <h2 id={titleId} className={styles.title}>
         {t.title}
       </h2>
-      <FightView beat={beat} announce />
+      <FightView beat={beat} callouts={bubbles} announce />
+      {revealed !== null && (
+        <DefenceAdvice
+          plain
+          input={{
+            attack: revealed,
+            winner,
+            diagnoses: diagnoses.map((diagnosis) => diagnosis.graded.outcome),
+            blueActions: blueSteps,
+            detected: null,
+            effective: null,
+            recoveryMs: null,
+          }}
+        />
+      )}
     </Card>
   );
 }

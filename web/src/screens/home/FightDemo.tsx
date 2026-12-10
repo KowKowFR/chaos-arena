@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { DEMO_STEP_MS, demoBeat } from "../../fight/demo.ts";
+import { DEMO_STEP_MS, demoBeat, demoCallouts } from "../../fight/demo.ts";
 import { FightView } from "../../fight/FightView.tsx";
 import { messages } from "../../i18n/index.ts";
 import { usePrefersReducedMotion } from "../../motion/usePrefersReducedMotion.ts";
@@ -12,7 +12,7 @@ const t = messages.fight;
 /**
  * A demonstration fight under the three steps of the Home page: Red and
  * Blue act out a scripted round, one sport after the other. Under reduced
- * motion it stays on Red's attack.
+ * motion it stays on Red's first hit.
  */
 export function FightDemo() {
   const reducedMotion = usePrefersReducedMotion();
@@ -31,6 +31,8 @@ export function FightDemo() {
     return () => window.clearInterval(timer);
   }, [reducedMotion, onScreen]);
 
+  const shown = reducedMotion ? 2 : step;
+
   return (
     <section
       className={`${shared.container} ${styles.section}`}
@@ -40,7 +42,8 @@ export function FightDemo() {
         <SampleBadge />
       </div>
       <FightView
-        beat={demoBeat(reducedMotion ? 1 : step)}
+        beat={demoBeat(shown)}
+        callouts={demoCallouts(shown)}
         onRunningChange={setOnScreen}
       />
     </section>

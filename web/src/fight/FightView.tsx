@@ -5,6 +5,7 @@ import { usePrefersReducedMotion } from "../motion/usePrefersReducedMotion.ts";
 import { ArenaBoundary } from "../screens/live/arena/ArenaBoundary.tsx";
 import { supportsWebGL } from "../screens/live/arena/webgl.ts";
 import styles from "./Fight.module.css";
+import type { Callouts } from "./callouts.ts";
 import type { FightBeat } from "./story.ts";
 
 const t = messages.fight;
@@ -19,6 +20,8 @@ interface FightViewProps {
   beat: FightBeat;
   /** Whether the caption is announced when it changes: the live round. */
   announce?: boolean;
+  /** What each side's move does, in a bubble over it. */
+  callouts?: Callouts;
   /** Told whether the scene is on screen in a visible tab. */
   onRunningChange?: (running: boolean) => void;
 }
@@ -30,6 +33,7 @@ interface FightViewProps {
 export function FightView({
   beat,
   announce = false,
+  callouts,
   onRunningChange,
 }: FightViewProps) {
   const [webgl] = useState(supportsWebGL);
@@ -59,6 +63,24 @@ export function FightView({
         <span className={styles.sport} aria-hidden="true">
           {sport}
         </span>
+        {callouts?.red && (
+          <span
+            key={`red-${callouts.red}`}
+            className={`${styles.bubble} ${styles.bubbleRed}`}
+            aria-hidden="true"
+          >
+            {callouts.red}
+          </span>
+        )}
+        {callouts?.blue && (
+          <span
+            key={`blue-${callouts.blue}`}
+            className={`${styles.bubble} ${styles.bubbleBlue}`}
+            aria-hidden="true"
+          >
+            {callouts.blue}
+          </span>
+        )}
         {webgl ? (
           <ArenaBoundary fallback={still}>
             <Suspense fallback={null}>
@@ -78,6 +100,18 @@ export function FightView({
         aria-live={announce ? "polite" : undefined}
       >
         {beat.caption}
+        {callouts?.red && (
+          <span className={styles.detail}>
+            {" "}
+            <b className={styles.redText}>{t.redShort}</b> {callouts.red}.
+          </span>
+        )}
+        {callouts?.blue && (
+          <span className={styles.detail}>
+            {" "}
+            <b className={styles.blueText}>{t.blueShort}</b> {callouts.blue}.
+          </span>
+        )}
       </figcaption>
     </figure>
   );

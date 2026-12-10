@@ -63,6 +63,8 @@ export type FightInput = {
 
 export type FightBeat = {
   sport: Sport;
+  /** The moment of the round the beat shows. */
+  moment: FightMoment;
   moves: Record<Side, Move>;
   /** What just happened, in one plain sentence. */
   caption: string;
@@ -159,6 +161,7 @@ export function fightBeat(input: FightInput): FightBeat {
 export function beatOf(sport: Sport, moment: FightMoment): FightBeat {
   return {
     sport,
+    moment,
     moves: MOVES[moment],
     caption: t.captions[moment](t.sports[sport]),
   };

@@ -3,6 +3,8 @@
  * one sport after the other, so a newcomer sees what a match looks like
  * without a match being played.
  */
+import type { Attack } from "../types/index.ts";
+import { callouts, type Callouts } from "./callouts.ts";
 import {
   beatOf,
   type FightBeat,
@@ -49,4 +51,32 @@ export function demoBeat(step: number): FightBeat {
   const moments = round % 2 === 0 ? BLUE_ROUND : RED_ROUND;
   const moment = moments[step % moments.length] ?? "preparing";
   return beatOf(sport, moment);
+}
+
+/** The attack of the demonstration, named once its round is over. */
+const DEMO_ATTACK: Attack = {
+  kind: "network_latency",
+  target: "tasks",
+  intensity: 2000,
+  justification: "",
+};
+
+/** The bubbles of the demonstration at step `step`. */
+export function demoCallouts(step: number): Callouts {
+  const beat = demoBeat(step);
+  const over = beat.moment === "blueWins" || beat.moment === "redWins";
+  return callouts({
+    moment: beat.moment,
+    slo: {
+      gateway_error_rate: 0.1,
+      gateway_latency_p95_ms: 2200,
+      service_latency_p95_ms: {},
+    },
+    lastCall:
+      beat.moment === "attack"
+        ? null
+        : { tool: "logs", service: "tasks", refused: false },
+    lastDiagnosis: beat.moment === "wrongGuess" ? "wrong" : null,
+    revealed: over ? DEMO_ATTACK : null,
+  });
 }

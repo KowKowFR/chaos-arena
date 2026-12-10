@@ -78,3 +78,52 @@
   font-size: 15px;
   line-height: 1.5;
 }
+
+/* The bubbles: what each side's move does, over its fighter. The text is
+   also in the caption, for screen readers (the scene is one image). */
+.bubble {
+  position: absolute;
+  z-index: 1;
+  top: 52px;
+  max-width: 42%;
+  padding: 6px 12px;
+  border: 1px solid currentColor;
+  border-radius: var(--radius-md);
+  background: var(--sf);
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.35;
+  animation: pop 0.35s var(--ease-out) both;
+}
+
+.bubbleRed {
+  left: 12px;
+  color: var(--re);
+}
+
+.bubbleBlue {
+  right: 12px;
+  color: var(--bl);
+  text-align: right;
+}
+
+@keyframes pop {
+  from {
+    opacity: 0;
+    transform: translateY(6px) scale(0.96);
+  }
+}
+
+.detail {
+  color: var(--mu);
+}
+
+.redText {
+  color: var(--re);
+  font-weight: 500;
+}
+
+.blueText {
+  color: var(--bl);
+  font-weight: 500;
+}
