@@ -9,11 +9,13 @@
 import { messages } from "../i18n/index.ts";
 import type {
   Attack,
+  Defences,
   DiagnosisOutcome,
   FaultKind,
   Side,
 } from "../types/index.ts";
 import { faultsOf } from "../types/index.ts";
+import { DEFENCE_KEYS, NO_DEFENCES, parries } from "../rules/defences.ts";
 
 const t = messages.fight.advice;
 
@@ -30,6 +32,10 @@ export type AdviceInput = {
   effective: boolean | null;
   /** How long the application suffered before the repair, if known. */
   recoveryMs: number | null;
+  /** The preventive defences of the match, when known. */
+  defences?: Defences;
+  /** The referee ruled the attack parried by the defences. */
+  parried?: boolean;
 };
 
 export type Reason = { kind: "rule" | "mistake" | "fine"; text: string };
@@ -46,9 +52,40 @@ function kindsOf(attack: Attack): FaultKind[] {
   return [...new Set(faultsOf(attack).map((fault) => fault.kind))];
 }
 
+/**
+ * The defences of the game against the attack: on for this match and
+ * absorbing it, or to tick in « Lancer un match », or none.
+ */
+function inGame(input: AdviceInput): string[] {
+  const faults = faultsOf(input.attack);
+  if (
+    input.parried === true ||
+    (faults.length > 0 &&
+      faults.every((fault) =>
+        parries(input.defences, fault.kind, fault.target),
+      ))
+  ) {
+    return [t.inGame.parried];
+  }
+  const keys = [
+    ...new Set(
+      faults.flatMap((fault) =>
+        DEFENCE_KEYS.filter((key) =>
+          parries({ ...NO_DEFENCES, [key]: true }, fault.kind, fault.target),
+        ),
+      ),
+    ),
+  ].filter((key) => input.defences?.[key] !== true);
+  if (keys.length === 0) {
+    return [];
+  }
+  return [t.inGame.tick(keys.map((key) => messages.defences.items[key].label))];
+}
+
 /** The advice for the round in `input`. */
 export function defenceAdvice(input: AdviceInput): Advice {
   const counters = kindsOf(input.attack).map((kind) => t.counters[kind]);
+  counters.push(...inGame(input));
   const reasons: Reason[] = [{ kind: "rule", text: t.rule }];
 
   if (input.effective === false) {

@@ -31,7 +31,7 @@ import {
 } from "./babylon.ts";
 import { blendBody, bodyOf, type Body } from "./moves.ts";
 import type { FightBeat, Sport } from "./story.ts";
-import type { Side } from "../types/index.ts";
+import type { Defences, Side } from "../types/index.ts";
 
 export type FightColors = Record<Side | "floor" | "line" | "skin", string>;
 
@@ -42,6 +42,8 @@ export type FightStageOptions = {
   colors: FightColors;
   reducedMotion: boolean;
   running: boolean;
+  /** Blue's armour: one piece per preventive defence that is on. */
+  defences?: Defences;
   onError: (error: unknown) => void;
 };
 
@@ -49,6 +51,7 @@ export type FightStage = {
   update(beat: FightBeat): void;
   setReducedMotion(reduced: boolean): void;
   setRunning(running: boolean): void;
+  setDefences(defences: Defences | undefined): void;
   resize(): void;
   dispose(): void;
 };
@@ -82,6 +85,8 @@ type Fighter = {
   sword: TransformNode;
   club: TransformNode;
   headgear: Record<Headgear, TransformNode>;
+  /** The armour, one piece per preventive defence. */
+  armour: Record<keyof Defences, TransformNode>;
   shadow: Mesh;
   body: Body | null;
   move: string;
@@ -432,6 +437,50 @@ function buildFighter(scene: Scene, side: Side, colors: FightColors): Fighter {
   core.parent = shadow;
   core.position.z = -0.001;
 
+  // The armour, hidden until a defence is on: a golden helmet (the config
+  // guard), a breastplate (the notification queue), a shield on the front
+  // arm (the spare copies).
+  const gold = material(scene, `${side}-gold`, "#d8b24a", "gloss");
+  const helmet = node(`${side}-helmet`, scene, head);
+  const helm = ball(scene, `${side}-helm`, helmet, 0.29, gold, 18);
+  helm.position.set(-0.01, 0.045, 0);
+  helm.scaling.set(1, 0.72, 1);
+  const crest = CreateBox(
+    `${side}-crest`,
+    { width: 0.2, height: 0.07, depth: 0.025 },
+    scene,
+  );
+  crest.parent = helmet;
+  crest.position.set(-0.02, 0.17, 0);
+  crest.material = trim;
+  const breastplate = node(`${side}-breastplate`, scene, torso);
+  const plate = CreateCapsule(
+    `${side}-plate`,
+    { height: 0.42, radius: 0.18, tessellation: 18, capSubdivisions: 6 },
+    scene,
+  );
+  plate.parent = breastplate;
+  plate.position.y = 0.32;
+  plate.scaling.set(1.02, 1, 1.32);
+  plate.material = gold;
+  const shield = node(`${side}-shield`, scene, elbows[0] ?? torso);
+  const board = CreateCylinder(
+    `${side}-board`,
+    { height: 0.035, diameter: 0.42, tessellation: 28 },
+    scene,
+  );
+  board.parent = shield;
+  board.position.set(0.06, -FOREARM / 2, 0);
+  board.rotation.z = Math.PI / 2;
+  board.material = gold;
+  const boss = ball(scene, `${side}-boss`, shield, 0.1, trim, 12);
+  boss.position.set(0.085, -FOREARM / 2, 0);
+  for (const piece of [helmet, breastplate, shield]) {
+    for (const mesh of piece.getChildMeshes(false)) {
+      mesh.setEnabled(false);
+    }
+  }
+
   return {
     root,
     mover,
@@ -447,6 +496,11 @@ function buildFighter(scene: Scene, side: Side, colors: FightColors): Fighter {
     sword,
     club,
     headgear: { guard, mask, cap },
+    armour: {
+      config_guard: helmet,
+      notify_queue: breastplate,
+      spare_copies: shield,
+    },
     shadow,
     body: null,
     move: "",
@@ -849,6 +903,16 @@ export function createFightStage(
   let failed = false;
   let stillRequest = 0;
 
+  /** Blue wears one piece of armour per defence that is on. */
+  function showArmour(defences: Defences | undefined): void {
+    const armour = fighters.blue.armour;
+    for (const key of Object.keys(armour) as (keyof Defences)[]) {
+      for (const mesh of armour[key].getChildMeshes(false)) {
+        mesh.setEnabled(defences?.[key] === true);
+      }
+    }
+  }
+
   function showSport(sport: Sport): void {
     const shown = props[sport];
     for (const group of new Set(Object.values(props))) {
@@ -984,6 +1048,7 @@ export function createFightStage(
   }
 
   showSport(beat.sport);
+  showArmour(options.defences);
   refresh();
 
   return {
@@ -1003,6 +1068,12 @@ export function createFightStage(
     setRunning(next) {
       running = next;
       refresh();
+    },
+    setDefences(next) {
+      showArmour(next);
+      if (!looping) {
+        drawStill();
+      }
     },
     resize() {
       engine.resize();

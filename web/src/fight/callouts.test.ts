@@ -117,8 +117,30 @@ describe("defenceAdvice", () => {
         second: { kind: "network_latency", target: "gateway", intensity: null },
       },
     });
-    expect(advice.counters).toHaveLength(1);
+    // One per fault kind, then the defence of the game to tick.
+    expect(advice.counters).toHaveLength(2);
     expect(advice.counters[0]).toContain("timeouts");
+    expect(advice.counters[1]).toBe(
+      "Dans le jeu : cocher « Copies de secours » dans « Lancer un match ».",
+    );
+  });
+
+  it("says when the defences of the match absorbed the attack", () => {
+    const on = { spare_copies: true, notify_queue: false, config_guard: false };
+    expect(defenceAdvice({ ...base, defences: on }).counters.at(-1)).toBe(
+      "Les parades cochées pour ce match ont absorbé cette attaque.",
+    );
+    expect(defenceAdvice({ ...base, parried: true }).counters.at(-1)).toBe(
+      "Les parades cochées pour ce match ont absorbé cette attaque.",
+    );
+  });
+
+  it("adds nothing when no defence of the game parries the attack", () => {
+    const advice = defenceAdvice({
+      ...base,
+      attack: { ...attack, target: "gateway" },
+    });
+    expect(advice.counters).toHaveLength(1);
   });
 
   it("always states the rule of the game first", () => {

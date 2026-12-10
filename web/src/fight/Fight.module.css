@@ -263,3 +263,53 @@
 .bodyToggle:hover {
   background: var(--sf2);
 }
+
+/* Blue's armour: the preventive defences of the match, listed on hover. */
+.armour {
+  position: absolute;
+  z-index: 2;
+  top: 46px;
+  right: 12px;
+  cursor: help;
+}
+
+.armourBadge {
+  display: inline-block;
+  padding: 4px 10px;
+  border: 1px solid color-mix(in srgb, var(--bl) 40%, transparent);
+  border-radius: 999px;
+  background: var(--sf);
+  color: var(--bl);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.armourList {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  display: none;
+  width: 260px;
+  padding: 10px 12px;
+  border: 1px solid var(--bd);
+  border-radius: 10px;
+  background: var(--sf);
+  box-shadow: 0 6px 24px rgb(0 0 0 / 18%);
+  color: var(--tx);
+  font-size: 12.5px;
+  line-height: 1.4;
+}
+
+.armour:hover .armourList {
+  display: grid;
+  gap: 8px;
+}
+
+.armourItem b {
+  color: var(--bl);
+}
+
+.armourParries {
+  display: block;
+  color: var(--mu);
+}

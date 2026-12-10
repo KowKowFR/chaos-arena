@@ -108,6 +108,7 @@ export function FightCard({
         beat={beat}
         callouts={bubbles}
         players={players}
+        defences={config?.defences}
         body={{
           slo: sample,
           lastDiagnosis,
@@ -134,6 +135,7 @@ export function FightCard({
             detected: null,
             effective: null,
             recoveryMs: null,
+            defences: config?.defences,
           }}
         />
       )}

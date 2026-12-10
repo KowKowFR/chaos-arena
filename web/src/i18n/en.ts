@@ -233,6 +233,11 @@ export const en = {
     },
     advice: {
       title: "How to defend better",
+      inGame: {
+        parried: "The defences ticked for this match absorbed this attack.",
+        tick: (names: string[]) =>
+          `In the game: tick ${names.map((name) => `« ${name} »`).join(" or ")} in « Start a match ».`,
+      },
       counter: "What would have countered the attack",
       why: "Why the AI did not do it",
       kinds: {
@@ -2627,6 +2632,8 @@ export const en = {
 
   // --- Not found (src/screens/not-found) ---
   defences: {
+    armourCaption: (names: string[]) => `Blue's armour: ${names.join(", ")}.`,
+    inGame: "Defence in the game (to tick at launch)",
     title: "Defences set up in advance",
     hint: "Put in place before each round. An attack they absorb does no harm: the round is « parried » and Blue wins it.",
     count: (on: number, total: number) => `${on} / ${total}`,

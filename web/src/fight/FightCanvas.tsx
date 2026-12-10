@@ -6,6 +6,7 @@ import {
   type FightStage,
 } from "./stage.ts";
 import type { FightBeat } from "./story.ts";
+import type { Defences } from "../types/index.ts";
 
 export interface FightCanvasProps {
   beat: FightBeat;
@@ -14,6 +15,8 @@ export interface FightCanvasProps {
   reducedMotion: boolean;
   /** Whether the scene is on screen in a visible tab. */
   running: boolean;
+  /** Blue's armour: the preventive defences that are on. */
+  defences?: Defences;
 }
 
 /** The colors of the scene, from the design tokens of the page. */
@@ -42,6 +45,7 @@ export default function FightCanvas({
   hardware,
   reducedMotion,
   running,
+  defences,
 }: FightCanvasProps) {
   const hostRef = useRef<HTMLDivElement>(null);
   const stageRef = useRef<FightStage | null>(null);
@@ -50,6 +54,7 @@ export default function FightCanvas({
     hardware,
     reducedMotion,
     running,
+    defences,
   }));
   const [failure, setFailure] = useState<{ error: unknown } | null>(null);
   if (failure !== null) {
@@ -98,6 +103,9 @@ export default function FightCanvas({
   useEffect(() => {
     stageRef.current?.setRunning(running);
   }, [running]);
+  useEffect(() => {
+    stageRef.current?.setDefences(defences);
+  }, [defences]);
 
   return <div ref={hostRef} className={styles.host} aria-hidden="true" />;
 }

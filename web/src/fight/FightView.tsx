@@ -12,8 +12,11 @@ import type { BodyInput } from "./body.ts";
 import { BodyView } from "./BodyView.tsx";
 import type { Callouts } from "./callouts.ts";
 import type { FightBeat } from "./story.ts";
+import { defencesOn } from "../rules/defences.ts";
+import type { Defences } from "../types/index.ts";
 
 const t = messages.fight;
+const d = messages.defences;
 
 /**
  * The 3D scene and Babylon.js, in a chunk of their own: downloaded the first
@@ -39,6 +42,8 @@ interface FightViewProps {
   players?: { red: string; blue: string };
   /** Told whether the scene is on screen in a visible tab. */
   onRunningChange?: (running: boolean) => void;
+  /** The preventive defences of the match: Blue wears them as armour. */
+  defences?: Defences;
 }
 
 /**
@@ -52,7 +57,9 @@ export function FightView({
   body,
   players,
   onRunningChange,
+  defences,
 }: FightViewProps) {
+  const armour = defencesOn(defences);
   const [showBody, setShowBody] = useState(false);
   const [level] = useState(webglLevel);
   const reducedMotion = usePrefersReducedMotion();
@@ -79,6 +86,27 @@ export function FightView({
         <span className={`${styles.corner} ${styles.blue}`} aria-hidden="true">
           {players ? `${players.blue} · ${t.blue}` : t.blue}
         </span>
+        {armour.length > 0 && (
+          <span
+            className={styles.armour}
+            aria-hidden="true"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <span className={styles.armourBadge}>
+              {d.armour} · {armour.length}
+            </span>
+            <span className={styles.armourList}>
+              {armour.map((key) => (
+                <span key={key} className={styles.armourItem}>
+                  <b>{d.items[key].piece}</b> {d.items[key].label}
+                  <span className={styles.armourParries}>
+                    {d.parriesLabel} {d.items[key].parries}
+                  </span>
+                </span>
+              ))}
+            </span>
+          </span>
+        )}
         <span className={styles.sport} aria-hidden="true">
           {sport}
         </span>
@@ -120,6 +148,7 @@ export function FightView({
                 hardware={level === "hardware"}
                 reducedMotion={reducedMotion}
                 running={running}
+                defences={defences}
               />
             </Suspense>
           </FightBoundary>
@@ -130,6 +159,12 @@ export function FightView({
         aria-live={announce ? "polite" : undefined}
       >
         <Jargon text={beat.caption} />
+        {armour.length > 0 && (
+          <span className={styles.detail}>
+            {" "}
+            {d.armourCaption(armour.map((key) => d.items[key].label))}
+          </span>
+        )}
         {callouts?.red && (
           <span className={styles.detail}>
             {" "}

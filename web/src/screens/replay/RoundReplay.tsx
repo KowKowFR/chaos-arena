@@ -80,6 +80,7 @@ export function RoundReplay({ log }: RoundReplayProps) {
           detected: summary.detection_ms !== null,
           effective: summary.attack_effective,
           recoveryMs: summary.recovery_ms,
+          parried: summary.outcome === "parried",
         }}
       />
     );

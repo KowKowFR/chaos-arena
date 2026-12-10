@@ -278,6 +278,11 @@ export const fr: Messages = {
     },
     advice: {
       title: "Comment mieux se défendre",
+      inGame: {
+        parried: "Les parades cochées pour ce match ont absorbé cette attaque.",
+        tick: (names: string[]) =>
+          `Dans le jeu : cocher ${names.map((name) => `« ${name} »`).join(" ou ")} dans « Lancer un match ».`,
+      },
       counter: "Ce qui aurait contré l'attaque",
       why: "Pourquoi l'IA ne l'a pas fait",
       kinds: {
@@ -2369,6 +2374,8 @@ export const fr: Messages = {
   },
 
   defences: {
+    armourCaption: (names: string[]) => `Armure de Bleu : ${names.join(", ")}.`,
+    inGame: "Parade du jeu (à cocher au lancement)",
     title: "Parades préparées à l'avance",
     hint: "Mises en place avant chaque manche. Une attaque qu'elles absorbent ne fait aucun dégât : la manche est « parée » et Bleu la gagne.",
     count: (on: number, total: number) => `${on} / ${total}`,

@@ -105,4 +105,28 @@ describe("FightView without WebGL", () => {
     ).toBeInTheDocument();
     expect(document.querySelector("svg")).not.toBeNull();
   });
+
+  it("names Blue's armour, one piece per defence that is on", () => {
+    render(
+      <FightView
+        beat={beatOf("boxing", "attack")}
+        defences={{
+          spare_copies: true,
+          notify_queue: false,
+          config_guard: true,
+        }}
+      />,
+    );
+    expect(
+      screen.getByText(
+        "Armure de Bleu : Copies de secours, Contrôle des réglages.",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.getByText("Armure de Bleu · 2")).toBeInTheDocument();
+  });
+
+  it("shows no armour without a defence", () => {
+    render(<FightView beat={beatOf("boxing", "attack")} />);
+    expect(screen.queryByText(/Armure de Bleu/)).toBeNull();
+  });
 });

@@ -1,3 +1,4 @@
+import { parriedBy } from "../../rules/defences.ts";
 import { Jargon } from "../../ui/Jargon.tsx";
 import { messages } from "../../i18n/index.ts";
 import type { FaultKind } from "../../types/index.ts";
@@ -7,6 +8,21 @@ import shared from "./shared.module.css";
 const t = messages.home.attacks;
 const counters = messages.fight.advice.counters;
 const names = messages.fight.faults;
+
+const defences = messages.defences;
+
+/** The defences of the game that parry `kind`, by name, with where. */
+function inGame(kind: FaultKind): string {
+  const keys = parriedBy(kind);
+  if (keys.length === 0) {
+    return defences.none;
+  }
+  return keys
+    .map(
+      (key) => `${defences.items[key].label} (${defences.items[key].parries})`,
+    )
+    .join(" · ");
+}
 
 /** The id of the section, for a link to `/#attacks`. */
 export const ATTACKS_ID = "attacks";
@@ -44,6 +60,8 @@ export function Attacks() {
               <dd>
                 <Jargon text={counters[kind]} />
               </dd>
+              <dt>{defences.inGame}</dt>
+              <dd>{inGame(kind)}</dd>
               <dt>{t.react}</dt>
               <dd>
                 <Jargon text={t.faults[kind].react} />
