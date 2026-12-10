@@ -894,6 +894,7 @@ export const en = {
   live: {
     story: {
       title: "What is happening",
+      replayTitle: "The round in plain words",
       hint: "The round in plain words. « Details » opens the technical view on that moment.",
       empty: "Nothing yet: the round has not started.",
       attack: "Red launches its attack (it stays secret until the end).",

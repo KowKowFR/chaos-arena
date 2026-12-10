@@ -42,10 +42,15 @@ afterEach(() => {
  */
 const OPEN = { timeout: 5_000 };
 
+/** The technical view, where the step player is. */
+const TECHNICAL = "?vue=technique";
+
 /** Opens the replay of `log`, `search` after its path, once it is loaded. */
 async function openReplay(log: RoundLog = LOST, search = "") {
   const api = fakeApi({ log: answer.json(log) });
-  const router = renderApp(`${replayPath(log.summary.round.id)}${search}`, {
+  const query =
+    search === "" ? TECHNICAL : `${TECHNICAL}&${search.replace(/^\?/, "")}`;
+  const router = renderApp(`${replayPath(log.summary.round.id)}${query}`, {
     api,
   });
   await screen.findByRole("region", { name: "Lecture de la manche" }, OPEN);
@@ -55,7 +60,7 @@ async function openReplay(log: RoundLog = LOST, search = "") {
 /** Opens the replay of `ROUND_ID`, the referee answering `given`. */
 async function openWith(given: Answer) {
   const api = fakeApi({ log: given });
-  const router = renderApp(replayPath(ROUND_ID), { api });
+  const router = renderApp(`${replayPath(ROUND_ID)}${TECHNICAL}`, { api });
   await screen.findByRole("heading", { level: 1, name: "Replay" }, OPEN);
   return { api, router };
 }
@@ -627,14 +632,14 @@ describe("ReplayPage, links to a step", () => {
     const { router } = await openReplay(LOST, "?step=99");
 
     expect(counter()).toBe("Étape 6 sur 6");
-    await waitFor(() => expect(router.state.location.search).toBe("?step=6"));
+    await waitFor(() => expect(router.state.location.search).toBe("?vue=technique&step=6"));
   });
 
   it("opens the first step for a step it cannot read", async () => {
     const { router } = await openReplay(LOST, "?step=two");
 
     expect(counter()).toBe("Étape 1 sur 6");
-    expect(router.state.location.search).toBe("?step=two");
+    expect(router.state.location.search).toBe("?vue=technique&step=two");
   });
 
   it("keeps the URL on the step on screen, without adding to the history", async () => {
@@ -652,11 +657,11 @@ describe("ReplayPage, links to a step", () => {
     fireEvent.click(button("Étape suivante"));
     await advance(URL_DELAY_MS);
 
-    expect(router.state.location.search).toBe("?step=4");
+    expect(router.state.location.search).toBe("?vue=technique&step=4");
     expect(router.state.historyAction).toBe("REPLACE");
     expect(router.state.location.pathname).toBe(replayPath(ROUND_ID));
     // Moving fast writes the URL once, for the step the reader stopped on.
-    expect(navigations).toEqual(["?step=4"]);
+    expect(navigations).toEqual(["?vue=technique&step=4"]);
   });
 
   it("writes nothing in the URL while the first step is on screen", async () => {
@@ -665,7 +670,7 @@ describe("ReplayPage, links to a step", () => {
 
     await advance(10 * URL_DELAY_MS);
 
-    expect(router.state.location.search).toBe("");
+    expect(router.state.location.search).toBe(TECHNICAL);
   });
 });
 
@@ -721,7 +726,7 @@ describe("ReplayPage, a round being played", () => {
     });
     const first = answer.held();
     const api = fakeApi({ log: [first, answer.json(LOST)] });
-    const router = renderApp(replayPath(ROUND_ID), { api });
+    const router = renderApp(`${replayPath(ROUND_ID)}${TECHNICAL}`, { api });
     await screen.findByText("Chargement de la manche…", {}, OPEN);
     vi.useFakeTimers();
     first.release(answer.json(playing));
@@ -739,7 +744,7 @@ describe("ReplayPage, a round being played", () => {
     expect(counter()).toBe("Étape 3 sur 6");
     expect(stepTitle()).toBe("Redémarrage · tasks");
     await advance(URL_DELAY_MS);
-    expect(router.state.location.search).toBe("?step=3");
+    expect(router.state.location.search).toBe("?vue=technique&step=3");
 
     // A finished round is not refreshed any more.
     await advance(10 * LIVE_POLL_MS);
@@ -749,7 +754,7 @@ describe("ReplayPage, a round being played", () => {
   it("keeps what it has when a refresh fails, and says since when", async () => {
     const first = answer.held();
     const api = fakeApi({ log: [first, answer.unreachable()] });
-    renderApp(replayPath(ROUND_ID), { api });
+    renderApp(`${replayPath(ROUND_ID)}${TECHNICAL}`, { api });
     await screen.findByText("Chargement de la manche…", {}, OPEN);
     vi.useFakeTimers();
     first.release(answer.json(RUNNING));
@@ -990,7 +995,7 @@ describe("ReplayPage, loading and failures", () => {
         answer.json(LOST),
       ],
     });
-    renderApp(replayPath(ROUND_ID), { api });
+    renderApp(`${replayPath(ROUND_ID)}${TECHNICAL}`, { api });
     await screen.findByRole("alert", {}, OPEN);
 
     fireEvent.click(screen.getByRole("button", { name: "Réessayer" }));

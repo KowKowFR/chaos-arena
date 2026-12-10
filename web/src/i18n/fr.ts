@@ -907,6 +907,7 @@ export const fr: Messages = {
   live: {
     story: {
       title: "Ce qui se passe",
+      replayTitle: "La manche en mots simples",
       hint: "La manche en mots simples. « Détails » ouvre la vue technique sur ce moment-là.",
       empty: "Rien pour l'instant : la manche n'a pas encore commencé.",
       attack: "Rouge lance son attaque (elle reste secrète jusqu'à la fin).",

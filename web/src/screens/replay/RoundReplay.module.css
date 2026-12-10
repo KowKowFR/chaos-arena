@@ -142,3 +142,8 @@
   color: var(--mu);
   font-size: 14px;
 }
+
+/* Simple or technical view of the replay. */
+.view {
+  margin: 0 0 12px;
+}
