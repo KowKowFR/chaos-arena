@@ -892,6 +892,25 @@ export const en = {
 
   // --- Live (src/screens/live) ---
   live: {
+    story: {
+      title: "What is happening",
+      replayTitle: "The round in plain words",
+      hint: "The round in plain words. « Details » opens the technical view on that moment.",
+      empty: "Nothing yet: the round has not started.",
+      attack: "Red launches its attack (it stays secret until the end).",
+      details: "Details",
+      diagnosis: {
+        correct: "Blue names the right fault ✓",
+        partial: "Blue names a half-right fault",
+        wrong: "Blue names the wrong fault ✗",
+      },
+    },
+    view: {
+      label: "View",
+      simple: "Simple",
+      technical: "Technical",
+      hint: "Simple: the essentials in everyday words. Technical: the commands, the measures and the costs.",
+    },
     title: "Live",
 
     // Header: the status badge and the sentence next to it, keyed by status
@@ -1058,6 +1077,7 @@ export const en = {
         // After the model, in the even rounds of a match that swaps roles:
         // the two models play the other way round.
         swapped: "roles swapped",
+        slot: (slot: string) => `Player ${slot}`,
       },
 
       // The state line, keyed by state (src/screens/live/agents/agentState.ts).
@@ -1835,10 +1855,11 @@ export const en = {
       podium: {
         title: "The podium",
         caption:
-          "The best three of the series: overall, attacking (Red) and defending (Blue).",
-        overall: "Overall",
-        attack: "Attack",
-        defence: "Defence",
+          "Three podiums: the champion of the whole series, the best attacker (Red), and the best defender (Blue). Each podium has its own 1st.",
+        overall: "Champion (attack + defence)",
+        attack: "Best attacker (Red)",
+        defence: "Best defender (Blue)",
+        empty: "nobody",
         places: ["1st", "2nd", "3rd"],
         won: (won: number, played: number) =>
           `${won} round${won === 1 ? "" : "s"} won out of ${played}`,
@@ -1857,6 +1878,7 @@ export const en = {
       intro:
         "Every tournament of the series together: who beat whom one on one, and who attacks and defends best.",
       duels: {
+        roundShort: (n: number) => `Round ${n} :`,
         title: "Duels",
         caption:
           "Two models that played each other, swapping sides: one point per round won, attacking or defending.",
@@ -2601,9 +2623,80 @@ export const en = {
   },
 
   // --- Not found (src/screens/not-found) ---
+  jargon: [
+    {
+      words: ["pods?"],
+      text: "Pod: one running copy of a program. A service has one or more pods.",
+    },
+    {
+      words: ["p95"],
+      text: "p95: the response time 95% of requests stay under. The higher, the slower the site.",
+    },
+    {
+      words: ["gateway"],
+      text: "Gateway: the front door of the app, every request goes through it.",
+    },
+    {
+      words: ["SLOs?"],
+      text: "SLO: the site's quality target (fast enough, few errors). Green when met, red otherwise.",
+    },
+    {
+      words: ["tokens?"],
+      text: "Tokens: the pieces of text an AI reads and writes. An AI is paid per token.",
+    },
+    {
+      words: ["replicas?"],
+      text: "Replicas: the number of copies (pods) of a service.",
+    },
+    {
+      words: ["timeouts?"],
+      text: "Timeout: the longest wait; past it, the request is given up.",
+    },
+    {
+      words: ["retry", "retries"],
+      text: "Retry: an automatic new attempt after a failure.",
+    },
+    {
+      words: ["Prometheus", "PromQL"],
+      text: "Prometheus: the tool that measures the app (traffic, errors, slowness). PromQL is its query language.",
+    },
+    {
+      words: ["CPU"],
+      text: "CPU: the processor, the « brain » that computes.",
+    },
+    { words: ["RAM"], text: "RAM: the memory, the « short-term memory »." },
+    {
+      words: ["logs?"],
+      text: "Logs: what the program writes about what it does, with the time.",
+    },
+    {
+      words: ["rollback"],
+      text: "Rollback: going back to the previous version.",
+    },
+    { words: ["latency"], text: "Latency: the time waited for an answer." },
+    {
+      words: ["namespace"],
+      text: "Namespace: a closed space in the cluster; faults stay in « arena ».",
+    },
+    {
+      words: ["Kubernetes", "cluster"],
+      text: "Kubernetes (cluster): the system that runs and watches the app's programs.",
+    },
+    {
+      words: ["autoscaling"],
+      text: "Autoscaling: adding copies automatically when load rises.",
+    },
+    {
+      words: ["circuit breaker"],
+      text: "Circuit breaker: stops calls to a failing service so nothing else blocks.",
+    },
+  ],
+
   timing: {
     attack: (time: string) => `Red attacked in ${time}`,
     defence: (time: string) => `Blue had ${time}`,
+    repaired: (time: string) => `Blue repaired in ${time}`,
+    notRepaired: (time: string) => `Blue did not repair in ${time}`,
     limit: (time: string) => `round limit: ${time}`,
     blueInTime: "Blue repaired in time",
     blueLate: "Blue did not repair in time",

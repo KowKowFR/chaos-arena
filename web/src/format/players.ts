@@ -52,3 +52,21 @@ export function modelInRound(
 ): string | null {
   return modelOf(playersInRound(config, number)[side]);
 }
+
+/** A player of the tournament, whatever side it plays: `A` is the player
+ * the configuration puts on `red`, `B` the one on `blue`. */
+export type Slot = "A" | "B";
+
+/**
+ * Which player plays `side` in round `number`: in a tournament that
+ * alternates roles, A defends and B attacks in the even rounds. With the
+ * same model on both sides, the slot is how to tell them apart.
+ */
+export function slotInRound(
+  config: TournamentConfig,
+  number: number,
+  side: Side,
+): Slot {
+  const swapped = swapsInRound(config, number);
+  return (side === "red") !== swapped ? "A" : "B";
+}

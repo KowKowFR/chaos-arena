@@ -109,6 +109,24 @@ export const routes: RouteObject[] = [
                 .UsagePage,
             }),
           },
+          {
+            id: "attacks",
+            path: paths.attacks,
+            handle: title(messages.home.attacks.eyebrow),
+            lazy: async () => ({
+              Component: (await import("../screens/help/HelpPages.tsx"))
+                .AttacksPage,
+            }),
+          },
+          {
+            id: "glossary",
+            path: paths.glossary,
+            handle: title(messages.home.glossary.eyebrow),
+            lazy: async () => ({
+              Component: (await import("../screens/help/HelpPages.tsx"))
+                .GlossaryPage,
+            }),
+          },
         ],
       },
     ],

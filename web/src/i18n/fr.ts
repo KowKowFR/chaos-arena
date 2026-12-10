@@ -905,6 +905,25 @@ export const fr: Messages = {
   },
 
   live: {
+    story: {
+      title: "Ce qui se passe",
+      replayTitle: "La manche en mots simples",
+      hint: "La manche en mots simples. « Détails » ouvre la vue technique sur ce moment-là.",
+      empty: "Rien pour l'instant : la manche n'a pas encore commencé.",
+      attack: "Rouge lance son attaque (elle reste secrète jusqu'à la fin).",
+      details: "Détails",
+      diagnosis: {
+        correct: "Bleu annonce la bonne panne ✓",
+        partial: "Bleu annonce une panne à moitié juste",
+        wrong: "Bleu se trompe de panne ✗",
+      },
+    },
+    view: {
+      label: "Affichage",
+      simple: "Simple",
+      technical: "Technique",
+      hint: "Simple : l'essentiel en mots de tous les jours. Technique : les commandes, les mesures et les coûts.",
+    },
     title: "En direct",
 
     status: {
@@ -1036,6 +1055,7 @@ export const fr: Messages = {
         label: "Modèle",
         unknown: "pas encore connu",
         swapped: "rôles inversés",
+        slot: (slot: string) => `Joueur ${slot}`,
       },
 
       state: {
@@ -1697,10 +1717,11 @@ export const fr: Messages = {
       podium: {
         title: "Le podium",
         caption:
-          "Les trois meilleurs de la série : au total, en attaque (Rouge) et en défense (Bleu).",
-        overall: "Au total",
-        attack: "Attaque",
-        defence: "Défense",
+          "Trois podiums : le champion de toute la série, le meilleur quand il attaque (Rouge), et le meilleur quand il défend (Bleu). Chaque podium a donc son propre 1er.",
+        overall: "Champion (attaque + défense)",
+        attack: "Meilleur attaquant (Rouge)",
+        defence: "Meilleur défenseur (Bleu)",
+        empty: "personne",
         places: ["1er", "2e", "3e"],
         won: (won: number, played: number) =>
           `${won} manche${won > 1 ? "s" : ""} gagnée${won > 1 ? "s" : ""} sur ${played}`,
@@ -1719,6 +1740,7 @@ export const fr: Messages = {
       intro:
         "Tous les tournois de la série ensemble : qui a battu qui en 1 contre 1, et qui attaque et défend le mieux.",
       duels: {
+        roundShort: (n: number) => `Manche ${n} :`,
         title: "Duels",
         caption:
           "Deux modèles qui se sont affrontés en échangeant les rôles : un point par manche gagnée, en attaque ou en défense.",
@@ -2343,9 +2365,80 @@ export const fr: Messages = {
     numbersSamples: ["07:41 sur 10:00", "01:17 sur 10:00"],
   },
 
+  jargon: [
+    {
+      words: ["pods?"],
+      text: "Pod : une copie du programme qui tourne. Un service a un ou plusieurs pods.",
+    },
+    {
+      words: ["p95"],
+      text: "p95 : le temps de réponse sous lequel passent 95 % des requêtes. Plus il est haut, plus le site est lent.",
+    },
+    {
+      words: ["gateway"],
+      text: "Gateway : la porte d'entrée de l'appli, par où passent toutes les requêtes.",
+    },
+    {
+      words: ["SLOs?"],
+      text: "SLO : l'objectif de qualité du site (assez rapide, peu d'erreurs). Vert s'il est tenu, rouge sinon.",
+    },
+    {
+      words: ["tokens?"],
+      text: "Tokens : les morceaux de texte qu'une IA lit et écrit. On paie l'IA au nombre de tokens.",
+    },
+    {
+      words: ["replicas?"],
+      text: "Replicas : le nombre de copies (pods) d'un service.",
+    },
+    {
+      words: ["timeouts?"],
+      text: "Timeout : un temps d'attente maximum ; au-delà, on abandonne la requête.",
+    },
+    {
+      words: ["retry", "retries"],
+      text: "Retry : une nouvelle tentative automatique après un échec.",
+    },
+    {
+      words: ["Prometheus", "PromQL"],
+      text: "Prometheus : l'outil qui mesure l'appli (trafic, erreurs, lenteur). PromQL est sa langue de requête.",
+    },
+    {
+      words: ["CPU"],
+      text: "CPU : le processeur, le « cerveau » qui fait les calculs.",
+    },
+    {
+      words: ["RAM"],
+      text: "RAM : la mémoire vive, la « mémoire à court terme ».",
+    },
+    {
+      words: ["journaux", "logs?"],
+      text: "Journaux (logs) : ce que le programme écrit sur ce qu'il fait, avec l'heure.",
+    },
+    { words: ["rollback"], text: "Rollback : revenir à la version d'avant." },
+    { words: ["latence"], text: "Latence : le temps d'attente d'une réponse." },
+    {
+      words: ["namespace"],
+      text: "Namespace : un espace fermé dans le cluster ; les pannes restent dans « arena ».",
+    },
+    {
+      words: ["Kubernetes", "cluster"],
+      text: "Kubernetes (cluster) : le système qui fait tourner et surveille les programmes de l'appli.",
+    },
+    {
+      words: ["autoscaling"],
+      text: "Autoscaling : ajouter des copies automatiquement quand la charge monte.",
+    },
+    {
+      words: ["circuit breaker", "disjoncteur"],
+      text: "Disjoncteur : coupe les appels vers un service en panne pour ne pas tout bloquer.",
+    },
+  ],
+
   timing: {
     attack: (time: string) => `Rouge a attaqué en ${time}`,
     defence: (time: string) => `Bleu a eu ${time}`,
+    repaired: (time: string) => `Bleu a réparé en ${time}`,
+    notRepaired: (time: string) => `Bleu n'a pas réparé en ${time}`,
     limit: (time: string) => `limite de la manche : ${time}`,
     blueInTime: "Bleu a réparé à temps",
     blueLate: "Bleu n'a pas réparé à temps",

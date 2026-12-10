@@ -39,15 +39,19 @@ export function timingText(timing: RoundTiming): string {
     parts.push(t.attack(spokenDuration(timing.attackMs)));
   }
   if (timing.defenceMs !== null) {
-    parts.push(t.defence(spokenDuration(timing.defenceMs)));
+    const time = spokenDuration(timing.defenceMs);
+    parts.push(
+      timing.winner === "blue"
+        ? t.repaired(time)
+        : timing.winner === "red"
+          ? t.notRepaired(time)
+          : t.defence(time),
+    );
   } else if (timing.attackMs !== null) {
     parts.push(t.pending);
   }
   if (timing.limitMs !== null && parts.length > 0) {
     parts.push(t.limit(spokenDuration(timing.limitMs)));
-  }
-  if (timing.defenceMs !== null && timing.winner !== null) {
-    parts.push(timing.winner === "blue" ? t.blueInTime : t.blueLate);
   }
   return parts.join(" · ");
 }

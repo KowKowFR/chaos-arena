@@ -1,3 +1,4 @@
+import { Jargon } from "../../ui/Jargon.tsx";
 import { messages } from "../../i18n/index.ts";
 import type { FaultKind } from "../../types/index.ts";
 import styles from "./Attacks.module.css";
@@ -36,11 +37,17 @@ export function Attacks() {
             <h3 className={styles.name}>{names[kind]}</h3>
             <dl className={styles.rows}>
               <dt>{t.does}</dt>
-              <dd>{t.faults[kind].does}</dd>
+              <dd>
+                <Jargon text={t.faults[kind].does} />
+              </dd>
               <dt>{t.prevent}</dt>
-              <dd>{counters[kind]}</dd>
+              <dd>
+                <Jargon text={counters[kind]} />
+              </dd>
               <dt>{t.react}</dt>
-              <dd>{t.faults[kind].react}</dd>
+              <dd>
+                <Jargon text={t.faults[kind].react} />
+              </dd>
             </dl>
           </li>
         ))}

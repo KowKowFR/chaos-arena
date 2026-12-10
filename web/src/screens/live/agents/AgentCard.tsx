@@ -14,7 +14,11 @@ import {
   selectWinner,
   useLive,
 } from "../../../live/index.ts";
-import { modelInRound, swapsInRound } from "../../../format/players.ts";
+import {
+  modelInRound,
+  slotInRound,
+  swapsInRound,
+} from "../../../format/players.ts";
 import type { RoundId, Side, Tournament } from "../../../types/index.ts";
 import { Card } from "../../../ui/Card.tsx";
 import { classNames } from "../../../ui/classNames.ts";
@@ -157,9 +161,18 @@ function ModelId({ roundId, side, tournament }: ModelIdProps) {
   const model = streamed ?? planned;
   const swapped =
     config !== null && number !== null && swapsInRound(config, number);
+  const slot =
+    config !== null && number !== null
+      ? slotInRound(config, number, side)
+      : null;
 
   return (
     <p className={styles.model}>
+      {slot !== null && (
+        <span className={classNames(styles.slot, styles[`slot${slot}`])}>
+          {t.model.slot(slot)}
+        </span>
+      )}
       <VisuallyHidden>
         {t.model.label}
         {messages.punctuation.colon}

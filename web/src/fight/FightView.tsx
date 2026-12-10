@@ -1,3 +1,4 @@
+import { Jargon } from "../ui/Jargon.tsx";
 import { lazy, Suspense, useEffect, useState } from "react";
 import { messages } from "../i18n/index.ts";
 import { useMotionGate } from "../motion/useMotionGate.ts";
@@ -31,6 +32,11 @@ interface FightViewProps {
    * on the fighters (or the button under them) shows the app as a body.
    */
   body?: BodyInput;
+  /**
+   * Who plays each side, when the tournament is known (« Joueur A »): the
+   * players keep their name when roles swap.
+   */
+  players?: { red: string; blue: string };
   /** Told whether the scene is on screen in a visible tab. */
   onRunningChange?: (running: boolean) => void;
 }
@@ -44,6 +50,7 @@ export function FightView({
   announce = false,
   callouts,
   body,
+  players,
   onRunningChange,
 }: FightViewProps) {
   const [showBody, setShowBody] = useState(false);
@@ -67,10 +74,10 @@ export function FightView({
         data-motion={state}
       >
         <span className={`${styles.corner} ${styles.red}`} aria-hidden="true">
-          {t.red}
+          {players ? `${players.red} · ${t.red}` : t.red}
         </span>
         <span className={`${styles.corner} ${styles.blue}`} aria-hidden="true">
-          {t.blue}
+          {players ? `${players.blue} · ${t.blue}` : t.blue}
         </span>
         <span className={styles.sport} aria-hidden="true">
           {sport}
@@ -122,7 +129,7 @@ export function FightView({
         className={styles.caption}
         aria-live={announce ? "polite" : undefined}
       >
-        {beat.caption}
+        <Jargon text={beat.caption} />
         {callouts?.red && (
           <span className={styles.detail}>
             {" "}

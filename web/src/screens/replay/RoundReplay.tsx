@@ -1,3 +1,7 @@
+import { SegmentedControl } from "../../ui/SegmentedControl.tsx";
+import { useViewMode } from "../live/story/viewMode.ts";
+import { ReplayStory } from "./ReplayStory.tsx";
+import { timingText } from "../../rules/timing.ts";
 import { useMemo } from "react";
 import { Link } from "react-router";
 import { DefenceAdvice } from "../../fight/DefenceAdvice.tsx";
@@ -55,6 +59,13 @@ export function RoundReplay({ log }: RoundReplayProps) {
   const step = steps[player.index];
   const round = { over: !header.running, winner: log.summary.round?.winner };
   const summary = log.summary;
+  const [view, setView] = useViewMode();
+  const times = timingText({
+    attackMs: summary.attack_ms ?? null,
+    defenceMs: summary.defence_ms ?? null,
+    limitMs: null,
+    winner: summary.round?.winner ?? null,
+  });
   const advice =
     header.running || summary.attack === null ? null : (
       <DefenceAdvice
@@ -96,6 +107,22 @@ export function RoundReplay({ log }: RoundReplayProps) {
         </div>
       </div>
 
+      <div className={`ca-up ${styles.delay1} ${styles.view}`}>
+        <SegmentedControl
+          label={messages.live.view.label}
+          options={[
+            { value: "simple", label: messages.live.view.simple },
+            { value: "technical", label: messages.live.view.technical },
+          ]}
+          value={view}
+          onChange={setView}
+        />
+      </div>
+
+      {times !== "" && (
+        <p className={`ca-up ${styles.delay1} ${styles.times}`}>{times}</p>
+      )}
+
       {header.running && (
         <p className={`ca-up ${styles.delay1} ${styles.note}`}>
           {t.running.text} <Link to={paths.live}>{t.running.live}</Link>
@@ -118,6 +145,15 @@ export function RoundReplay({ log }: RoundReplayProps) {
           <div className={`ca-up ${styles.delay3} ${styles.row}`}>
             <AnalysisCard analysis={log.analysis} running={header.running} />
           </div>
+          {advice}
+        </>
+      ) : view === "simple" ? (
+        <>
+          <ReplayStory
+            steps={steps}
+            titles={titles}
+            className={`ca-up ${styles.delay2}`}
+          />
           {advice}
         </>
       ) : (

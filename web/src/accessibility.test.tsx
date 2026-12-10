@@ -199,10 +199,23 @@ describe("accessibility of every screen (axe, WCAG 2.1 AA)", () => {
   });
 
   it("Replay", async () => {
-    renderApp(replayPath(LOST.summary.round.id), {
+    renderApp(`${replayPath(LOST.summary.round.id)}?vue=technique`, {
       api: fakeApi({ log: answer.json(LOST) }),
     });
     await screen.findByRole("region", { name: "Lecture de la manche" }, OPEN);
+
+    expect(await accessibilityViolations()).toEqual([]);
+  });
+
+  it("Replay, simple view", async () => {
+    renderApp(replayPath(LOST.summary.round.id), {
+      api: fakeApi({ log: answer.json(LOST) }),
+    });
+    await screen.findByRole(
+      "region",
+      { name: "La manche en mots simples" },
+      OPEN,
+    );
 
     expect(await accessibilityViolations()).toEqual([]);
   });

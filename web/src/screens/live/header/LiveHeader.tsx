@@ -1,5 +1,6 @@
 import { messages } from "../../../i18n/index.ts";
 import {
+  selectRoundTiming,
   selectCurrentRoundId,
   selectPhase,
   selectRoundNumber,
@@ -76,6 +77,15 @@ function RoundTitle({ roundId }: RoundProps) {
   );
 }
 
+/** « Rouge a attaqué en 12 s · Bleu a réparé en 32 s · limite 10 min ». */
+function RoundTimes({
+  roundId,
+  limitMs,
+}: RoundProps & { limitMs: number | null }) {
+  const text = useLive(selectRoundTiming(roundId, limitMs));
+  return text === "" ? null : <p className={styles.times}>{text}</p>;
+}
+
 interface LiveHeaderProps {
   /** Whether the screen plays its sample round (`?demo=1`). */
   sample?: boolean;
@@ -118,6 +128,10 @@ export function LiveHeader({
         <VisuallyHidden as="h1">{t.title}</VisuallyHidden>
         <StatusLine roundId={roundId} sample={sample} tournament={latest} />
         <RoundTitle roundId={roundId} />
+        <RoundTimes
+          roundId={roundId}
+          limitMs={latest?.config.max_round_duration_ms ?? null}
+        />
       </div>
       <div className={styles.timeline}>
         <PhaseTimeline roundId={roundId} />

@@ -7,6 +7,7 @@
  * its id (`null` while there is none) and answer `null`, `0`, `""` or an
  * empty list for a round the store does not hold.
  */
+import { timingOfPhases, timingText } from "../rules/timing.ts";
 import type {
   Attack,
   Phase,
@@ -241,4 +242,22 @@ export const selectRevealedAttack =
       return null;
     }
     return state.sealedAttacks[round.id] ?? null;
+  };
+
+/**
+ * Red's time to attack and Blue's time on the round, in one plain line
+ * (`rules/timing.ts`); empty before the attack.
+ */
+export const selectRoundTiming =
+  (id: RoundId | null, limitMs: number | null): Selector<string> =>
+  (state) => {
+    const round = roundOf(state, id);
+    if (round === undefined) {
+      return "";
+    }
+    return timingText({
+      ...timingOfPhases(round.openedAt, round.phases),
+      limitMs,
+      winner: round.winner,
+    });
   };

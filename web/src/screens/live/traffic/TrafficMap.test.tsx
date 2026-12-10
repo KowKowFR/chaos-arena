@@ -33,7 +33,7 @@ import styles from "./TrafficMap.module.css";
 
 /** Opens the screen in the real shell, then hands the time to the test. */
 async function openLive() {
-  renderApp("/live");
+  renderApp("/live?vue=technique");
   await screen.findByRole("heading", { level: 1, name: "En direct" });
   await act(async () => {});
   vi.useFakeTimers();

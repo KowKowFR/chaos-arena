@@ -5,6 +5,7 @@ import {
   modelOf,
   playersInRound,
   swapsInRound,
+  slotInRound,
 } from "./players.ts";
 
 const SONNET = {
@@ -61,5 +62,14 @@ describe("players of a round", () => {
     expect(playersInRound(baseline, 2).red).toEqual(SONNET);
     expect(modelOf({ kind: "runbook" })).toBeNull();
     expect(modelOf({ kind: "random", seed: 7 })).toBeNull();
+  });
+});
+
+describe("slotInRound", () => {
+  it("keeps player A as A when the roles swap", () => {
+    expect(slotInRound(config(true), 1, "red")).toBe("A");
+    expect(slotInRound(config(true), 2, "red")).toBe("B");
+    expect(slotInRound(config(true), 2, "blue")).toBe("A");
+    expect(slotInRound(config(false), 2, "red")).toBe("A");
   });
 });

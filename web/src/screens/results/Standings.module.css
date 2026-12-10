@@ -355,3 +355,19 @@
   font-size: 12px;
   font-weight: 400;
 }
+
+/* The times of each round of a duel, in plain words. */
+.times {
+  display: grid;
+  gap: 2px;
+  margin: 10px 0 0;
+  padding: 0;
+  color: var(--mu);
+  font-size: 12px;
+  list-style: none;
+}
+
+.timesRound {
+  color: var(--tx);
+  font-weight: 600;
+}

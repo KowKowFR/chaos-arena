@@ -1,0 +1,61 @@
+/* The round in plain words: one line per moment, a link to its details. */
+.card {
+  padding: 18px 20px;
+}
+
+.title {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.hint,
+.empty {
+  margin: 4px 0 0;
+  color: var(--mu);
+  font-size: 13px;
+}
+
+.lines {
+  display: grid;
+  gap: 8px;
+  margin: 14px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.lines li {
+  display: grid;
+  grid-template-columns: 44px 1fr auto;
+  gap: 10px;
+  align-items: baseline;
+  padding: 8px 10px;
+  border-left: 3px solid var(--bd);
+  border-radius: var(--radius-sm);
+  background: var(--sf);
+  font-size: 14px;
+}
+
+.red {
+  border-left-color: var(--re) !important;
+}
+
+.blue {
+  border-left-color: var(--bl) !important;
+}
+
+.clock {
+  color: var(--mu);
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+
+.more {
+  color: var(--mu);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.more:hover {
+  color: var(--tx);
+}

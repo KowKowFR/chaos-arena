@@ -1,0 +1,4 @@
+/* The help screens: the Home sections, without the space above them. */
+.page > section {
+  margin-top: 0;
+}

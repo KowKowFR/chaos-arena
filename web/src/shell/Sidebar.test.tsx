@@ -46,8 +46,8 @@ describe("Sidebar", () => {
       ["Classement", "/results"],
       ["Revoir une manche", "/replay"],
       ["Coûts", "/usage"],
-      ["Attaques et parades", "/#attacks"],
-      ["Lexique", "/#glossary"],
+      ["Attaques et parades", "/attacks"],
+      ["Lexique", "/glossary"],
     ]);
   });
 

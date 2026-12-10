@@ -1,3 +1,4 @@
+import { stepAnchor } from "../story/viewMode.ts";
 import { memo } from "react";
 import { messages } from "../../../i18n/index.ts";
 import type { Score, Side } from "../../../types/index.ts";
@@ -221,7 +222,10 @@ export const StepItem = memo(
     const notRun = verdict === "refused";
 
     return (
-      <li className={classNames("ca-up", styles.step, styles[`${side}Step`])}>
+      <li
+        id={stepAnchor(side, step.seq)}
+        className={classNames("ca-up", styles.step, styles[`${side}Step`])}
+      >
         <div className={styles.meta}>
           <StepTime at={step.at} clock={step.clock} />
           <span className={classNames(styles.tag, styles[step.tag])}>

@@ -319,7 +319,7 @@ describe("UsageCard and LatencyChart, on the Live screen", () => {
     const fetch = vi.fn();
     vi.stubGlobal("fetch", fetch);
     vi.useRealTimers();
-    renderApp("/live");
+    renderApp("/live?vue=technique");
     await screen.findByRole("heading", { level: 1, name: "En direct" });
     await act(async () => {});
 

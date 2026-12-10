@@ -1,4 +1,4 @@
-import { Link, NavLink } from "react-router";
+import { NavLink } from "react-router";
 import { messages } from "../i18n/index.ts";
 import { paths } from "../routing/paths.ts";
 import { ThemeToggle } from "../theme/ThemeToggle.tsx";
@@ -51,11 +51,11 @@ const items = [
   },
 ];
 
-/** The glossary of the Home page. */
-const GLOSSARY = `${paths.home}#glossary`;
+/** The glossary screen. */
+const GLOSSARY = paths.glossary;
 
 /** The attacks and their counters, on the Home page. */
-export const ATTACKS = `${paths.home}#attacks`;
+const ATTACKS = paths.attacks;
 
 /**
  * Navigation of the app screens (design/DESIGN.md §4): logo, one link per
@@ -84,7 +84,7 @@ export function Sidebar() {
             </span>
           </NavLink>
         ))}
-        <Link to={ATTACKS} className={`${styles.item} ${styles.help}`}>
+        <NavLink to={ATTACKS} className={`${styles.item} ${styles.help}`}>
           <HelpIcon />
           <span className={styles.text}>
             {messages.nav.attacks}
@@ -92,8 +92,8 @@ export function Sidebar() {
               {hints.attacks}
             </span>
           </span>
-        </Link>
-        <Link to={GLOSSARY} className={`${styles.item} ${styles.help}`}>
+        </NavLink>
+        <NavLink to={GLOSSARY} className={`${styles.item} ${styles.help}`}>
           <HelpIcon />
           <span className={styles.text}>
             {messages.nav.glossary}
@@ -101,7 +101,7 @@ export function Sidebar() {
               {hints.glossary}
             </span>
           </span>
-        </Link>
+        </NavLink>
       </nav>
       <div className={styles.footer}>
         <div className={styles.status}>
