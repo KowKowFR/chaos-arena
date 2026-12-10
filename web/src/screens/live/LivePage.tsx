@@ -5,12 +5,13 @@
  * blocks; below, every block takes the full width, in this order:
  *
  *   row 1  header                                      header/
- *   row 2  Red agent card      | Blue agent card       agents/, activity/
- *   row 3  latency chart       | service traffic map   latency/, traffic/
- *   row 4  the 3D arena        | Claude usage card     arena/, usage/
+ *   row 2  the 3D fight        | Claude usage card     fight/, usage/
+ *   row 3  Red agent card      | Blue agent card       agents/, activity/
+ *   row 4  latency chart       | service traffic map   latency/, traffic/
  *   row 5  rounds strip and Red's answer sheet         rounds/
  *
- * The agent cards are the main view: each holds the activity timeline of
+ * The fight comes first: what a newcomer understands at a glance (Red
+ * attacks, Blue defends, src/fight). The agent cards hold the detail: each holds the activity timeline of
  * its side, every step with its command, reason, verdict, result, points
  * and cost (#200). Row 2 is two equal columns; rows 3 and 4 are a wide
  * block and a 380 px side block. The grid is in LivePage.module.css and
@@ -39,8 +40,8 @@
  */
 import { useSearchParams } from "react-router";
 import { AgentCard } from "./agents/AgentCard.tsx";
-import { ArenaCard } from "./arena/ArenaCard.tsx";
 import { useSampleMatch } from "./demo/useSampleMatch.ts";
+import { FightCard } from "./fight/FightCard.tsx";
 import { useLatestTournament } from "./header/latestTournament.ts";
 import { LiveHeader } from "./header/LiveHeader.tsx";
 import { LatencyChart } from "./latency/LatencyChart.tsx";
@@ -63,19 +64,19 @@ export function LivePage() {
     <div className={styles.page}>
       <LiveHeader sample={sample} tournament={tournament} />
 
-      <div className={`ca-up ${styles.delay1} ${styles.pair}`}>
+      <div className={`ca-up ${styles.delay1} ${styles.split}`}>
+        <FightCard />
+        <UsageCard />
+      </div>
+
+      <div className={`ca-up ${styles.delay2} ${styles.pair}`}>
         <AgentCard side="red" tournament={tournament} />
         <AgentCard side="blue" tournament={tournament} />
       </div>
 
-      <div className={`ca-up ${styles.delay2} ${styles.split}`}>
+      <div className={`ca-up ${styles.delay3} ${styles.split}`}>
         <LatencyChart />
         <TrafficMap />
-      </div>
-
-      <div className={`ca-up ${styles.delay3} ${styles.split}`}>
-        <ArenaCard />
-        <UsageCard />
       </div>
 
       <div className={`ca-up ${styles.delay3}`}>

@@ -1,5 +1,6 @@
 import { useMemo } from "react";
 import { Link } from "react-router";
+import { DefenceAdvice } from "../../fight/DefenceAdvice.tsx";
 import { messages } from "../../i18n/index.ts";
 import { paths } from "../../routing/paths.ts";
 import type { RoundLog } from "../../types/index.ts";
@@ -53,6 +54,24 @@ export function RoundReplay({ log }: RoundReplayProps) {
   });
   const step = steps[player.index];
   const round = { over: !header.running, winner: log.summary.round?.winner };
+  const summary = log.summary;
+  const advice =
+    header.running || summary.attack === null ? null : (
+      <DefenceAdvice
+        className={`ca-up ${styles.delay3} ${styles.advice}`}
+        input={{
+          attack: summary.attack,
+          winner: summary.round?.winner ?? null,
+          diagnoses: summary.diagnoses.map((diagnosis) => diagnosis.outcome),
+          blueActions: log.steps.filter(
+            (entry) => entry.type === "tool_call" && entry.call.side === "blue",
+          ).length,
+          detected: summary.detection_ms !== null,
+          effective: summary.attack_effective,
+          recoveryMs: summary.recovery_ms,
+        }}
+      />
+    );
 
   return (
     <>
@@ -99,6 +118,7 @@ export function RoundReplay({ log }: RoundReplayProps) {
           <div className={`ca-up ${styles.delay3} ${styles.row}`}>
             <AnalysisCard analysis={log.analysis} running={header.running} />
           </div>
+          {advice}
         </>
       ) : (
         <>
@@ -133,6 +153,7 @@ export function RoundReplay({ log }: RoundReplayProps) {
             onSelect={(index) => player.select(index)}
             className={`ca-up ${styles.delay3} ${styles.timeline}`}
           />
+          {advice}
         </>
       )}
     </>

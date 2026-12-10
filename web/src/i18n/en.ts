@@ -48,6 +48,136 @@ export const en = {
   },
 
   // Cluster status card of the sidebar.
+  // The fight of the two characters (src/fight): Red and Blue act out the
+  // round as a sport.
+  fight: {
+    title: "The fight",
+    label: (sport: string, caption: string) =>
+      `Red against Blue, in ${sport}. ${caption}`,
+    still: "Still picture: 3D is not available in this browser.",
+    demo: "Demonstration fight",
+    sports: {
+      boxing: "boxing",
+      fencing: "fencing",
+      mma: "MMA",
+      hurdles: "hurdles",
+      golf: "golf",
+    },
+    redShort: "Red:",
+    blueShort: "Blue:",
+    red: "Red · attack",
+    blue: "Blue · defence",
+    faults: {
+      pod_kill: "Pod killed",
+      network_latency: "Network latency",
+      packet_loss: "Packet loss",
+      http_error: "Error responses",
+      cpu_stress: "CPU saturated",
+      memory_stress: "Memory saturated",
+      bad_config: "Bad configuration",
+      scale_to_zero: "Service stopped",
+    },
+    callouts: {
+      damage: (what: string) => `Damage: ${what}`,
+      slow: (latency: string) => `answers in ${latency}`,
+      errors: (percent: string) => `${percent} % errors`,
+      launched: "Fault started (still secret)",
+      parried: "Fault found: the attack is lifted",
+      fault: (fault: string, service: string) =>
+        `Fault: ${fault} on ${service}`,
+      refused: "Action refused by the referee",
+      theApp: "the app",
+      takesHit: "Takes the hit: the site slows down",
+      repaired: "App fixed ✓",
+      tooLate: "Not fixed in time",
+      diagnosis: {
+        correct: "Right diagnosis ✓",
+        partial: "Half-right diagnosis",
+        wrong: "Wrong diagnosis ✗",
+      },
+      tools: {
+        promql: () => "Measures the traffic (Prometheus)",
+        pods: (service: string) => `Lists the pods of ${service}`,
+        logs: (service: string) => `Reads the logs of ${service}`,
+        events: (service: string) => `Reads the events of ${service}`,
+        describe: (service: string) => `Inspects ${service}`,
+        rollout_history: (service: string) =>
+          `Looks at the deployments of ${service}`,
+        restart: (service: string) => `Restarts ${service}`,
+        scale: (service: string) => `Changes the copies of ${service}`,
+        rollback: (service: string) =>
+          `Goes back to the previous version of ${service}`,
+        set_memory_limit: (service: string) =>
+          `Changes the memory of ${service}`,
+        declare: () => "Declares its diagnosis",
+        other: (service: string) => `Acts on ${service}`,
+      },
+    },
+    advice: {
+      title: "How to defend better",
+      counter: "What would have countered the attack",
+      why: "Why the AI did not do it",
+      kinds: {
+        rule: "Rule of the game",
+        mistake: "AI mistake",
+        fine: "Well played",
+      },
+      counters: {
+        pod_kill:
+          "Several copies of the service (replicas) and a health probe: a killed pod is replaced without downtime.",
+        network_latency:
+          "Short timeouts and retries in the gateway, with an alert on latency.",
+        packet_loss:
+          "Spaced automatic retries, and an alert on the error rate.",
+        http_error:
+          "A circuit breaker and retries on errors, with an alert on the error rate.",
+        cpu_stress:
+          "CPU requests and limits, and copies added automatically when the load rises (autoscaling).",
+        memory_stress:
+          "A fitting memory limit and autoscaling, so a saturated pod is replaced at once.",
+        bad_config:
+          "Check the configuration before deploying it, and roll back automatically when the service degrades.",
+        scale_to_zero:
+          "A minimum number of copies enforced, and an alert as soon as a service has no pod left.",
+      },
+      rule: "In the arena Blue can only look and repair (restart, change the number of copies, roll back, change the memory). It may not harden the app in advance, and the referee removes the fault as soon as the diagnosis is right.",
+      ineffective: "The attack did almost no damage: the app held on its own.",
+      found: "Blue found the right fault: no mistake on its side.",
+      foundAfter: (seconds: number) =>
+        `Blue found the right fault, but the app suffered ${seconds} s before the repair.`,
+      idle: "Blue tried nothing during the round.",
+      missed: "Blue did not notice the app was suffering.",
+      noDiagnosis: "Blue saw the problem but did not find the cause in time.",
+      wrong: (count: number) =>
+        count === 1
+          ? "Blue named a wrong fault."
+          : `Blue named a wrong fault ${count} times.`,
+      partial: "Blue found only part of the fault.",
+      model: "The analysis of the round",
+    },
+    captions: {
+      waiting: (sport: string) =>
+        `No round being played. The two AIs warm up (${sport}).`,
+      preparing: (sport: string) =>
+        `Red prepares its attack (${sport}). Blue waits, on guard.`,
+      attack: (sport: string) =>
+        `Red attacks (${sport}): a fault was just started on the demo app.`,
+      suffering: (sport: string) =>
+        `Red lands a hit (${sport}): the app suffers, the site gets slow or answers with errors.`,
+      wrongGuess: (sport: string) =>
+        `Blue named the wrong fault (${sport}): it takes the blow.`,
+      investigating: (sport: string) =>
+        `Blue investigates (${sport}): it reads the logs and the measures to find the fault.`,
+      counter: (sport: string) =>
+        `Blue found the fault and strikes back (${sport}): the app gets back to green.`,
+      blueWins: (sport: string) =>
+        `Blue fixed the app in time: it wins the round (${sport}).`,
+      redWins: (sport: string) =>
+        `Blue did not fix the app in time: Red wins the round (${sport}).`,
+      draw: (sport: string) => `Round over without a winner (${sport}).`,
+    },
+  },
+
   guide: {
     label: "What this page is for",
     glossary: "A word unclear? See the glossary",

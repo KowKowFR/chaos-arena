@@ -130,3 +130,8 @@
 .timeline {
   margin-top: 14px;
 }
+
+/* "How to defend better", under the timeline once the round is over. */
+.advice {
+  margin-top: 16px;
+}

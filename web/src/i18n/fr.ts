@@ -92,6 +92,129 @@ export const fr: Messages = {
     },
   },
 
+  // The fight of the two characters (src/fight): Red and Blue act out the
+  // round as a sport.
+  fight: {
+    title: "Le combat",
+    label: (sport: string, caption: string) =>
+      `Rouge contre Bleu, en ${sport}. ${caption}`,
+    still: "Image fixe : la 3D n'est pas disponible dans ce navigateur.",
+    demo: "Combat de démonstration",
+    sports: {
+      boxing: "boxe anglaise",
+      fencing: "escrime",
+      mma: "MMA",
+      hurdles: "saut de haies",
+      golf: "golf",
+    },
+    redShort: "Rouge :",
+    blueShort: "Bleu :",
+    red: "Rouge · attaque",
+    blue: "Bleu · défense",
+    faults: { ...FAULTS },
+    callouts: {
+      damage: (what: string) => `Dégâts : ${what}`,
+      slow: (latency: string) => `réponses en ${latency}`,
+      errors: (percent: string) => `${percent} % d'erreurs`,
+      launched: "Panne lancée (encore secrète)",
+      parried: "Panne trouvée : l'attaque est levée",
+      fault: (fault: string, service: string) =>
+        `Panne : ${fault} sur ${service}`,
+      refused: "Action refusée par l'arbitre",
+      theApp: "l'appli",
+      takesHit: "Encaisse : le site ralentit",
+      repaired: "Appli réparée ✓",
+      tooLate: "Pas réparé à temps",
+      diagnosis: {
+        correct: "Diagnostic juste ✓",
+        partial: "Diagnostic à moitié juste",
+        wrong: "Diagnostic faux ✗",
+      },
+      tools: {
+        promql: () => "Mesure le trafic (Prometheus)",
+        pods: (service: string) => `Liste les pods de ${service}`,
+        logs: (service: string) => `Lit les journaux de ${service}`,
+        events: (service: string) => `Lit les événements de ${service}`,
+        describe: (service: string) => `Inspecte ${service}`,
+        rollout_history: (service: string) =>
+          `Regarde les déploiements de ${service}`,
+        restart: (service: string) => `Redémarre ${service}`,
+        scale: (service: string) => `Change le nombre de copies de ${service}`,
+        rollback: (service: string) =>
+          `Revient à la version d'avant de ${service}`,
+        set_memory_limit: (service: string) =>
+          `Change la mémoire de ${service}`,
+        declare: () => "Annonce son diagnostic",
+        other: (service: string) => `Agit sur ${service}`,
+      },
+    },
+    advice: {
+      title: "Comment mieux se défendre",
+      counter: "Ce qui aurait contré l'attaque",
+      why: "Pourquoi l'IA ne l'a pas fait",
+      kinds: {
+        rule: "Règle du jeu",
+        mistake: "Erreur de l'IA",
+        fine: "Bien joué",
+      },
+      counters: {
+        pod_kill:
+          "Plusieurs copies du service (replicas) et une sonde de santé : un pod tué est remplacé sans coupure.",
+        network_latency:
+          "Des délais d'attente courts (timeouts) et de nouvelles tentatives côté gateway, avec une alerte sur la latence.",
+        packet_loss:
+          "De nouvelles tentatives automatiques (retries) espacées, et une alerte sur le taux d'erreurs.",
+        http_error:
+          "Un disjoncteur (circuit breaker) et des retries sur les erreurs, avec une alerte sur le taux d'erreurs.",
+        cpu_stress:
+          "Des réservations et limites de CPU, et l'ajout automatique de copies quand la charge monte (autoscaling).",
+        memory_stress:
+          "Une limite de mémoire adaptée et l'autoscaling, pour qu'un pod saturé soit remplacé tout de suite.",
+        bad_config:
+          "Vérifier la configuration avant de la déployer, et revenir en arrière automatiquement si le service se dégrade.",
+        scale_to_zero:
+          "Un nombre minimum de copies imposé, et une alerte dès qu'un service n'a plus aucun pod.",
+      },
+      rule: "Dans l'arène, Bleu ne peut que chercher et réparer (redémarrer, changer le nombre de copies, revenir en arrière, changer la mémoire). Il n'a pas le droit de renforcer l'appli à l'avance, et l'arbitre retire la panne dès que le diagnostic est juste.",
+      ineffective:
+        "L'attaque n'a presque pas fait de dégâts : l'appli a tenu toute seule.",
+      found: "Bleu a trouvé la bonne panne : pas d'erreur de sa part.",
+      foundAfter: (seconds: number) =>
+        `Bleu a trouvé la bonne panne, mais l'appli a souffert ${seconds} s avant la réparation.`,
+      idle: "Bleu n'a rien tenté pendant la manche.",
+      missed: "Bleu n'a pas repéré que l'appli souffrait.",
+      noDiagnosis:
+        "Bleu a vu le problème mais n'a pas trouvé la cause à temps.",
+      wrong: (count: number) =>
+        count === 1
+          ? "Bleu a nommé une mauvaise panne."
+          : `Bleu a nommé une mauvaise panne ${count} fois.`,
+      partial: "Bleu n'a trouvé qu'une partie de la panne.",
+      model: "L'analyse de la manche",
+    },
+    captions: {
+      waiting: (sport: string) =>
+        `Pas de manche en cours. Les deux IA s'échauffent (${sport}).`,
+      preparing: (sport: string) =>
+        `Rouge prépare son attaque (${sport}). Bleu attend, en garde.`,
+      attack: (sport: string) =>
+        `Rouge passe à l'attaque (${sport}) : une panne vient d'être lancée sur l'appli de démo.`,
+      suffering: (sport: string) =>
+        `Rouge touche (${sport}) : l'appli souffre, le site devient lent ou renvoie des erreurs.`,
+      wrongGuess: (sport: string) =>
+        `Bleu s'est trompé de diagnostic (${sport}) : il encaisse le coup.`,
+      investigating: (sport: string) =>
+        `Bleu enquête (${sport}) : il regarde les journaux et les mesures pour trouver la panne.`,
+      counter: (sport: string) =>
+        `Bleu a trouvé la panne et contre-attaque (${sport}) : l'appli revient au vert.`,
+      blueWins: (sport: string) =>
+        `Bleu a réparé l'appli à temps : il gagne la manche (${sport}).`,
+      redWins: (sport: string) =>
+        `Bleu n'a pas réparé à temps : Rouge gagne la manche (${sport}).`,
+      draw: (sport: string) => `Manche terminée sans vainqueur (${sport}).`,
+    },
+  },
+
   guide: {
     label: "À quoi sert cette page",
     glossary: "Un mot pas clair ? Voir le lexique",

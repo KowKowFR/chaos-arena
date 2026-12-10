@@ -333,11 +333,15 @@ describe("Home page: structure and copy", () => {
     await openHome();
 
     const badges = screen.getAllByText("Données d'exemple");
-    expect(badges).toHaveLength(2);
-    // Next to the live score banner, and in the title of the preview window.
+    expect(badges).toHaveLength(3);
+    // Next to the live score banner, over the demonstration fight, and in
+    // the title of the preview window.
     expect(badges[0].parentElement).toContainElement(banner());
-    expect(preview()).toContainElement(badges[1]);
-    expect(badges[1].parentElement).toHaveTextContent("arena · manche 07");
+    expect(
+      screen.getByRole("region", { name: "Combat de démonstration" }),
+    ).toContainElement(badges[1]);
+    expect(preview()).toContainElement(badges[2]);
+    expect(badges[2].parentElement).toHaveTextContent("arena · manche 07");
   });
 
   it("hides decorative graphics and announces nothing on its own", async () => {
@@ -494,11 +498,11 @@ describe("Home page: off-screen and hidden tab", () => {
       .getByRole("main")
       .querySelectorAll<HTMLElement>("[data-motion]");
 
-    expect(blocks).toHaveLength(6);
+    expect(blocks).toHaveLength(7);
     for (const block of blocks) {
       expect(block).toHaveAttribute("data-motion", "paused");
     }
-    expect(viewport.observerCount).toBe(6);
+    expect(viewport.observerCount).toBe(7);
     expect(vi.getTimerCount()).toBe(0);
     advance(10_000);
     expect(typedVerb()).toBe("|");
@@ -592,7 +596,7 @@ describe("Home page: off-screen and hidden tab", () => {
     viewport.show();
     advance(250);
     expect(vi.getTimerCount()).toBeGreaterThan(0);
-    expect(viewport.observerCount).toBe(6);
+    expect(viewport.observerCount).toBe(7);
 
     cleanup();
 
@@ -658,7 +662,7 @@ describe("Home page: reduced motion", () => {
     expect(within(screen.getByRole("main")).getAllByRole("link")).toHaveLength(
       6,
     );
-    expect(screen.getAllByText("Données d'exemple")).toHaveLength(2);
+    expect(screen.getAllByText("Données d'exemple")).toHaveLength(3);
     expect(stats()).toHaveLength(4);
     expect(within(steps()).getAllByRole("listitem")).toHaveLength(6);
     expect(within(security()).getAllByRole("listitem")).toHaveLength(4);

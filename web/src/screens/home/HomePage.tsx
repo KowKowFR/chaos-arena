@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { useLocation } from "react-router";
 import { BuiltWith } from "./BuiltWith.tsx";
 import { CallToAction, HomeFooter } from "./CallToAction.tsx";
+import { FightDemo } from "./FightDemo.tsx";
 import { GLOSSARY_ID, Glossary } from "./Glossary.tsx";
 import { Hero } from "./Hero.tsx";
 import { HowItWorks } from "./HowItWorks.tsx";
@@ -16,7 +17,7 @@ import {
 } from "./useSampleMatch.ts";
 
 /**
- * Home (design/DESIGN.md §6.2): hero, how a match works in three steps,
+ * Home (design/DESIGN.md §6.2): hero, how a match works in three steps and a demonstration fight,
  * live preview, stats, round steps,
  * security, the glossary, "Built with" marquee, call-to-action band and footer. The top
  * navigation comes from the marketing layout.
@@ -40,6 +41,7 @@ export function HomePage() {
       <div className={styles.page}>
         <Hero />
         <HowItWorks />
+        <FightDemo />
         <LivePreview />
         <StatsRow />
         <RoundSteps />

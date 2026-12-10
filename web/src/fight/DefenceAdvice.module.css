@@ -1,0 +1,48 @@
+.card {
+  padding: 18px 20px 20px;
+}
+
+.title {
+  margin: 0 0 14px;
+  font-size: 15px;
+  font-weight: 500;
+}
+
+.columns {
+  display: grid;
+  gap: 20px;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+}
+
+.heading {
+  margin: 0 0 8px;
+  color: var(--mu);
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.list {
+  display: grid;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+.reason {
+  display: flex;
+  gap: 10px;
+  align-items: baseline;
+}
+
+.reason > :first-child {
+  flex: none;
+}
+
+.plain {
+  margin-top: 18px;
+  padding-top: 16px;
+  border-top: 1px solid var(--bd);
+}
