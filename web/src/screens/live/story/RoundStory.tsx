@@ -69,11 +69,11 @@ export function RoundStory() {
     lines.push({
       key: `call-${entry.seq}`,
       at: entry.at,
-      text: callText({
+      text: `${messages.fight.blueShort} ${callText({
         tool: entry.call.tool,
         service: serviceOfArgs(entry.call.args),
         refused: entry.call.verdict.status === "refused",
-      }),
+      })}`,
       tone: "blue",
       anchor: stepAnchor("blue", entry.seq),
     });

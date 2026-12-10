@@ -632,7 +632,9 @@ describe("ReplayPage, links to a step", () => {
     const { router } = await openReplay(LOST, "?step=99");
 
     expect(counter()).toBe("Étape 6 sur 6");
-    await waitFor(() => expect(router.state.location.search).toBe("?vue=technique&step=6"));
+    await waitFor(() =>
+      expect(router.state.location.search).toBe("?vue=technique&step=6"),
+    );
   });
 
   it("opens the first step for a step it cannot read", async () => {
