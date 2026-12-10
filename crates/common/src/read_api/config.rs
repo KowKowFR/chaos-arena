@@ -395,6 +395,78 @@ pub struct TournamentConfig {
     /// How hard each side may go. The standard rules when left out.
     #[serde(default)]
     pub rules: Rules,
+    /// The preventive defences of the demo app, set up by the referee at the
+    /// start of each round. None when left out.
+    #[serde(default, skip_serializing_if = "Defences::is_none")]
+    #[cfg_attr(test, ts(as = "Option<Defences>", optional))]
+    pub defences: Defences,
+}
+
+/// The preventive defences of the demo app: countermeasures put in place
+/// before Red attacks, so that some faults do no harm. The referee switches
+/// them on at the start of each round, and the sync of the round's end puts
+/// the app back to Git, where they are off.
+///
+/// | Defence | What it does | Parries |
+/// |---|---|---|
+/// | `spare_copies` | a spare copy of `gateway` and of `tasks`, out of reach of the faults of the main copy; the gateway calls each copy of `tasks` and sets a failing one aside | every fault on `tasks`; `pod_kill` and `scale_to_zero` on `gateway` |
+/// | `notify_queue` | `tasks` answers once the task is stored and sends the notification afterwards, with retries | every fault on `notifier` |
+/// | `config_guard` | each service replaces an absurd timing setting by its safe default | `bad_config` |
+///
+/// Nothing parries `network_latency`, `packet_loss`, `http_error` or
+/// `cpu_stress` on `gateway`: the front door has no copy in front of it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(default)]
+pub struct Defences {
+    /// Spare copies of `gateway` and `tasks`, and calls to each copy.
+    pub spare_copies: bool,
+    /// Notifications sent after the answer, with retries.
+    pub notify_queue: bool,
+    /// Absurd timing settings replaced by safe defaults.
+    pub config_guard: bool,
+}
+
+impl Defences {
+    /// Every defence.
+    pub const ALL: Self = Self {
+        spare_copies: true,
+        notify_queue: true,
+        config_guard: true,
+    };
+
+    /// Whether no defence is on.
+    #[must_use]
+    pub fn is_none(&self) -> bool {
+        *self == Self::default()
+    }
+
+    /// How many defences are on.
+    #[must_use]
+    pub fn count(&self) -> usize {
+        [self.spare_copies, self.notify_queue, self.config_guard]
+            .into_iter()
+            .filter(|on| *on)
+            .count()
+    }
+
+    /// Whether these defences keep `fault` on `target` from doing harm.
+    #[must_use]
+    pub fn parries(&self, fault: FaultKind, target: crate::Service) -> bool {
+        use crate::Service;
+        match target {
+            Service::Notifier if self.notify_queue => true,
+            Service::Tasks if self.spare_copies => true,
+            Service::Gateway
+                if self.spare_copies
+                    && matches!(fault, FaultKind::PodKill | FaultKind::ScaleToZero) =>
+            {
+                true
+            }
+            _ => self.config_guard && fault == FaultKind::BadConfig,
+        }
+    }
 }
 
 /// Who played each side of one round: the players of the configuration, or
@@ -480,6 +552,7 @@ impl TournamentConfig {
             faults: all_faults(),
             alternate_roles: false,
             rules: Rules::default(),
+            defences: Defences::default(),
         }
     }
 
@@ -1051,6 +1124,7 @@ mod tests {
     #[test]
     fn problems_lists_every_broken_rule_in_field_order() {
         let config = TournamentConfig {
+            defences: Default::default(),
             name: Some(String::new()),
             series: None,
             red: RedPlayer::Ai(AiPlayer::new("")),
