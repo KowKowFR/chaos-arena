@@ -78,7 +78,24 @@ export function FightCard() {
       <h2 id={titleId} className={styles.title}>
         {t.title}
       </h2>
-      <FightView beat={beat} callouts={bubbles} announce />
+      <FightView
+        beat={beat}
+        callouts={bubbles}
+        body={{
+          slo: sample,
+          lastDiagnosis,
+          revealed,
+          lastCall:
+            last === null
+              ? null
+              : {
+                  tool: last.call.tool,
+                  service: serviceOfArgs(last.call.args),
+                  refused: last.call.verdict.status === "refused",
+                },
+        }}
+        announce
+      />
       {revealed !== null && (
         <DefenceAdvice
           plain

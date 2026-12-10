@@ -94,7 +94,7 @@
   width: 28px;
   height: 28px;
   border-radius: 50%;
-  color: #1a1a1a;
+  color: var(--bg);
   font-family: var(--font-mono);
   font-size: 13px;
   font-weight: 700;
@@ -168,7 +168,7 @@
   padding: 1px 6px;
   border-radius: var(--radius-sm);
   background: var(--am);
-  color: #1a1a1a;
+  color: var(--bg);
   font-size: 11px;
   font-weight: 600;
 }

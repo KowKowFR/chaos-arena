@@ -119,6 +119,118 @@ export const en = {
         other: (service: string) => `Acts on ${service}`,
       },
     },
+    body: {
+      open: "See it as a human body",
+      close: "Back to the fight",
+      hint: "Click the fighters to see the app as a human body.",
+      title: "The app as a human body",
+      intro:
+        "Every part of the demo app is an organ. Red makes an organ sick, Blue is the immune system that heals it.",
+      secret:
+        "The hit organ stays secret until the round is over: only the symptoms show.",
+      healthy: "Vital signs normal: the body is fine.",
+      hit: (organ: string) => `Organ hit: ${organ}`,
+      healing: "Blue, the immune system:",
+      drawers: "The memory drawers open: Blue reads the logs.",
+      symptoms: {
+        slow: "The nerves are slow: the site answers slowly.",
+        pain: "Pain and fever: requests fail.",
+      },
+      care: {
+        pulse: "takes the pulse (Prometheus metrics)",
+        exam: "examines the cells (the pods)",
+        episodes: "recalls the latest events",
+        memories: "opens the memory drawers (the logs)",
+        dnaHistory: "reads the history of the DNA (the rollouts)",
+        sleep: "puts the organ to sleep so it recovers (restart)",
+        regrow: "grows new cells (more copies)",
+        dnaRepair: "repairs the DNA (back to the previous version)",
+        moreMemory: "enlarges the short-term memory (memory limit)",
+        refused: "its move is refused by the referee",
+        other: "heals the app",
+      },
+      diagnosis: {
+        correct: "found the illness ✓",
+        partial: "found part of the illness",
+        wrong: "got the illness wrong",
+      },
+      legendTitle: "The body ↔ computing",
+      columns: { body: "Human body", it: "In the app", role: "What it does" },
+      organs: {
+        brain: {
+          body: "Brain",
+          it: "Processor (CPU)",
+          role: "Processes information and decides",
+          fault: "CPU stress: the brain overheats",
+        },
+        shortMemory: {
+          body: "Short-term memory",
+          it: "Memory (RAM)",
+          role: "Keeps information while working",
+          fault: "Memory stress: it forgets and slows down",
+        },
+        longMemory: {
+          body: "Long-term memory",
+          it: "Database (PostgreSQL)",
+          role: "Keeps information",
+          fault: "",
+        },
+        nerves: {
+          body: "Nervous system",
+          it: "Network",
+          role: "Carries messages between organs",
+          fault: "Latency: slow nerves · Packet loss: lost signals",
+        },
+        skin: {
+          body: "Skin",
+          it: "Gateway (front door)",
+          role: "Protects and receives everything from outside",
+          fault: "",
+        },
+        cells: {
+          body: "Organs and cells",
+          it: "Services and pods",
+          role: "Do the work of the app",
+          fault:
+            "Pod killed: an organ stops · Scaled to zero: an organ missing · Errors: the organ rejects",
+        },
+        dna: {
+          body: "DNA",
+          it: "Configuration and code",
+          role: "The instructions to work",
+          fault: "Bad configuration: altered DNA",
+        },
+        vitals: {
+          body: "Vital signs (pulse)",
+          it: "Monitoring and SLOs",
+          role: "Watches that all is well; alerts are pain and fever",
+          fault: "",
+        },
+      },
+      extras: [
+        {
+          body: "Immune system",
+          it: "Blue, the defending agent",
+          role: "Detects the illness and heals it",
+        },
+        { body: "Sleep", it: "Restart", role: "Recover and start afresh" },
+        {
+          body: "Memories",
+          it: "Logs",
+          role: "What happened, with the time (timestamps)",
+        },
+        {
+          body: "Memories of pain",
+          it: "Error logs",
+          role: "The failures lived through",
+        },
+        {
+          body: "Fading memories",
+          it: "Log rotation",
+          role: "Old memories fade away",
+        },
+      ],
+    },
     advice: {
       title: "How to defend better",
       counter: "What would have countered the attack",

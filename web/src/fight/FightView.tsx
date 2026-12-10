@@ -6,6 +6,9 @@ import styles from "./Fight.module.css";
 import { FightBoundary } from "./FightBoundary.tsx";
 import { FightStill } from "./FightStill.tsx";
 import { webglLevel } from "./webgl.ts";
+import { classNames } from "../ui/classNames.ts";
+import type { BodyInput } from "./body.ts";
+import { BodyView } from "./BodyView.tsx";
 import type { Callouts } from "./callouts.ts";
 import type { FightBeat } from "./story.ts";
 
@@ -23,6 +26,11 @@ interface FightViewProps {
   announce?: boolean;
   /** What each side's move does, in a bubble over it. */
   callouts?: Callouts;
+  /**
+   * The public facts the human-body view is drawn from: with them, a click
+   * on the fighters (or the button under them) shows the app as a body.
+   */
+  body?: BodyInput;
   /** Told whether the scene is on screen in a visible tab. */
   onRunningChange?: (running: boolean) => void;
 }
@@ -35,8 +43,10 @@ export function FightView({
   beat,
   announce = false,
   callouts,
+  body,
   onRunningChange,
 }: FightViewProps) {
+  const [showBody, setShowBody] = useState(false);
   const [level] = useState(webglLevel);
   const reducedMotion = usePrefersReducedMotion();
   const { observe, running, state } = useMotionGate<HTMLDivElement>();
@@ -49,7 +59,9 @@ export function FightView({
     <figure className={styles.figure}>
       <div
         ref={observe}
-        className={styles.scene}
+        className={classNames(styles.scene, body && styles.clickable)}
+        onClick={body ? () => setShowBody((shown) => !shown) : undefined}
+        title={body ? t.body.hint : undefined}
         role="img"
         aria-label={t.label(sport, beat.caption)}
         data-motion={state}
@@ -124,6 +136,17 @@ export function FightView({
           </span>
         )}
       </figcaption>
+      {body && (
+        <button
+          type="button"
+          className={styles.bodyToggle}
+          aria-expanded={showBody}
+          onClick={() => setShowBody((shown) => !shown)}
+        >
+          {showBody ? t.body.close : t.body.open}
+        </button>
+      )}
+      {body && showBody && <BodyView input={body} />}
     </figure>
   );
 }
