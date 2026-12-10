@@ -18,8 +18,8 @@
 //! | [`refresh_interval`] | The interval, from [`MODEL_REFRESH_SECS`] |
 //!
 //! A refresh that fails (the API or the referee does not answer, refuses
-//! the key, sends what cannot be read) is logged at WARN and tried again at
-//! the next tick; it never stops the agent, which plays its rounds whatever
+//! the key, sends what cannot be read) is logged at WARN and tried again
+//! a minute later; it never stops the agent, which plays its rounds whatever
 //! the catalogue holds.
 //!
 //! [`LlmConfig::claude_client`]: crate::llm::LlmConfig::claude_client
@@ -30,7 +30,6 @@ use async_trait::async_trait;
 use claude::ModelEntry;
 use common::agent_api::{OfferedModel, OfferedModels};
 use common::Timestamp;
-use tokio::time::MissedTickBehavior;
 
 use crate::referee_client::{HttpReferee, RefereeError};
 
@@ -147,24 +146,32 @@ pub async fn refresh(
     Ok(models.models.len())
 }
 
+/// How long a failed refresh waits before the next try, when that is
+/// shorter than the interval: an agent that starts with the referee, as a
+/// deployment does, finds it up a moment later rather than an hour later.
+pub const RETRY_AFTER_FAILURE: Duration = Duration::from_secs(60);
+
 /// Refreshes at once, then every `every`, for ever. A failed refresh is
-/// logged and waits for the next tick. Spawn it, and abort it when the
-/// process stops.
+/// logged and tried again after [`RETRY_AFTER_FAILURE`] (or `every`, when
+/// shorter). Spawn it, and abort it when the process stops.
 pub async fn run(lister: impl ModelLister, sink: impl ModelSink, every: Duration) {
-    let mut ticks = tokio::time::interval(every);
-    // A refresh that took long, or a process that was suspended, does not
-    // call for a burst of listings.
-    ticks.set_missed_tick_behavior(MissedTickBehavior::Delay);
+    let retry = RETRY_AFTER_FAILURE.min(every);
     loop {
-        ticks.tick().await;
-        match refresh(&lister, &sink).await {
-            Ok(sent) => tracing::info!(models = sent, "Claude models sent to the referee"),
-            Err(error) => tracing::warn!(
-                error = %format!("{:#}", anyhow::Error::new(error)),
-                next_in_s = every.as_secs(),
-                "Claude models not refreshed, trying again later"
-            ),
-        }
+        let next = match refresh(&lister, &sink).await {
+            Ok(sent) => {
+                tracing::info!(models = sent, "Claude models sent to the referee");
+                every
+            }
+            Err(error) => {
+                tracing::warn!(
+                    error = %format!("{:#}", anyhow::Error::new(error)),
+                    next_in_s = retry.as_secs(),
+                    "Claude models not refreshed, trying again later"
+                );
+                retry
+            }
+        };
+        tokio::time::sleep(next).await;
     }
 }
 
@@ -277,7 +284,7 @@ mod tests {
     }
 
     #[test]
-    fn the_interval_defaults_to_six_hours_and_must_be_positive() {
+    fn the_interval_defaults_to_one_hour_and_must_be_positive() {
         let with = |value: &'static str| refresh_interval(move |_| Some(value.to_owned()));
 
         assert_eq!(refresh_interval(|_| None), Ok(Duration::from_secs(3_600)));
@@ -333,12 +340,13 @@ mod tests {
         assert_eq!(lister.calls(), 1);
         assert_eq!(sink.sent().len(), 1);
 
-        // The second listing fails: nothing is sent, the task goes on.
+        // The second listing fails: nothing is sent, the task goes on and
+        // tries again a minute later, not a whole interval later.
         tokio::time::sleep(every).await;
         assert_eq!(lister.calls(), 2);
         assert_eq!(sink.sent().len(), 1);
 
-        tokio::time::sleep(every).await;
+        tokio::time::sleep(RETRY_AFTER_FAILURE).await;
         assert_eq!(lister.calls(), 3);
         let sent = sink.sent();
         assert_eq!(sent.len(), 2);
