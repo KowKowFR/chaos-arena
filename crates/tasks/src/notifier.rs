@@ -144,6 +144,57 @@ impl Notifier for HttpNotifier {
     }
 }
 
+/// How many notifications wait in the queue at most; past that, a new one
+/// is dropped (and logged) rather than slowing the create down.
+pub const QUEUE_CAPACITY: usize = 1_000;
+/// How many times the queue tries to send one notification.
+pub const QUEUE_ATTEMPTS: u32 = 5;
+/// The wait between two attempts.
+pub const QUEUE_RETRY_DELAY: Duration = Duration::from_millis(1_000);
+
+/// The notification queue, a preventive defence (`NOTIFY_QUEUE=on`): a
+/// create answers as soon as the task is stored, and the notification is
+/// sent afterwards, tried again when the notifier fails. A notifier outage
+/// then delays notifications and no longer fails creates.
+#[derive(Debug, Clone)]
+pub struct QueuedNotifier {
+    sender: tokio::sync::mpsc::Sender<Task>,
+}
+
+impl QueuedNotifier {
+    /// Starts the queue in front of `inner`. Must be called in a Tokio runtime.
+    pub fn start(inner: std::sync::Arc<dyn Notifier>, retry_delay: Duration) -> Self {
+        let (sender, mut receiver) = tokio::sync::mpsc::channel::<Task>(QUEUE_CAPACITY);
+        tokio::spawn(async move {
+            while let Some(task) = receiver.recv().await {
+                for attempt in 1..=QUEUE_ATTEMPTS {
+                    match inner.task_created(&task).await {
+                        Ok(()) => break,
+                        Err(error) if attempt == QUEUE_ATTEMPTS => {
+                            tracing::warn!(%error, task = %task.id, "notification given up");
+                        }
+                        Err(error) => {
+                            tracing::info!(%error, attempt, "notification failed, tried again");
+                            tokio::time::sleep(retry_delay).await;
+                        }
+                    }
+                }
+            }
+        });
+        Self { sender }
+    }
+}
+
+#[async_trait]
+impl Notifier for QueuedNotifier {
+    async fn task_created(&self, task: &Task) -> Result<(), NotifyError> {
+        if self.sender.try_send(task.clone()).is_err() {
+            tracing::warn!(task = %task.id, "notification queue full, notification dropped");
+        }
+        Ok(())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::net::SocketAddr;
@@ -311,5 +362,41 @@ mod tests {
                 "{base:?}: {error:?}"
             );
         }
+    }
+
+    #[tokio::test]
+    async fn the_queue_answers_at_once_and_tries_again_until_the_notifier_takes_it() {
+        struct Flaky {
+            failures_left: Mutex<u32>,
+            sent: Mutex<u32>,
+        }
+        #[async_trait]
+        impl Notifier for Flaky {
+            async fn task_created(&self, _task: &Task) -> Result<(), NotifyError> {
+                let mut left = self.failures_left.lock().unwrap();
+                if *left > 0 {
+                    *left -= 1;
+                    return Err(NotifyError::Timeout);
+                }
+                *self.sent.lock().unwrap() += 1;
+                Ok(())
+            }
+        }
+        let flaky = Arc::new(Flaky {
+            failures_left: Mutex::new(2),
+            sent: Mutex::new(0),
+        });
+        let queue = QueuedNotifier::start(flaky.clone(), Duration::from_millis(1));
+        let task = task();
+
+        assert_eq!(queue.task_created(&task).await, Ok(()));
+        for _ in 0..200 {
+            if *flaky.sent.lock().unwrap() == 1 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        assert_eq!(*flaky.sent.lock().unwrap(), 1);
+        assert_eq!(*flaky.failures_left.lock().unwrap(), 0);
     }
 }

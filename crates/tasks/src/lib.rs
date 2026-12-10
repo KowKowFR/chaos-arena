@@ -103,6 +103,9 @@ pub struct Config {
     pub notifier_url: String,
     /// `NOTIFIER_TIMEOUT_MS`: how long a create request waits for the notifier.
     pub notifier_timeout: Duration,
+    /// `NOTIFY_QUEUE=on`: notifications are sent after the answer, through
+    /// [`notifier::QueuedNotifier`].
+    pub notify_queue: bool,
     /// `READINESS_TIMEOUT_MS`: how long PostgreSQL may take to answer the
     /// readiness check.
     pub readiness_timeout: Duration,
@@ -118,6 +121,7 @@ impl fmt::Debug for Config {
             .field("database_url", &"<redacted>")
             .field("notifier_url", &self.notifier_url)
             .field("notifier_timeout", &self.notifier_timeout)
+            .field("notify_queue", &self.notify_queue)
             .field("readiness_timeout", &self.readiness_timeout)
             .field("log", &self.log)
             .finish()
@@ -192,6 +196,7 @@ impl Config {
             database_url: required("DATABASE_URL")?,
             notifier_url: required("NOTIFIER_URL")?,
             notifier_timeout,
+            notify_queue: defences::switched_on(get(defences::NOTIFY_QUEUE_VAR).as_deref()),
             readiness_timeout,
             log: Self::log_from_lookup(&lookup)?,
         })

@@ -8,7 +8,7 @@ use std::time::Duration;
 use anyhow::Context;
 use observability::logging;
 use sqlx::postgres::PgPoolOptions;
-use tasks::notifier::HttpNotifier;
+use tasks::notifier::{HttpNotifier, QueuedNotifier};
 use tasks::{app, Config, ConfigError, MIGRATOR, SERVICE};
 use tokio::net::TcpListener;
 
@@ -69,7 +69,16 @@ async fn run(config: Result<Config, ConfigError>) -> anyhow::Result<()> {
         "tasks listening"
     );
 
-    let app = app(pool.clone(), Arc::new(notifier), config.readiness_timeout);
+    let notifier: Arc<dyn tasks::notifier::Notifier> = if config.notify_queue {
+        tracing::info!("notification queue on");
+        Arc::new(QueuedNotifier::start(
+            Arc::new(notifier),
+            tasks::notifier::QUEUE_RETRY_DELAY,
+        ))
+    } else {
+        Arc::new(notifier)
+    };
+    let app = app(pool.clone(), notifier, config.readiness_timeout);
     axum::serve(listener, app)
         .with_graceful_shutdown(shutdown_signal())
         .await
