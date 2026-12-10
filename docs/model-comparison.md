@@ -40,7 +40,7 @@ The export of the series (`matchups.csv`, `faults.csv`, `models.csv`, the JSON o
 | Detection | `detected`, `detection_median_ms` | When Blue first named the attacked service, even with the wrong kind |
 | Partial and wrong diagnoses | `diagnosed` against `rounds_counted`, and the declarations of the replays | A model that needs several attempts guesses; each wrong one costs 25 points |
 | Useless actions | `useless_actions` | Actions that repaired nothing: what would have touched production for nothing |
-| Cost per resolved round | `usage_cost_micro_usd` divided by `won_defending` (`models.csv`); `blue_tokens_per_resolved_round` | What a fixed incident costs with this model, in millionths of a dollar. A cheap model that resolves fewer rounds can cost more per fix |
+| Cost per resolved round | `usage_blue_cost_micro_usd` of a qualification (`matchups.csv`) divided by `resolved`; `blue_tokens_per_resolved_round`. In the head-to-head, `usage_cost_micro_usd` (`models.csv`) covers both roles of the model | What a fixed incident costs with this model. A cheap model that resolves fewer rounds can cost more per fix |
 
 How to conclude:
 
@@ -52,3 +52,37 @@ How to conclude:
 ## Reports
 
 The reports of the comparisons played are below, newest first.
+
+### Claude Opus 5.5 against Claude Haiku 5.5 (2026-12-09)
+
+The three tournaments of the series `opus-vs-haiku`, 20 rounds each, all eight faults, played on the staging cluster with `red-v4` and `blue-v3`. They were played from the same configurations as the files of this folder, posted to the referee one after the other.
+
+**Qualifications (random Red, seed 42).** Both defenders faced the same twenty faults in the same order.
+
+| | Opus | Haiku |
+| --- | --- | --- |
+| Rounds won | 20 / 20 | 19 / 20 |
+| Detection, median | 10.5 s | 13.7 s |
+| Back to green, median | 48 s | 52 s |
+| Wrong or partial declarations | 2 | 8 |
+| Useless actions | 0 | 0 |
+| Blue's cost | $1.36, $0.068 per resolved round | $0.11, $0.006 per resolved round |
+
+Haiku lost round 7, `network_latency` on `notifier`: it named the right service with the wrong kind, then a wrong fault, and time ran out. Its other mistakes are on the network faults too (`network_latency` and `packet_loss` on `gateway`, `packet_loss` on `notifier`, `network_latency` on `tasks`). Opus hesitated twice, both times on `network_latency`. The other faults (`pod_kill`, `scale_to_zero`, `memory_stress`, `bad_config`) are found by both models in 5 to 25 s.
+
+**Head-to-head (alternating roles).**
+
+| | Opus | Haiku |
+| --- | --- | --- |
+| Won defending | 9 / 10 | 8 / 10 |
+| Detection, median | 14 s | 20 s |
+| Back to green, median | 52 s | 55 s |
+| Won attacking | 2 / 10, both with a random fault | 1 / 10 |
+| Points | 1,220 | 978 |
+| Cost, both roles | $2.17 | $0.08 |
+
+The defending rounds lost are `cpu_stress` on `notifier` or `tasks` (rounds 9 and 10, one for each model) and `network_latency` on `notifier` (round 19, Haiku).
+
+The attacking side measured nothing. With `red-v4`, Claude Opus 5.5 declined to choose an attack in all ten of its turns: the API refused with category cyber. The agent then fell back on a random fault each time, as it is built to. Claude Haiku 5.5 chose all of its attacks. `red-v5` (#233) states the context of the exercise plainly, and the attack comparison is to be played again with it.
+
+**Reading.** Opus is the better defender: a little faster, and its first declaration is right far more often. Haiku passes the qualification at 95 %, at about a tenth of the cost per resolved incident, and loses on the network faults of `notifier`, where symptoms reach the gateway diluted. Twenty rounds are few: the gaps in medians (a few seconds) are within the noise, the gap in wrong declarations (2 against 8) is not. For on-call (M8), Haiku can take the first pass and escalate to Opus when its first declaration is not `correct`; that is to be tested in shadow mode (M8-07).
