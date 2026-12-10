@@ -30,6 +30,7 @@ import { EmptyState } from "../../ui/EmptyState.tsx";
 import { FaultBars } from "./FaultBars.tsx";
 import { FaultTable } from "./FaultTable.tsx";
 import { RoundsTable } from "./RoundsTable.tsx";
+import { Standings } from "./Standings.tsx";
 import { HeadToHeadCard } from "./HeadToHead.tsx";
 import { KpiCards } from "./KpiCards.tsx";
 import { kpisOf } from "./kpis.ts";
@@ -119,7 +120,8 @@ function ResultsBoard({ results }: { results: TournamentResults }) {
 
   return (
     <>
-      <div className={`ca-up ${styles.delay1}`}>
+      <Standings results={results} className={`ca-up ${styles.delay1}`} />
+      <div className={`ca-up ${styles.delay1} ${styles.tabs}`}>
         <MatchupTabs
           tabs={tabs}
           selected={tab.id}

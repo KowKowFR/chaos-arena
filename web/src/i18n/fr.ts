@@ -1256,6 +1256,61 @@ export const fr: Messages = {
       },
     },
 
+    standings: {
+      title: "Classement",
+      intro:
+        "Tous les tournois de la série ensemble : qui a battu qui en 1 contre 1, et qui attaque et défend le mieux.",
+      duels: {
+        title: "Duels",
+        caption:
+          "Deux modèles qui se sont affrontés en échangeant les rôles : un point par manche gagnée, en attaque ou en défense.",
+        score: (a: number, b: number) => `${a} – ${b}`,
+        scoreSpoken: (a: number, b: number) => `${a} manches à ${b}`,
+        won: "Vainqueur",
+        draw: "Égalité",
+        champion: "Champion",
+        noChampion: "Pas de champion : les duels sont à égalité",
+        strip: "Manche par manche",
+        round: (n: number, attacker: string, winner: string) =>
+          `Manche ${n} : ${attacker} attaquait, ${winner} a gagné`,
+        legend: {
+          first: "manche gagnée par le vainqueur du duel",
+          second: "manche gagnée par l'autre",
+          attack: "cadre rouge : l'attaquant a gagné",
+        },
+        attacked: "attaquait",
+      },
+      attack: {
+        title: "Meilleur en attaque",
+        caption:
+          "En Red. Classé par la part de manches gagnées, puis par les erreurs provoquées chez Blue.",
+      },
+      defence: {
+        title: "Meilleur en défense",
+        caption:
+          "En Blue. Classé par la part de manches gagnées, puis par le moins de déclarations fausses, puis par la détection la plus rapide.",
+      },
+      columns: {
+        rank: "Rang",
+        who: "Modèle",
+        won: "Manches gagnées",
+        chosen: "Attaques choisies",
+        mistakesCaused: "Erreurs de Blue par manche",
+        detection: "Détection",
+        recovery: "Retour au vert",
+        mistakes: "Déclarations fausses",
+        useless: "Actions inutiles",
+        costPerRound: "Coût par manche",
+        costPerWin: "Coût par incident résolu",
+      },
+      won: (won: number, played: number, percent: string) =>
+        `${won} / ${played} (${percent})`,
+      chosen: (chosen: number, played: number) => `${chosen} / ${played}`,
+      baselines: { random: "Red aléatoire", runbook: "Runbook" },
+      baseline: "référence",
+      best: "Meilleur",
+    },
+
     takeaways: {
       title: "À retenir",
       gaps: "Là où les deux taux de résolution diffèrent le plus, panne par panne.",

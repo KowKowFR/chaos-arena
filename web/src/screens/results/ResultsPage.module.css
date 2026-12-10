@@ -75,6 +75,11 @@
   line-height: 1.5;
 }
 
+/* The tabs, under the standings of the series. */
+.tabs {
+  margin-top: 36px;
+}
+
 .kpis {
   margin-top: 22px;
 }
